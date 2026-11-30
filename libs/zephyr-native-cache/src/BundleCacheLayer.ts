@@ -9,9 +9,11 @@ import type {
   CheckForUpdatesResult,
   MFECacheConfig,
   UpdatePolicy,
+  ZephyrVersionInfo,
 } from './types';
 import { ensureZephyrNativeCacheRefs } from './zephyr-global';
 import { getBundleCacheKey } from './cache-key';
+import { COLD_LOAD_VERSION_INFO_TIMEOUT_MS } from './version-info';
 
 const LOG_PREFIX = '[MFE-Cache]';
 
@@ -37,6 +39,11 @@ export class BundleCacheLayer {
     string,
     Promise<{ status: 'cache-hit' | 'downloaded' | 'skipped' }>
   >();
+
+  // Bundles evaluated in this JS session: canonical bundle URL → hash. Only these can be
+  // "updated"; prefetching a never-loaded bundle is not an update. `undefined` marks a
+  // bundle evaluated through the network fallback, whose hash is not known yet.
+  private loadedHashes = new Map<string, string | undefined>();
 
   // Polling state
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -135,6 +142,7 @@ export class BundleCacheLayer {
         bundleUrl,
         this.inferRemoteName(bundleUrl),
         'skipped',
+        undefined,
         undefined
       );
       return { status: 'skipped' };
@@ -144,6 +152,7 @@ export class BundleCacheLayer {
         bundleUrl,
         this.inferRemoteName(bundleUrl),
         'skipped',
+        undefined,
         undefined
       );
       return { status: 'skipped' };
@@ -208,23 +217,46 @@ export class BundleCacheLayer {
 
             // Update hash map so subsequent loadBundle() calls use the latest hash.
             // loadBundle() uses the same canonical content-sensitive key.
-            this.bundleHashMap[getBundleCacheKey(bundleUrl)] = newHash;
+            const key = getBundleCacheKey(bundleUrl);
+            this.bundleHashMap[key] = newHash;
+
+            // A fallback-loaded bundle takes the first manifest hash seen as its
+            // baseline, so only later changes count as updates.
+            if (this.loadedHashes.has(key) && this.loadedHashes.get(key) === undefined) {
+              this.loadedHashes.set(key, newHash);
+            }
 
             const remoteName = this.inferRemoteName(bundleUrl);
-            const didUpdate = await this.cacheManager!.preDownloadBundle(
+            const didDownload = await this.cacheManager!.preDownloadBundle(
               bundleUrl,
               newHash
             );
-            if (didUpdate) {
-              updated++;
-              this.events.emitUpdateAvailable(bundleUrl, remoteName, undefined, newHash);
-              if (!this.status.pendingUpdates.includes(remoteName)) {
-                this.status.pendingUpdates = [...this.status.pendingUpdates, remoteName];
-                this.notifyStatusChange();
-              }
-              this.events.emitUpdateDownloaded(bundleUrl, remoteName, newHash);
+            if (!didDownload) continue;
+
+            const loadedHash = this.loadedHashes.get(key);
+            if (loadedHash === undefined || loadedHash === newHash) {
+              console.info(`${LOG_PREFIX} prefetched bundle: ${bundleUrl}`);
+              continue;
             }
+
+            updated++;
+            console.info(`${LOG_PREFIX} update available: ${bundleUrl}`);
+            this.events.emitUpdateAvailable(bundleUrl, remoteName, loadedHash, newHash);
+            if (!this.status.pendingUpdates.includes(remoteName)) {
+              this.status.pendingUpdates = [...this.status.pendingUpdates, remoteName];
+              this.notifyStatusChange();
+            }
+            this.events.emitUpdateDownloaded(bundleUrl, remoteName, newHash);
           }
+
+          // Bundles whose bytes didn't change may now belong to a newer version.
+          this.applyRefreshedVersions(
+            await this.cacheManager!.refreshVersions(
+              manifestUrl,
+              newHashes,
+              source.extractHashes
+            )
+          );
         } catch (manifestError) {
           console.warn(`${LOG_PREFIX} manifest error for ${manifestUrl}`, manifestError);
           // Non-critical: network error for this manifest, continue with others
@@ -338,15 +370,23 @@ export class BundleCacheLayer {
     bundleUrl: string,
     remoteName: string,
     status: 'cache-hit' | 'downloaded' | 'skipped',
-    hash: string | undefined
+    hash: string | undefined,
+    version: ZephyrVersionInfo | undefined
   ): void {
     this.status.remotes[remoteName] = {
       remoteName,
       bundleUrl,
       status,
       hash,
+      version,
       loadedAt: Date.now(),
     };
+    // 'skipped' bundles are still evaluated, through the network fallback in register.ts.
+    if (status === 'skipped') {
+      this.loadedHashes.set(getBundleCacheKey(bundleUrl), undefined);
+    } else if (hash) {
+      this.loadedHashes.set(getBundleCacheKey(bundleUrl), hash);
+    }
     if (status === 'cache-hit' || status === 'downloaded') {
       this.status.pendingUpdates = this.status.pendingUpdates.filter(
         (name) => name !== remoteName
@@ -354,6 +394,26 @@ export class BundleCacheLayer {
     }
     this.notifyStatusChange();
     this.events.emitBundleLoad(bundleUrl, remoteName, status, hash);
+  }
+
+  /**
+   * Relabeled bundles run the same bytes as before, so loaded entries with those bytes
+   * take the new version right away.
+   */
+  private applyRefreshedVersions(relabeled: BundleMetadata[]): void {
+    let changed = false;
+    for (const meta of relabeled) {
+      for (const entry of Object.values(this.status.remotes)) {
+        if (
+          entry.hash === meta.bundleHash &&
+          getBundleCacheKey(entry.bundleUrl) === meta.bundleUrl
+        ) {
+          entry.version = meta.version;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.notifyStatusChange();
   }
 
   private applyDownloadedUpdates(): boolean {
@@ -387,7 +447,8 @@ export class BundleCacheLayer {
         bundleUrl,
         this.inferRemoteName(bundleUrl),
         'cache-hit',
-        expectedHash
+        expectedHash,
+        cached.metadata.version
       );
       return { status: 'cache-hit' };
     }
@@ -399,24 +460,31 @@ export class BundleCacheLayer {
       bundleUrl,
       expectedHash
     );
-    const { sha256 } = await NativeMFECache!.downloadFile(bundleUrl, destPath);
+    const downloaded = await this.cacheManager!.downloadVerifiedBundle(
+      bundleUrl,
+      destPath,
+      expectedHash,
+      COLD_LOAD_VERSION_INFO_TIMEOUT_MS
+    );
 
-    if (sha256 !== expectedHash) {
-      try {
-        await NativeMFECache!.deleteFile(destPath);
-      } catch {
-        /* ok */
-      }
-      this.recordBundleLoad(bundleUrl, remoteName, 'skipped', undefined);
+    if (!downloaded) {
+      this.recordBundleLoad(bundleUrl, remoteName, 'skipped', undefined, undefined);
       return { status: 'skipped' };
     }
 
     await this.cacheManager!.saveBundleToCache(remoteName, destPath, {
       bundleUrl,
-      bundleHash: sha256,
+      bundleHash: expectedHash,
+      version: downloaded.version,
     });
     await this.evalFromFile(destPath);
-    this.recordBundleLoad(bundleUrl, remoteName, 'downloaded', sha256);
+    this.recordBundleLoad(
+      bundleUrl,
+      remoteName,
+      'downloaded',
+      expectedHash,
+      downloaded.version
+    );
     return { status: 'downloaded' };
   }
 

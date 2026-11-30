@@ -73,7 +73,8 @@ export interface SnapshotAsset {
 
 /**
  * Where a large asset's bytes live when the edge keeps them outside its own storage
- * (Akamai: an Object Storage bucket, served through a 307 to `/__ze/o/{app}/{object}`).
+ * (Akamai: an Object Storage bucket, served through a 307 to the sibling path
+ * `{directory}/__ze_o~{application_uid}~{hash}`).
  */
 export interface SnapshotAssetStore {
   /** Hash of the stored bytes: the object key under the application. */

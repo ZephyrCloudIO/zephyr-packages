@@ -2325,8 +2325,8 @@ importers:
         specifier: catalog:module-federation
         version: 2.9.4
       '@module-federation/runtime-core':
-        specifier: 2.9.0
-        version: 2.9.0
+        specifier: 2.9.4
+        version: 2.9.4
       '@rslib/core':
         specifier: catalog:rslib
         version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.49.0)(typescript@7.0.2)

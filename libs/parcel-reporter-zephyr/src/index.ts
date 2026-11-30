@@ -1,10 +1,14 @@
 import { Reporter } from '@parcel/plugin';
 import {
-  assertZephyrBuildTarget,
+  assertZephyrBundlerBuildTarget,
   handleGlobalError,
+  isZephyrDisabled,
+  logZephyrDisabled,
+  ZeErrors,
   ZephyrEngine,
+  ZephyrError,
   type ZephyrBuildHooks,
-  type ZephyrBuildTarget,
+  type ZephyrBundlerBuildTarget,
 } from 'zephyr-agent';
 import type {
   ZephyrModuleFederationBuildMetadata,
@@ -18,7 +22,7 @@ import {
 
 export interface ZephyrParcelReporterOptions {
   /** Zephyr artifact family, including `tap-app` for TAP packages. */
-  target?: ZephyrBuildTarget;
+  target?: ZephyrBundlerBuildTarget;
   hooks?: ZephyrBuildHooks;
   /** Every independently published Module Federation container in the snapshot. */
   mfConfigs?: ZephyrModuleFederationConfig[];
@@ -26,9 +30,21 @@ export interface ZephyrParcelReporterOptions {
   federation?: ZephyrModuleFederationBuildMetadata[];
 }
 
+/** Turns Parcel's failure diagnostics into the error reported as `build:failed`. */
+function buildFailureError(
+  diagnostics: readonly { message?: string }[] | undefined
+): ZephyrError<'ERR_DEPLOY_LOCAL_BUILD'> {
+  const details = (diagnostics ?? [])
+    .map((diagnostic) => diagnostic.message)
+    .filter((message): message is string => !!message);
+  return new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+    message: details.length > 0 ? details.join('\n') : 'Parcel build failed.',
+  });
+}
+
 function createZephyrReporter(options?: ZephyrParcelReporterOptions) {
   if (options?.target !== undefined) {
-    assertZephyrBuildTarget(options.target, 'createZephyrReporter({ target })');
+    assertZephyrBundlerBuildTarget(options.target, 'createZephyrReporter({ target })');
   }
   assertTapModuleFederationMetadata(
     options?.target,
@@ -39,10 +55,21 @@ function createZephyrReporter(options?: ZephyrParcelReporterOptions) {
   // Create the engine and assets map outside the reporter function
   // so they persist between calls
   const { zephyr_engine_defer, zephyr_defer_create } = ZephyrEngine.defer_create();
+  let announcedDisabled = false;
 
   return new Reporter({
     report: async ({ event, options: parcelOptions }) => {
       try {
+        // Skip mode: Parcel builds the bundle as it is. No engine, token, git
+        // information or request. Only a successful build reports it was not deployed.
+        if (isZephyrDisabled()) {
+          if (event.type === 'buildSuccess' && !announcedDisabled) {
+            announcedDisabled = true;
+            logZephyrDisabled();
+          }
+          return;
+        }
+
         const projectRoot = parcelOptions.inputFS.cwd();
 
         switch (event.type) {
@@ -66,7 +93,7 @@ function createZephyrReporter(options?: ZephyrParcelReporterOptions) {
             {
               const zephyr_engine = await zephyr_engine_defer;
               if (zephyr_engine.hasActiveBuild) {
-                zephyr_engine.build_failed();
+                await zephyr_engine.build_failed(buildFailureError(event.diagnostics));
               }
             }
             break;

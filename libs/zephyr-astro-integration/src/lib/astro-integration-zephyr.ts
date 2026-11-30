@@ -11,14 +11,17 @@ import type {
   ZephyrModuleFederationConfig,
 } from 'zephyr-edge-contract';
 import {
-  assertZephyrBuildTarget,
+  assertZephyrBundlerBuildTarget,
   handleGlobalError,
   rewriteEnvReadsToVirtualModule,
   ZeErrors,
   zeBuildDashData,
   ZephyrError,
   ZephyrEngine,
+  isZephyrDisabled,
+  logZephyrDisabled,
   type ZephyrBuildHooks,
+  type ZephyrBundlerBuildTarget,
   type ZephyrBuildTarget,
 } from 'zephyr-agent';
 import { extractAstroAssetsFromBuildHook } from './internal/extract-astro-assets-map';
@@ -29,7 +32,7 @@ type AstroBuildDoneParams = HookParameters<'astro:build:done'> & {
 
 export interface ZephyrAstroOptions {
   /** Zephyr artifact family, including `tap-app` for TAP packages. */
-  target?: ZephyrBuildTarget;
+  target?: ZephyrBundlerBuildTarget;
   /** Every JSON-serializable Module Federation config emitted by the package SDK. */
   mfConfigs?: ZephyrModuleFederationConfig[];
   /** Dashboard metadata paired with each entry in `mfConfigs`. */
@@ -132,7 +135,20 @@ function assertTapModuleFederationMetadata(
 
 export function withZephyr(options?: ZephyrAstroOptions): AstroIntegration {
   if (options?.target !== undefined) {
-    assertZephyrBuildTarget(options.target, 'withZephyr({ target })');
+    assertZephyrBundlerBuildTarget(options.target, 'withZephyr({ target })');
+  }
+
+  // Skip mode: Astro builds the site as it is. No engine, token, git information,
+  // Vite rewrite or request. A successful build says it was not deployed.
+  if (isZephyrDisabled()) {
+    return {
+      name: 'with-zephyr',
+      hooks: {
+        'astro:build:done': () => {
+          logZephyrDisabled();
+        },
+      },
+    };
   }
 
   const preserveTapArtifactBytes = options?.target === 'tap-app';
@@ -318,6 +334,10 @@ export function withZephyr(options?: ZephyrAstroOptions): AstroIntegration {
           buildInProgress = false;
           await zephyr_engine.build_finished();
         } catch (error) {
+          if (buildInProgress && zephyr_engine?.hasActiveBuild !== false) {
+            buildInProgress = false;
+            await zephyr_engine?.build_failed(error);
+          }
           handleGlobalError(error);
         } finally {
           if (buildInProgress && zephyr_engine?.hasActiveBuild !== false) {

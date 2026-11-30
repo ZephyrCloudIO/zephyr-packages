@@ -1,4 +1,4 @@
-import type { ZephyrBuildHooks, ZephyrBuildTarget } from 'zephyr-agent';
+import type { ZephyrBuildHooks, ZephyrBundlerBuildTarget } from 'zephyr-agent';
 import type {
   ZephyrModuleFederationBuildMetadata,
   ZephyrModuleFederationConfig,
@@ -30,12 +30,12 @@ export interface NuxtOptionsWithNitro {
 
 export interface NuxtLike {
   options: NuxtOptionsWithNitro;
-  hook: (name: 'close', fn: () => void | Promise<void>) => void;
+  hook: (name: 'close' | 'build:error', fn: () => void | Promise<void>) => void;
 }
 
 export interface ZephyrNuxtOptions {
   /** Zephyr artifact family, including `tap-app` for TAP packages. */
-  target?: ZephyrBuildTarget;
+  target?: ZephyrBundlerBuildTarget;
   /** Every JSON-serializable Module Federation config emitted by the package SDK. */
   mfConfigs?: ZephyrModuleFederationConfig[];
   /** Dashboard metadata paired with each entry in `mfConfigs`. */

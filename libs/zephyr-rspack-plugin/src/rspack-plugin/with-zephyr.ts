@@ -1,16 +1,22 @@
 import type { Configuration as RspackConfiguration } from '@rspack/core';
 import {
-  assertZephyrBuildTarget,
+  assertZephyrBundlerBuildTarget,
   getGlobal,
   handleGlobalError,
+  isZephyrDisabled,
   ZephyrEngine,
   type ZephyrBuildTarget,
+  type ZephyrBundlerBuildTarget,
   type ZeResolvedDependency,
 } from 'zephyr-agent';
 import {
+  disableZephyrForXpack,
   extractFederatedDependencyPairs,
   extractLibraryType,
   coordinateXPackCompilers,
+  restorePlugins,
+  snapshotPlugins,
+  type PluginSnapshot,
   makeCopyOfModuleFederationOptions,
   mutWebpackFederatedRemotesConfig,
 } from 'zephyr-xpack-internal';
@@ -32,10 +38,10 @@ function mergeResolvedDependencies(
 
 function resolveBuildTarget(
   options: ZephyrRspackPluginOptions | undefined
-): ZephyrBuildTarget | undefined {
+): ZephyrBundlerBuildTarget | undefined {
   const target = options?.target;
   if (target !== undefined) {
-    assertZephyrBuildTarget(target, 'withZephyr({ target })');
+    assertZephyrBundlerBuildTarget(target, 'withZephyr({ target })');
   }
   return target;
 }
@@ -59,6 +65,10 @@ export function withZephyr(
     if (getGlobal().NX_GRAPH_CREATION) {
       return config;
     }
+    // Skip mode: build the bundle without any Zephyr step or network request.
+    if (isZephyrDisabled()) {
+      return disableZephyrForXpack(config);
+    }
     if (!Array.isArray(config)) {
       return (await _zephyr_configuration(config, {
         ...zephyrPluginOptions,
@@ -69,13 +79,16 @@ export function withZephyr(
       return config;
     }
 
-    const engine = await ZephyrEngine.create({
-      builder: 'rspack',
-      context: config[0]?.context,
-      target,
-    });
-    applyBuildTarget(engine, target);
+    let pluginSnapshot: PluginSnapshot | undefined;
+    let engine: ZephyrEngine | undefined;
     try {
+      pluginSnapshot = snapshotPlugins(config);
+      engine = await ZephyrEngine.create({
+        builder: 'rspack',
+        context: config[0]?.context,
+        target,
+      });
+      applyBuildTarget(engine, target);
       const { coordinator, compilers } = coordinateXPackCompilers(engine, config, {
         snapshotType: zephyrPluginOptions?.snapshotType,
         entrypoint: zephyrPluginOptions?.entrypoint,
@@ -91,8 +104,10 @@ export function withZephyr(
         });
       }
     } catch (error: unknown) {
-      if (engine.hasActiveBuild) engine.build_failed();
-      throw error;
+      // A half-configured compiler array would wait for compilers that never report.
+      if (pluginSnapshot) restorePlugins(config, pluginSnapshot);
+      if (engine?.hasActiveBuild) await engine.build_failed(error);
+      handleGlobalError(error, { failBuild: zephyrPluginOptions?.failBuild });
     }
     return config;
   };
@@ -123,7 +138,8 @@ async function _zephyr_configuration(
     const previousDependencies = zephyr_engine.federated_dependencies ?? [];
     const resolved_dependency_pairs = await zephyr_engine.resolve_remote_dependencies(
       dependencyPairs,
-      extractLibraryType(config.output?.library)
+      extractLibraryType(config.output?.library),
+      { failBuild: _zephyrOptions?.failBuild }
     );
     zephyr_engine.federated_dependencies = mergeResolvedDependencies(
       previousDependencies,
@@ -138,6 +154,7 @@ async function _zephyr_configuration(
         mfConfig: makeCopyOfModuleFederationOptions(config),
         wait_for_index_html: _zephyrOptions?.wait_for_index_html,
         hooks: _zephyrOptions?.hooks,
+        failBuild: _zephyrOptions?.failBuild,
         coordinator: _zephyrOptions?.__coordinator,
         participant: _zephyrOptions?.__participant,
         assetPrefix: _zephyrOptions?.__assetPrefix,
@@ -148,9 +165,9 @@ async function _zephyr_configuration(
       throw error;
     }
     if (zephyr_engine?.hasActiveBuild !== false) {
-      zephyr_engine?.build_failed();
+      await zephyr_engine?.build_failed(error);
     }
-    handleGlobalError(error);
+    handleGlobalError(error, { failBuild: _zephyrOptions?.failBuild });
   }
 
   return config;

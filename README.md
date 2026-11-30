@@ -30,6 +30,7 @@ Plugins within this repository are built for applications to deploy with Zephyr.
 - [`zephyr-repack-plugin`](libs/zephyr-repack-plugin/README.md) - A Rspack plugin for deploying with Zephyr building with React Native and Re.Pack
 - [`zephyr-rolldown-plugin`](libs/zephyr-rolldown-plugin/README.md) - A Rolldown plugin for deploying with Zephyr
 - [`zephyr-rspack-plugin`](libs/zephyr-rspack-plugin/README.md) - A Rspack plugin for deploying with Zephyr
+- [`zephyr-tap-runtime`](libs/zephyr-tap-runtime/README.md) - A host-owned TAP lifecycle runtime plugin for Module Federation
 - [`zephyr-webpack-plugin`](libs/zephyr-webpack-plugin/README.md) - A Webpack plugin for deploying with Zephyr
 
 ### Utility Packages
@@ -38,54 +39,79 @@ Plugins within this repository are built for applications to deploy with Zephyr.
 - `zephyr-xpack-internal` - Sharing types, module federation capabilities and utilities for bundler built on top of webpack or Rspack.
 - `zephyr-edge-contract` - Provide typings, constants and smaller utilites for Zephyr plugins.
 
+### AI Agent Skills
+
+Agent Skills that teach AI coding agents how to set up, deploy, and debug
+Zephyr live in [ZephyrCloudIO/skills](https://github.com/ZephyrCloudIO/skills).
+`zephyr-core` covers setup and deployment, with a guide for every bundler and
+framework integration in this repository. `zephyr-module-federation`,
+`zephyr-cli`, and `create-zephyr-apps` cover their own workflows. Zephyr does
+not need them at runtime.
+
+Install them with the [`skills` CLI](https://github.com/vercel-labs/skills):
+
+```bash
+# Pick from the list interactively
+npx skills add ZephyrCloudIO/skills
+
+# Or install specific skills
+npx skills add ZephyrCloudIO/skills --skill zephyr-core --skill zephyr-module-federation
+```
+
 ## Repository Structure
 
-This is an [Nx](https://nx.dev) monorepo.
+This is a [Turborepo](https://turborepo.com) monorepo. Libraries are built with
+[Rslib](https://lib.rsbuild.dev), tests run with [Rstest](https://rstest.rs), and
+repository checks use Oxlint, Oxfmt, and [Publint](https://publint.dev/).
 
 - `libs` - Contains all the plugins and utility packages.
 - `examples` - Contains examples to use and test the plugins.
 
 ## Using this repository
 
-```
+```bash
 pnpm install
 ```
+
+For the opaque `tap-app` build-target contract, see
+[the target documentation](docs/tap-app-publication.md). For the list of build targets
+and which entry points accept `worker`, see [build targets](docs/build-targets.md).
 
 ## Available Scripts
 
 ### Development
 
-- `pnpm dev` - Starts the development server
-- `pnpm build` - Builds the application for production
-- `pnpm start` - Runs the production build
+- `pnpm build` - Builds every package under `libs`
+- `pnpm build-all` - Builds all packages and examples in dependency order
+- `pnpm typecheck` - Type-checks the TypeScript project-reference graph
 
 ### Testing
 
 - `pnpm test` - Runs the test suite
-- `pnpm test:watch` - Runs tests in watch mode
+- `pnpm test:affected` - Runs tests affected by the current branch
+- `pnpm test:coverage` - Runs the repository-wide Rstest coverage suite
+- `pnpm test:examples` - Runs example unit tests and the production deployment E2E suite
+
+PR CI builds and deploys affected examples by default. Apply the
+`ci:force-example-builds` label to rerun required PR CI, build and deploy every
+example with a build script, and refresh the Zephyr preview links. Remove the
+label to return future PR updates to affected-only builds.
 
 ### Linting & Formatting
 
 - `pnpm lint` - Checks code for linting errors
-- `pnpm format` - Formats code using Prettier
+- `pnpm publint` - Checks built npm packages for packaging errors and warnings
+- `pnpm format:check` - Checks formatting with Oxfmt
+- `pnpm format` - Formats code with Oxfmt
 
 ### Version Management
 
-- `pnpm bump-patch` - Automated patch version bump across all packages
-- `pnpm bump-minor` - Automated minor version bump across all packages
-- `pnpm bump-major` - Automated major version bump across all packages
+- Stable releases are prepared by Release Please from Conventional Commits on
+  `main`.
+- Merge the generated release PR to update every package and plugin manifest,
+  create the `vX.Y.Z` tag and GitHub Release, and publish packages to npm.
+- Manual `pnpm bump-*` scripts and hand-created stable tags are retired.
 
-  These scripts automate the version release process:
-  - Runs `pnpm audit --audit-level high` before making any version changes
-  - Increments the selected version in root and all lib package.json files
-  - Creates a commit with conventional commit message
-  - Creates a git tag (vX.X.X)
-  - If on main/master branch, creates a new feature branch and opens a PR
-  - Pushes changes and tags to origin
-
-  **Requirements:**
-  - Clean working directory (no uncommitted changes)
-  - gh CLI installed and authenticated (for automatic PR creation)
-  - Git configured with push access to origin
+See [Release automation](docs/releasing.md) for the complete release policy.
 
 Note: Please ensure you have run `pnpm install` before executing any of these commands.

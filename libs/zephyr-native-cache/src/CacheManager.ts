@@ -1,14 +1,18 @@
 import NativeMFECache from './NativeMFECache';
-import type { BundleMetadata, CachedBundleResult, MFECacheConfig } from './types';
+import type {
+  BundleMetadata,
+  CachedBundleResult,
+  MFECacheConfig,
+  ZephyrVersionInfo,
+} from './types';
+import { getBundleCacheKey, getBundleCacheVariant } from './cache-key';
+import {
+  fetchVersionInfo,
+  toVersionedBundleUrl,
+  VERSION_INFO_TIMEOUT_MS,
+} from './version-info';
 
 const LOG_PREFIX = '[MFE-Cache]';
-
-/**
- * Strip query params so the same physical bundle maps to one cache key regardless of
- * which caller built the URL (MF runtime vs. manifest extractor use different param
- * orderings). Query params are still used for the HTTP request itself.
- */
-const cacheKey = (url: string): string => url.split('?')[0];
 
 // Default configuration values
 const DEFAULT_MAX_CACHE_SIZE_BYTES = 20 * 1024 * 1024; // 20MB
@@ -23,6 +27,7 @@ export class CacheManager {
   private urlIndex = new Map<string, BundleMetadata>();
 
   private initialized = false;
+  private manifestWrite: Promise<boolean> = Promise.resolve(true);
 
   constructor(config: MFECacheConfig = {}) {
     this.config = config;
@@ -55,7 +60,7 @@ export class CacheManager {
   }
 
   async getCachedBundle(bundleUrl: string): Promise<CachedBundleResult | null> {
-    const meta = this.urlIndex.get(cacheKey(bundleUrl));
+    const meta = this.urlIndex.get(getBundleCacheKey(bundleUrl));
     if (!meta || meta.status !== 'active') return null;
 
     // Verify file still exists on disk
@@ -64,6 +69,7 @@ export class CacheManager {
       if (!exists) {
         // File gone, remove from index
         this.removeBundleMetadata(meta);
+        await this.saveDiskManifest();
         return null;
       }
     }
@@ -71,15 +77,32 @@ export class CacheManager {
     return { source: 'disk', filePath: meta.filePath, metadata: meta };
   }
 
-  async getBundleDestPath(remoteName: string, bundleUrl: string): Promise<string> {
+  async getBundleDestPath(
+    remoteName: string,
+    bundleUrl: string,
+    bundleHash?: string
+  ): Promise<string> {
     try {
       const url = new URL(bundleUrl);
-      const hostDir = url.host.replace(/:/g, '_');
+      const hostDir = `${url.protocol.replace(':', '')}_${url.host}`.replace(/:/g, '_');
       // Strip trailing slashes — some URL paths end with "/" which creates a directory instead of a file
-      const pathname = url.pathname.replace(/^\/+/, '').replace(/\/+$/, '');
+      let pathname = this.sanitizeRelativePath(url.pathname);
+      pathname ||= `${this.sanitizeRelativePath(remoteName) || 'bundle'}.bundle`;
+      const variant = getBundleCacheVariant(bundleUrl);
+      const contentVariant = bundleHash?.replace(/[^a-z0-9_-]/gi, '').slice(0, 64);
+      const suffix = [variant, contentVariant].filter(Boolean).join('.');
+      if (suffix) {
+        const extensionIndex = pathname.lastIndexOf('.');
+        pathname =
+          extensionIndex > pathname.lastIndexOf('/')
+            ? `${pathname.slice(0, extensionIndex)}.${suffix}${pathname.slice(extensionIndex)}`
+            : `${pathname}.${suffix}`;
+      }
       return `${this.bundleDir}/${hostDir}/${pathname}`;
     } catch {
-      return `${this.bundleDir}/${remoteName}/${remoteName}.bundle`;
+      const safeRemoteName = this.sanitizeRelativePath(remoteName) || 'unknown';
+      const filename = safeRemoteName.split('/').pop() ?? 'unknown';
+      return `${this.bundleDir}/${safeRemoteName}/${filename}.bundle`;
     }
   }
 
@@ -89,16 +112,16 @@ export class CacheManager {
     metadata: {
       bundleUrl: string;
       bundleHash?: string;
-      buildVersion?: string;
+      version?: ZephyrVersionInfo;
     }
   ): Promise<BundleMetadata> {
     const now = Date.now();
     const meta: BundleMetadata = {
       remoteName,
       bundleHash: metadata.bundleHash ?? '',
-      buildVersion: metadata.buildVersion ?? '',
+      version: metadata.version,
       filePath,
-      bundleUrl: cacheKey(metadata.bundleUrl),
+      bundleUrl: getBundleCacheKey(metadata.bundleUrl),
       downloadedAt: now,
       lastUsedAt: now,
       status: 'active',
@@ -106,16 +129,111 @@ export class CacheManager {
       lastRetryAt: null,
     };
 
+    const previous = this.urlIndex.get(meta.bundleUrl);
     this.urlIndex.set(meta.bundleUrl, meta);
 
     // Persist manifest to disk
-    await this.saveDiskManifest();
+    const persisted = await this.saveDiskManifest();
+    if (persisted && previous && previous.filePath !== meta.filePath) {
+      await this.deleteBundleFiles(previous);
+    }
 
     return meta;
   }
 
+  /**
+   * Download `bundleUrl` to `destPath` and verify it against `expectedHash`. The bytes
+   * are fetched from the Zephyr version the URL's host currently serves (its immutable
+   * version URL) when the edge reports one, so the returned version provably describes
+   * the file. Falls back to `bundleUrl` itself, without a version, when the version
+   * lookup or the versioned download fails or doesn't match. Returns null when nothing
+   * matched. `versionInfoTimeoutMs` bounds the version lookup, which delays the
+   * download.
+   */
+  async downloadVerifiedBundle(
+    bundleUrl: string,
+    destPath: string,
+    expectedHash: string,
+    versionInfoTimeoutMs?: number
+  ): Promise<{ version: ZephyrVersionInfo | undefined } | null> {
+    const version = await fetchVersionInfo(bundleUrl, versionInfoTimeoutMs);
+    const versionedUrl = version && toVersionedBundleUrl(bundleUrl, version.versionUrl);
+    if (versionedUrl) {
+      try {
+        if (await this.downloadMatching(versionedUrl, destPath, expectedHash)) {
+          return { version };
+        }
+      } catch (error) {
+        console.warn(`${LOG_PREFIX} versioned download failed: ${versionedUrl}`, error);
+      }
+    }
+    if (await this.downloadMatching(bundleUrl, destPath, expectedHash)) {
+      return { version: undefined };
+    }
+    return null;
+  }
+
+  /**
+   * Relabel cached bundles whose bytes a newer Zephyr version also serves. A publish that
+   * leaves a bundle's bytes unchanged doesn't trigger a download, so without this the
+   * bundle would keep naming the version it was first downloaded from.
+   *
+   * `hashes` maps the bundle URLs listed by `manifestUrl` to their current hashes. Only
+   * cached bundles with that hash are considered. The new version is taken only when that
+   * version's own (immutable) manifest lists the same hash for the bundle, so a publish
+   * landing between the two requests can't mislabel the file. Returns the relabeled
+   * metadata.
+   */
+  async refreshVersions(
+    manifestUrl: string,
+    hashes: Map<string, string>,
+    extractHashes: (manifest: unknown, manifestUrl: string) => Map<string, string>
+  ): Promise<BundleMetadata[]> {
+    const unchanged: BundleMetadata[] = [];
+    for (const [bundleUrl, hash] of hashes) {
+      const meta = this.urlIndex.get(getBundleCacheKey(bundleUrl));
+      if (meta?.bundleHash === hash) unchanged.push(meta);
+    }
+    if (!unchanged.length) return [];
+
+    const version = await fetchVersionInfo(manifestUrl);
+    if (!version) return [];
+    const stale = unchanged.filter(
+      (meta) => meta.version?.snapshotId !== version.snapshotId
+    );
+    const versionedManifestUrl =
+      stale.length && toVersionedBundleUrl(manifestUrl, version.versionUrl);
+    if (!versionedManifestUrl) return [];
+
+    let verified: Map<string, string>;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), VERSION_INFO_TIMEOUT_MS);
+    try {
+      const response = await fetch(versionedManifestUrl, { signal: controller.signal });
+      if (!response.ok) return [];
+      // Keyed like `hashes`: bundle URLs resolve against the environment manifest URL.
+      verified = extractHashes(await response.json(), manifestUrl);
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timeout);
+    }
+    const verifiedHashes = new Map<string, string>();
+    for (const [bundleUrl, hash] of verified) {
+      verifiedHashes.set(getBundleCacheKey(bundleUrl), hash);
+    }
+
+    const relabeled = stale.filter(
+      (meta) => verifiedHashes.get(meta.bundleUrl) === meta.bundleHash
+    );
+    if (!relabeled.length) return [];
+    for (const meta of relabeled) meta.version = version;
+    await this.saveDiskManifest();
+    return relabeled;
+  }
+
   async updateLastUsedAt(bundleUrl: string): Promise<void> {
-    const meta = this.urlIndex.get(cacheKey(bundleUrl));
+    const meta = this.urlIndex.get(getBundleCacheKey(bundleUrl));
     if (!meta) {
       return;
     }
@@ -127,50 +245,43 @@ export class CacheManager {
     return Array.from(this.urlIndex.values());
   }
 
-  async removeAll(remoteName: string): Promise<void> {
+  async removeAll(remoteName: string, persist = true): Promise<void> {
+    let removed = false;
     for (const meta of this.urlIndex.values()) {
       if (meta.remoteName === remoteName) {
         await this.deleteBundleFiles(meta);
         this.removeBundleMetadata(meta);
+        removed = true;
       }
+    }
+    if (removed && persist) {
+      await this.saveDiskManifest();
     }
   }
 
   /**
    * Pre-download a bundle if its hash has changed. Returns true if a new version was
-   * downloaded, false if skipped or failed. `force` is used when a runtime manifest
-   * validator changed and the bundle should be refreshed even if its byte hash matches.
+   * downloaded, false if skipped or failed.
    */
-  async preDownloadBundle(
-    bundleUrl: string,
-    newHash: string,
-    options: { force?: boolean } = {}
-  ): Promise<boolean> {
+  async preDownloadBundle(bundleUrl: string, newHash: string): Promise<boolean> {
     if (!NativeMFECache) return false;
 
-    const existing = this.urlIndex.get(cacheKey(bundleUrl));
-    // Already cached with same hash — skip
-    if (!options.force && existing?.bundleHash === newHash) return false;
+    const existing = this.urlIndex.get(getBundleCacheKey(bundleUrl));
+    const cached = await this.getCachedBundle(bundleUrl);
+    // Already cached with the same hash and still present on disk — skip.
+    if (cached?.metadata.bundleHash === newHash) return false;
 
     const remoteName = existing?.remoteName ?? this.inferRemoteName(bundleUrl);
-    const destPath = await this.getBundleDestPath(remoteName, bundleUrl);
+    const destPath = await this.getBundleDestPath(remoteName, bundleUrl, newHash);
 
     try {
-      const { sha256 } = await NativeMFECache.downloadFile(bundleUrl, destPath);
-
-      // Verify downloaded content matches expected hash
-      if (sha256 !== newHash) {
-        try {
-          await NativeMFECache.deleteFile(destPath);
-        } catch {
-          /* ok */
-        }
-        return false;
-      }
+      const downloaded = await this.downloadVerifiedBundle(bundleUrl, destPath, newHash);
+      if (!downloaded) return false;
 
       await this.saveBundleToCache(remoteName, destPath, {
         bundleUrl,
-        bundleHash: sha256,
+        bundleHash: newHash,
+        version: downloaded.version,
       });
 
       console.info(`${LOG_PREFIX} pre-downloaded updated bundle: ${bundleUrl}`);
@@ -186,11 +297,12 @@ export class CacheManager {
       remoteNames.add(meta.remoteName);
     }
     for (const name of remoteNames) {
-      await this.removeAll(name);
+      await this.removeAll(name, false);
     }
     // Remove disk manifest
     if (NativeMFECache) {
       try {
+        await this.manifestWrite;
         await NativeMFECache.deleteFile(this.manifestPath);
       } catch {
         /* ok */
@@ -201,28 +313,52 @@ export class CacheManager {
 
   // --- Private helpers ---
 
+  private async downloadMatching(
+    url: string,
+    destPath: string,
+    expectedHash: string
+  ): Promise<boolean> {
+    const { sha256 } = await NativeMFECache!.downloadFile(url, destPath);
+    if (sha256 === expectedHash) return true;
+    try {
+      await NativeMFECache!.deleteFile(destPath);
+    } catch {
+      /* ok */
+    }
+    return false;
+  }
+
   private get manifestPath(): string {
     return `${this.bundleDir}/cache-manifest.json`;
   }
 
   /** Persist all metadata to a JSON file on disk */
-  private async saveDiskManifest(): Promise<void> {
-    if (!NativeMFECache) return;
-    try {
-      // Store filePath as relative to bundleDir so it survives app UUID changes
-      const bundles = Array.from(this.urlIndex.values()).map((meta) => ({
-        ...meta,
-        filePath: meta.filePath.startsWith(this.bundleDir)
-          ? meta.filePath.slice(this.bundleDir.length + 1)
-          : meta.filePath,
-      }));
-      const manifest: Record<string, any> = {
-        bundles,
-      };
-      await NativeMFECache.writeFile(this.manifestPath, JSON.stringify(manifest), 'utf8');
-    } catch {
-      // non-critical
-    }
+  private saveDiskManifest(): Promise<boolean> {
+    const nativeCache = NativeMFECache;
+    if (!nativeCache) return Promise.resolve(false);
+    const write = async () => {
+      try {
+        // Build the snapshot inside the serialized writer so concurrent downloads cannot
+        // persist an older view after a newer one.
+        const bundles = Array.from(this.urlIndex.values()).map((meta) => ({
+          ...meta,
+          filePath: meta.filePath.startsWith(this.bundleDir)
+            ? meta.filePath.slice(this.bundleDir.length + 1)
+            : meta.filePath,
+        }));
+        await nativeCache.writeFile(
+          this.manifestPath,
+          JSON.stringify({ bundles }),
+          'utf8'
+        );
+        return true;
+      } catch {
+        // non-critical
+        return false;
+      }
+    };
+    this.manifestWrite = this.manifestWrite.then(write, write);
+    return this.manifestWrite;
   }
 
   /** Recover cache index from disk manifest */
@@ -243,6 +379,7 @@ export class CacheManager {
         // Verify the bundle file still exists
         const fileOk = await NativeMFECache.fileExists(meta.filePath);
         if (!fileOk) continue;
+        meta.bundleUrl = getBundleCacheKey(meta.bundleUrl);
         this.urlIndex.set(meta.bundleUrl, meta);
       }
 
@@ -269,6 +406,15 @@ export class CacheManager {
       const last = url.split('/').pop() ?? 'unknown';
       return last.split('.')[0];
     }
+  }
+
+  private sanitizeRelativePath(value: string): string {
+    return value
+      .replace(/\\/g, '/')
+      .split('/')
+      .filter((segment) => segment && segment !== '.' && segment !== '..')
+      .map((segment) => segment.replace(/[^a-z0-9._@%+-]/gi, '_'))
+      .join('/');
   }
 
   private async deleteBundleFiles(meta: BundleMetadata): Promise<void> {
@@ -327,7 +473,7 @@ export class CacheManager {
 
     for (const { meta, size } of candidates) {
       // Stop if we're under the max size limit
-      if (currentSize < maxSize) {
+      if (currentSize <= maxSize) {
         break;
       }
       // Never go below min cache size

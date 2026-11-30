@@ -1,5 +1,6 @@
 import type { ModuleFederationRuntimePlugin } from '@module-federation/runtime';
 import { getZephyrNativeCacheNamespace } from './zephyr-global';
+import { getBundleCacheKey } from './cache-key';
 
 type AfterResolveArgs = Parameters<
   NonNullable<ModuleFederationRuntimePlugin['afterResolve']>
@@ -47,8 +48,7 @@ interface RuntimePluginCacheLayer {
   registerBundleHash: (bundleUrl: string, hash: string) => void;
   registerManifestSource: (
     manifestUrl: string,
-    extractHashes: (manifest: Manifest, manifestUrl: string) => Map<string, string>,
-    initialHashes?: Map<string, string>
+    extractHashes: (manifest: Manifest, manifestUrl: string) => Map<string, string>
   ) => void;
 }
 
@@ -210,10 +210,10 @@ export default function (): ModuleFederationRuntimePlugin {
 
           const hashes = extractBundleHashes(manifest, manifestUrl);
           for (const [url, hash] of hashes) {
-            cacheLayer.registerBundleHash(url.split('?')[0], hash);
+            cacheLayer.registerBundleHash(getBundleCacheKey(url), hash);
           }
 
-          cacheLayer.registerManifestSource(manifestUrl, extractBundleHashes, hashes);
+          cacheLayer.registerManifestSource(manifestUrl, extractBundleHashes);
         }
       }
     } catch {

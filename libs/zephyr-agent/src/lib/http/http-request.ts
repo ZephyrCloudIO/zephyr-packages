@@ -4,15 +4,30 @@ import {
   ZE_IS_PREVIEW,
   ZEPHYR_API_ENDPOINT,
 } from 'zephyr-edge-contract';
+import { environmentDeniedError } from '../deployment/deploy-denied';
 import { ZeErrors, ZephyrError } from '../errors';
 import { ze_log } from '../logging/debug';
 import { cleanTokens } from '../node-persist/token';
+import { redactString, redactUrl, safeStringifyForLogging } from '../security/redaction';
 import { fetchWithRetries } from './fetch-with-retries';
+import { createHttpResponseError } from './http-failure';
 
 /** Http request wrapper that returns a tuple with the response data or an error. */
 export type HttpResponse<T> =
   | [ok: true, error: null, data: T]
   | [ok: false, error: Error];
+
+export interface HttpRequestOptions extends RequestInit {
+  /**
+   * The credential this request authenticates with. A 401 invalidates only this
+   * credential, so a delayed response cannot remove a newer token persisted by another
+   * process. Authenticated callers should always set it alongside the `Authorization`
+   * header; omitting it falls back to invalidating all stored authentication.
+   */
+  credentialToken?: string;
+  /** Internal requests which are themselves refreshing credentials must not recurse. */
+  skipTokenCleanup?: boolean;
+}
 
 export type UrlString =
   | string
@@ -61,53 +76,66 @@ function redactResponse(
   response?: unknown,
   startTime = Date.now()
 ): string {
-  const str = [
-    `[${options.method || 'GET'}][${url}]: ${Date.now() - startTime}ms`,
+  return [
+    `[${options.method || 'GET'}][${redactUrl(url)}]: ${Date.now() - startTime}ms`,
     data?.length ? ` - ${((data.length ?? 0) / 1024).toFixed(2)}kb` : '',
-    response ? `Response: ${response}` : '',
-    options ? `Options: ${JSON.stringify(options)}` : '',
+    response !== undefined ? `Response: ${redactString(String(response))}` : '',
+    `Options: ${safeStringifyForLogging(options)}`,
   ].join('\n');
-
-  return str
-    .replace(/Bearer ([^"|']+)/gi, 'Bearer [REDACTED]')
-    .replace(/"?jwt"?:["|\W']{0,2}([^"|']+)(["|'])/gi, 'jwt: [REDACTED]')
-    .replace(/"?jobToken"?:["|\W']{0,2}([^"|']+)(["|'])/gi, 'jobToken: [REDACTED]')
-    .replace(/"?access_token"?:["|\W']{0,2}([^"|']+)(["|'])/gi, 'access_token: [REDACTED]');
 }
 
 /** Main HTTP request function that handles the request and response */
 export async function makeHttpRequest<T = void>(
   url: URL,
-  options: RequestInit = {},
+  options: HttpRequestOptions = {},
   data?: string | Buffer
 ): Promise<HttpResponse<T>> {
   const startTime = Date.now();
+  const { credentialToken, skipTokenCleanup = false, ...requestOptions } = options;
 
   try {
+    // TODO(ZephyrCloudIO/zephyr-cloud-io#4595): propagate trace context (ST-16 OpenTelemetry).
     const response = await fetchWithRetries(url, {
-      ...options,
+      ...requestOptions,
+      // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): a typed body instead of a cast.
       body: data as BodyInit | null | undefined,
     });
 
     const resText = await response.text();
 
     if (response.status === 401) {
-      // Clean the tokens and throw an error
-      await cleanTokens();
-      throw new ZephyrError(ZeErrors.ERR_AUTH_ERROR, {
-        message: 'Unauthenticated request',
+      const authenticationError = new ZephyrError(ZeErrors.ERR_AUTH_ERROR, {
+        message: 'The request authentication is invalid or expired.',
       });
+
+      if (!skipTokenCleanup) {
+        try {
+          await cleanTokens(credentialToken);
+        } catch (error) {
+          ze_log.error('Failed to remove rejected authentication credentials:', error);
+        }
+      }
+
+      throw authenticationError;
     }
 
     if (response.status === 403) {
+      // A permission profile refused the write: report the denied environments, not a
+      // generic access error (ZephyrCloudIO/zephyr-cloud-io#4005).
+      const denied = environmentDeniedError(safe_json_parse<unknown>(resText));
+      if (denied) {
+        throw denied;
+      }
+
+      // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): read the Problem Details of other 403s.
       throw new ZephyrError(ZeErrors.ERR_AUTH_FORBIDDEN_ERROR, {
-        message: 'Unauthorized request',
+        message: 'The authenticated account does not have access to this target.',
       });
     }
 
-    const message = redactResponse(url, options, data, resText, startTime);
+    const message = redactResponse(url, requestOptions, data, resText, startTime);
 
-    if (message === 'Not Implemented') {
+    if (resText.trim() === 'Not Implemented') {
       throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
         message: 'Not implemented yet. Please get in contact with our support.',
       });
@@ -121,14 +149,19 @@ export async function makeHttpRequest<T = void>(
     const resData = safe_json_parse<unknown>(resText) ?? resText;
 
     if (!response.status || response.status >= 300) {
-      throw new ZephyrError(ZeErrors.ERR_HTTP_ERROR, {
+      throw createHttpResponseError({
         status: response.status,
-        url: url.toString(),
-        content: typeof resData === 'string' ? resData : JSON.stringify(resData),
-        method: options.method?.toUpperCase() ?? 'GET',
+        url: redactUrl(url),
+        content:
+          typeof resData === 'string'
+            ? redactString(resData)
+            : safeStringifyForLogging(resData),
+        method: requestOptions.method?.toUpperCase() ?? 'GET',
       });
     }
 
+    // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): parse with the caller's parser, not a
+    // cast; wrap a thrown non-Error value.
     return [true, null, resData as T];
   } catch (error) {
     return [false, error as Error];
@@ -138,7 +171,7 @@ export async function makeHttpRequest<T = void>(
 /** Creates a request that returns a promise for the HTTP response */
 export function makeRequest<T = void>(
   urlStr: UrlString,
-  options: RequestInit = {},
+  options: HttpRequestOptions = {},
   data?: string | Buffer
 ): Promise<HttpResponse<T>> {
   const url = parseUrl(urlStr);

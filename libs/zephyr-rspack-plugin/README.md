@@ -36,6 +36,20 @@ pnpm add --save-dev zephyr-rspack-plugin
 bun add --dev zephyr-rspack-plugin
 ```
 
+## AI Agent Skills (Optional)
+
+The `zephyr-core` Agent Skill teaches AI coding agents how to set up and debug
+this package, with a dedicated
+[Rspack guide](https://github.com/ZephyrCloudIO/skills/blob/main/skills/zephyr-core/references/integrations/rspack.md).
+Zephyr does not need it at runtime. Add it to your project with the
+[`skills` CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add ZephyrCloudIO/skills --skill zephyr-core
+```
+
+Add `--skill zephyr-module-federation` if the application uses Module Federation.
+
 ## Usage
 
 ### With Nx and Rspack
@@ -91,6 +105,11 @@ const config = {
 module.exports = withZephyr()(config);
 ```
 
+Rspack configuration arrays are treated as one logical application build. Client and
+server compiler assets are merged only after every compiler finishes, then uploaded once.
+For custom output layouts, pass `snapshotType: 'ssr'` and an `entrypoint` relative to the
+shared output root.
+
 ### TypeScript Configuration
 
 ```typescript
@@ -107,8 +126,12 @@ const config: Configuration = {
   // ... other configuration
 };
 
-export default withZephyr()(config);
+export default withZephyr({ target: 'tap-app' })(config);
 ```
+
+The optional `target` accepts `web`, `ios`, `android`, or `tap-app`. Zephyr applies it
+before resolving Module Federation remotes so target-specific deployments resolve
+consistently.
 
 ## Features
 

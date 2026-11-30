@@ -1,16 +1,41 @@
 /* istanbul ignore file */
 
 // edge api
+export {
+  assertZephyrBuildTarget,
+  assertZephyrBundlerBuildTarget,
+  isZephyrBuildTarget,
+  ZEPHYR_BUILD_TARGETS,
+  ZEPHYR_BUNDLER_BUILD_TARGETS,
+  type ZephyrBuildTarget,
+  type ZephyrBundlerBuildTarget,
+} from './lib/build-target';
 export type {
   GatewayPublishRequest,
+  PublishGrantClaims,
+  PublishGrantTokenUse,
+  PublishGrantVersion,
   PublishRequest,
   PublishTarget,
   PublishTargets,
   StageZeroPublishRequest,
 } from './lib/edge-api/publish-request';
+export type {
+  BuildStatsResponse,
+  DeniedEnvironment,
+  EnvironmentDeniedResponse,
+  IgnoredEnv,
+  PublishOutcome,
+  UploadDeniedEnvironment,
+} from './lib/edge-api/publish-outcome';
 export type { ZeEnvs, ZeUploadBuildStats } from './lib/edge-api/ze-envs-request';
 
 export type { ZephyrPluginOptions } from './lib/plugin-options/zephyr-webpack-plugin-options';
+export type {
+  ZephyrModuleFederationBuildMetadata,
+  ZephyrModuleFederationConfig,
+  ZephyrLegacyModuleFederationConfig,
+} from './lib/module-federation';
 export * as ZeUtils from './lib/promise';
 export type { Snapshot, SnapshotAsset, SnapshotMetadata } from './lib/snapshot';
 export { createApplicationUid } from './lib/utils/create-application-uid';
@@ -41,6 +66,7 @@ export type {
   ZephyrNativeCacheNamespace,
   ZephyrNativeCacheRefs,
   ZephyrNativeCacheState,
+  ZephyrNativeEnvStorage,
   ZephyrRuntimeManifestEntry,
   ZephyrRuntimeNamespace,
 } from './lib/zephyr-global';

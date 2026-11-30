@@ -2,27 +2,47 @@ name: Setup Node and PNPM
 description: Sets up Node.js and PNPM with caching
 
 inputs:
-  os:
-    required: true
-    description: 'Operating system'
-    default: ubuntu-latest
   node-version:
     required: true
     description: 'Node.js version'
-    default: '24'
+    default: '24.22.1'
+  cache-enabled:
+    required: false
+    description: 'Enable the pnpm dependency cache'
+    default: 'true'
+  cache-key-suffix:
+    required: false
+    description: >
+      Optional suffix appended to the pnpm store cache key.
+      Use a distinct value per job (e.g. "e2e", "test") so that parallel jobs
+      running on the same OS never race to reserve the same cache entry.
+    default: ''
 
 runs:
   using: 'composite'
   steps:
-    - uses: pnpm/action-setup@v4
+    - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
       with:
-        version: 10
         run_install: false
-    - uses: actions/setup-node@v6
+    # Set up Node without built-in pnpm caching; we manage the cache explicitly
+    # below so parallel jobs on the same OS can use distinct keys and never race
+    # to reserve the same cache entry (which causes a guaranteed save failure for
+    # one of them and a cold install on every subsequent run).
+    - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
       with:
         node-version: ${{ inputs.node-version }}
-        cache: 'pnpm'
-        cache-dependency-path: '**/pnpm-lock.yaml'
         registry-url: 'https://registry.npmjs.org'
-    - run: pnpm install --prefer-offline
+    - if: inputs.cache-enabled == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.pnpm-store
+        # Key includes OS, arch, lock-file hash, and an optional per-job suffix so
+        # concurrent jobs on the same OS never contend for the same cache slot.
+        key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/pnpm-lock.yaml') }}-${{ inputs.cache-key-suffix }}
+        restore-keys: |
+          pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/pnpm-lock.yaml') }}-
+          pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+    - run: pnpm config set store-dir ~/.pnpm-store
+      shell: bash
+    - run: pnpm install --frozen-lockfile --prefer-offline
       shell: bash

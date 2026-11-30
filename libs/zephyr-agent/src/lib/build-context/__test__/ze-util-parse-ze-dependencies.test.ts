@@ -1,4 +1,10 @@
-import { parseZeDependencies, parseZeDependency } from '../ze-util-parse-ze-dependencies';
+import { describe, expect, it } from '@rstest/core';
+
+import {
+  applyTargetPlaceholder,
+  parseZeDependencies,
+  parseZeDependency,
+} from '../ze-util-parse-ze-dependencies';
 
 describe('parseZeDependencies', () => {
   it('should parse multiple dependencies correctly', () => {
@@ -99,12 +105,57 @@ describe('parseZeDependency', () => {
     });
   });
 
-  it('should handle workspace:* dependency', () => {
+  it('should keep workspace:* for branch-aware resolution', () => {
     const result = parseZeDependency('local-workspace-dep', 'workspace:*');
     expect(result).toEqual({
       version: 'workspace:*',
       registry: 'zephyr',
       app_uid: 'local-workspace-dep',
+    });
+  });
+
+  it('should resolve app-prefixed workspace:* to the remote app_uid and keep workspace:*', () => {
+    const result = parseZeDependency('rspack_mf_remote', 'rspack_mf_remote@workspace:*');
+    expect(result).toEqual({
+      version: 'workspace:*',
+      registry: 'zephyr',
+      app_uid: 'rspack_mf_remote',
+    });
+  });
+
+  it('should resolve a scoped app-prefixed workspace:* dependency', () => {
+    const result = parseZeDependency('host', '@app-zephyr/host@workspace:*');
+    expect(result).toEqual({
+      version: 'workspace:*',
+      registry: 'zephyr',
+      app_uid: '@app-zephyr/host',
+    });
+  });
+
+  it('should pass through an explicit workspace range as semver', () => {
+    const result = parseZeDependency('local-workspace-dep', 'workspace:^1.2.3');
+    expect(result).toEqual({
+      version: '^1.2.3',
+      registry: 'zephyr',
+      app_uid: 'local-workspace-dep',
+    });
+  });
+
+  it('should normalize workspace:^, workspace:~ and bare workspace: to workspace:*', () => {
+    expect(parseZeDependency('dep', 'workspace:^')).toEqual({
+      version: 'workspace:*',
+      registry: 'zephyr',
+      app_uid: 'dep',
+    });
+    expect(parseZeDependency('dep', 'workspace:~')).toEqual({
+      version: 'workspace:*',
+      registry: 'zephyr',
+      app_uid: 'dep',
+    });
+    expect(parseZeDependency('dep', 'workspace:')).toEqual({
+      version: 'workspace:*',
+      registry: 'zephyr',
+      app_uid: 'dep',
     });
   });
 
@@ -133,5 +184,25 @@ describe('parseZeDependency', () => {
       registry: 'custom-registry',
       app_uid: 'remote-app',
     });
+  });
+});
+
+describe('build target placeholder', () => {
+  it('selects the per-target label for every build target', () => {
+    const { app_uid, version } = parseZeDependency(
+      'remote',
+      'zephyr:remote@dev-${target}'
+    );
+
+    expect(app_uid).toBe('remote');
+    expect(applyTargetPlaceholder(version, 'ios')).toBe('dev-ios');
+    expect(applyTargetPlaceholder(version, 'android')).toBe('dev-android');
+    expect(applyTargetPlaceholder(version, 'web')).toBe('dev-web');
+  });
+
+  it('replaces every occurrence and leaves selectors without it unchanged', () => {
+    expect(applyTargetPlaceholder('${target}-dev-${target}', 'ios')).toBe('ios-dev-ios');
+    expect(applyTargetPlaceholder('dev', 'android')).toBe('dev');
+    expect(applyTargetPlaceholder('workspace:*', 'android')).toBe('workspace:*');
   });
 });

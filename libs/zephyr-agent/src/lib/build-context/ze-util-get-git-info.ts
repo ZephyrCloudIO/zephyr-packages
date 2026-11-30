@@ -1,10 +1,11 @@
-import isCI from 'is-ci';
-import { exec as node_exec } from 'node:child_process';
+import { isCI } from 'ci-info';
+import { execFile as node_execFile } from 'node:child_process';
 import { sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { ZephyrPluginOptions } from 'zephyr-edge-contract';
-import { ZE_API_ENDPOINT } from 'zephyr-edge-contract';
-import { isTokenStillValid } from '../auth/login';
+import { ZE_API_ENDPOINT, ze_api_gateway } from 'zephyr-edge-contract';
+import { TOKEN_EXPIRY } from '../auth/auth-flags';
+import { checkAuth, isTokenStillValid } from '../auth/login';
 import { ZeErrors, ZephyrError } from '../errors';
 import { makeRequest } from '../http/http-request';
 import { ze_log } from '../logging';
@@ -15,8 +16,34 @@ import { detectCIBranch } from './ci-branch-detection';
 import { getGitProviderInfo } from './git-provider-utils';
 import { detectMonorepo, getMonorepoRootPackageJson } from './detect-monorepo';
 import { getPackageJson } from './ze-util-read-package-json';
+import {
+  getZephyrConfig,
+  resolveZephyrContextDirectory,
+  type ResolvedZephyrConfig,
+} from './zephyr-config';
 
-const exec = promisify(node_exec);
+const execFile = promisify(node_execFile);
+
+/**
+ * Runs a single git subcommand without a shell.
+ *
+ * Using `execFile` (instead of a shell `exec` with chained `&&`/`||` operators) avoids
+ * cross-platform shell parsing bugs. Windows spawns `cmd.exe`, which parses operator
+ * precedence and quoting differently than the POSIX `sh` used on Linux/macOS, and
+ * previously left the commit slot empty in CI.
+ *
+ * Returns the trimmed stdout, or `null` when the command exits non-zero or produces no
+ * output.
+ */
+export async function runGit(args: string[], context: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFile('git', args, { cwd: context });
+    const trimmed = stdout.trim();
+    return trimmed === '' ? null : trimmed;
+  } catch {
+    return null;
+  }
+}
 
 export interface ZeGitInfo {
   app: Pick<ZephyrPluginOptions['app'], 'org' | 'project'>;
@@ -36,19 +63,31 @@ function generateBranchName(context: 'global-git' | 'no-git', userId?: string): 
   return `${context}${userSuffix}-${timestamp}`;
 }
 
-/** Loads the git information from the current repository. */
-export async function getGitInfo(): Promise<ZeGitInfo> {
-  // Always gather fresh git info for build accuracy
-  return await gatherGitInfo();
+/** Loads Git information and application identity from the supplied project context. */
+export async function getGitInfo(
+  context?: string,
+  zephyrConfig: ResolvedZephyrConfig = getZephyrConfig(context)
+): Promise<ZeGitInfo> {
+  try {
+    // Always gather fresh git info for build accuracy
+    return await gatherGitInfo(resolveZephyrContextDirectory(context), zephyrConfig);
+  } catch (error) {
+    throw ZephyrError.withContext(error, 'resolve-git-metadata');
+  }
 }
 
 /** Internal function that actually gathers git information. */
-async function gatherGitInfo(): Promise<ZeGitInfo> {
+async function gatherGitInfo(
+  context: string,
+  zephyrConfig: ResolvedZephyrConfig
+): Promise<ZeGitInfo> {
   const hasToken = hasSecretToken();
 
   try {
-    const { name, email, remoteOrigin, branch, commit, tags, stdout } =
-      await loadGitInfo(hasToken);
+    const { name, email, remoteOrigin, branch, commit, tags, stdout } = await loadGitInfo(
+      hasToken,
+      context
+    );
 
     if (!hasToken && (!name || !email)) {
       throw new ZephyrError(ZeErrors.ERR_NO_GIT_USERNAME_EMAIL, {
@@ -56,7 +95,7 @@ async function gatherGitInfo(): Promise<ZeGitInfo> {
       });
     }
 
-    const app = parseGitUrl(remoteOrigin, stdout);
+    const app = resolveApplicationIdentity(remoteOrigin, stdout, zephyrConfig);
 
     const gitInfo = {
       git: { name, email, branch, commit, tags },
@@ -67,56 +106,47 @@ async function gatherGitInfo(): Promise<ZeGitInfo> {
 
     return gitInfo;
   } catch (error) {
-    // In CI environments, fail immediately if git info is not available
+    // Explicit identity can replace a missing origin, but it cannot invent stable build
+    // history. Never fall through to timestamp/global-user metadata in CI.
     if (isCI) {
       throw new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
-        message: 'Git repository information is required in CI environments',
+        message:
+          'Stable Git branch and commit information is required in CI environments',
         cause: error,
       });
     }
 
-    // If git repo info is not available, try global git config
-    logFn(
-      'warn',
-      'Git repository not found. Zephyr REQUIRES a git repository with remote origin.'
-    );
-    logFn(
-      'warn',
-      'Manual configuration is NOT recommended and WILL cause errors in production.'
-    );
-    logFn('warn', '');
-    logFn('warn', 'To properly use Zephyr, you MUST:');
-    logFn('warn', '1. Initialize git: git init');
-    logFn('warn', '2. Add remote: git remote add origin git@github.com:ORG/REPO.git');
-    logFn(
-      'warn',
-      '3. For CI/production reliability, add at least one commit: git add . && git commit -m "Initial commit"'
-    );
-    logFn('warn', '');
-    logFn('warn', 'Alternative: Use our CLI for automatic setup: npx create-zephyr-apps');
-    logFn('warn', '📝 Documentation: https://docs.zephyr-cloud.io');
     ze_log.git('Git repository not found, falling back to global git config');
 
     try {
-      const globalGitInfo = await loadGlobalGitInfo();
+      const globalGitInfo = await loadGlobalGitInfo(context, zephyrConfig);
       return globalGitInfo;
     } catch {
-      // If global git config also fails, use defaults
-      logFn('warn', 'Global git config not found, using auto-generated defaults');
-      ze_log.git('Global git config not found, using auto-generated defaults');
+      // If global git config also fails, use authenticated user metadata.
+      logFn('warn', 'Global git config not found, checking authenticated user metadata');
+      ze_log.git('Global git config not found, checking authenticated user metadata');
 
-      const fallbackInfo = await getFallbackGitInfo();
+      const fallbackInfo = await getFallbackGitInfo(context, zephyrConfig);
       return fallbackInfo;
     }
   }
 }
 
-// Static delimiter that's unique enough to avoid conflicts with git output
-const GIT_OUTPUT_DELIMITER = '---ZEPHYR-GIT-DELIMITER-8f3a2b1c---';
 const NO_GIT_COMMIT = 'no-git-commit';
 
-/** Loads all data in a single command to avoid multiple executions. */
-async function loadGitInfo(hasSecretToken: boolean): Promise<{
+/**
+ * Loads git metadata by running each subcommand separately via `execFile`.
+ *
+ * Previously all reads were joined into a single shell command using `&&`/`||` operators
+ * and a delimiter. That relied on shell operator precedence and quoting, which `cmd.exe`
+ * (Windows) parses differently than POSIX `sh`, causing the commit hash to be dropped in
+ * Windows CI. Running each command without a shell removes that entire class of
+ * cross-platform bugs.
+ */
+async function loadGitInfo(
+  hasSecretToken: boolean,
+  context: string
+): Promise<{
   name: string;
   email: string;
   remoteOrigin: string;
@@ -127,107 +157,139 @@ async function loadGitInfo(hasSecretToken: boolean): Promise<{
 }> {
   const automated = isCI || hasSecretToken;
 
-  const command = [
+  const [name, email, remoteOrigin, gitBranch, rawCommit, tags] = await Promise.all([
     // Inside CI environments, the last committer should be the actor
     // and not the actual logged git user which sometimes might just be a bot
-    automated ? "git log -1 --pretty=format:'%an'" : 'git config user.name',
-    automated ? "git log -1 --pretty=format:'%ae'" : 'git config user.email',
-    // TODO: support remote names that are not 'origin'
-    'git config --get remote.origin.url',
+    automated
+      ? runGit(['log', '-1', '--pretty=format:%an'], context)
+      : runGit(['config', 'user.name'], context),
+    automated
+      ? runGit(['log', '-1', '--pretty=format:%ae'], context)
+      : runGit(['config', 'user.email'], context),
+    // A complete explicit identity does not need an origin; a missing origin is
+    // tolerated and normalized to an empty string below.
+    runGit(['config', '--get', 'remote.origin.url'], context),
     // Handles unborn branches in fresh repositories
-    'git symbolic-ref --short HEAD || git rev-parse --abbrev-ref HEAD',
+    loadGitBranch(context),
     // No commits yet should not block local build metadata extraction
-    `git rev-parse HEAD || echo ${NO_GIT_COMMIT}`,
-  ].join(` && echo ${GIT_OUTPUT_DELIMITER} && `);
+    runGit(['rev-parse', 'HEAD'], context),
+    loadGitTags(context),
+  ]);
 
-  try {
-    const { stdout } = await exec(command);
-
-    const [name, email, remoteOrigin, gitBranch, commit] = stdout
-      .trim()
-      .split(GIT_OUTPUT_DELIMITER)
-      .map((x) => x.trim());
-    const tags = await loadGitTags();
-
-    // In CI environments with detached HEAD, git returns "HEAD" as branch name
-    // Try to get branch from CI environment variables first
-    let branch = gitBranch;
-    if (isCI && (gitBranch === 'HEAD' || !gitBranch)) {
-      const ciInfo = detectCIBranch();
-      if (ciInfo.branch) {
-        branch = ciInfo.branch;
-        ze_log.git(
-          `Detected branch from ${ciInfo.platform} environment variables: ${branch}`,
-          {
-            platform: ciInfo.platform,
-            branch,
-            isPR: ciInfo.isPR,
-            gitBranch,
-          }
-        );
-      } else {
-        ze_log.git(
-          `Branch detection in CI failed. Git returned: "${gitBranch}", no CI env vars available`,
-          { platform: ciInfo.platform, gitBranch }
-        );
-      }
-    }
-
-    if (isCI && commit === NO_GIT_COMMIT) {
-      throw new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
-        message:
-          'Git commit hash is required in CI environments. Ensure this repository has commit history.',
-      });
-    }
-
-    return {
-      name,
-      email,
-      remoteOrigin,
-      branch,
-      commit,
-      tags,
-      stdout,
-    };
-  } catch (cause: unknown) {
-    const error = cause as Error & { stderr?: string };
+  // A completely unavailable git repository surfaces as null for the core
+  // reads; mirror the previous "not a git repository" failure so callers fall
+  // back to global/API metadata (or fail closed in CI).
+  if (name === null && email === null && gitBranch === null && rawCommit === null) {
     throw new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
-      cause,
-      data: { command, delimiter: GIT_OUTPUT_DELIMITER },
-      message: error?.stderr || error.message,
+      message: 'Not a git repository',
+      data: { context },
     });
   }
+
+  const commit = rawCommit ?? NO_GIT_COMMIT;
+
+  // Synthesize a combined stdout for diagnostics/downstream error messages that
+  // still expect a single blob to inspect.
+  const stdout = [name, email, remoteOrigin, gitBranch, commit].join('\n');
+
+  // In CI environments with detached HEAD, git returns "HEAD" as branch name.
+  // Try to get branch from CI environment variables first.
+  let branch = gitBranch;
+  if (isCI && (gitBranch === 'HEAD' || !gitBranch)) {
+    const ciInfo = detectCIBranch();
+    if (ciInfo.branch) {
+      branch = ciInfo.branch;
+      ze_log.git(
+        `Detected branch from ${ciInfo.platform} environment variables: ${branch}`,
+        {
+          platform: ciInfo.platform,
+          branch,
+          isPR: ciInfo.isPR,
+          gitBranch,
+        }
+      );
+    } else {
+      ze_log.git(
+        `Branch detection in CI failed. Git returned: "${gitBranch}", no CI env vars available`,
+        { platform: ciInfo.platform, gitBranch }
+      );
+    }
+  }
+
+  if (isCI && (!branch || branch === 'HEAD')) {
+    throw new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
+      message:
+        'Git branch is required in CI environments. Configure the CI provider branch variables or check out a named branch.',
+    });
+  }
+
+  if (isCI && (!commit || commit === NO_GIT_COMMIT)) {
+    throw new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
+      message:
+        'Git commit hash is required in CI environments. Ensure this repository has commit history.',
+    });
+  }
+
+  return {
+    name: name ?? '',
+    email: email ?? '',
+    remoteOrigin: remoteOrigin ?? '',
+    branch: branch ?? '',
+    commit,
+    tags,
+    stdout,
+  };
+}
+
+/** Resolve the current branch, handling unborn branches in fresh repositories. */
+async function loadGitBranch(context: string): Promise<string | null> {
+  const symbolic = await runGit(['symbolic-ref', '--short', 'HEAD'], context);
+  if (symbolic) {
+    return symbolic;
+  }
+  return runGit(['rev-parse', '--abbrev-ref', 'HEAD'], context);
 }
 
 /** Load tags pointing at HEAD. Missing commits/no tags should not fail local flow. */
-async function loadGitTags(): Promise<string[]> {
-  try {
-    const { stdout } = await exec('git tag --points-at HEAD');
-    return parseTagsOutput(stdout);
-  } catch {
-    return [];
-  }
+async function loadGitTags(context: string): Promise<string[]> {
+  const stdout = await runGit(['tag', '--points-at', 'HEAD'], context);
+  return stdout ? stdout.split('\n').filter(Boolean) : [];
 }
 
-function parseTagsOutput(stdout: string): string[] {
-  const trimmed = stdout.trim();
+function hasConfiguredApp(
+  config: ResolvedZephyrConfig
+): config is ResolvedZephyrConfig & { org: string; project: string } {
+  return Boolean(config.org && config.project);
+}
 
-  if (!trimmed) {
-    return [];
+function resolveApplicationIdentity(
+  remoteOrigin: string,
+  stdout: string,
+  config: ResolvedZephyrConfig
+): ZeGitInfo['app'] {
+  if (hasConfiguredApp(config)) {
+    return { org: config.org, project: config.project };
   }
 
-  // Defensive parsing for mocked output that reuses the main delimiter format.
-  if (trimmed.includes(GIT_OUTPUT_DELIMITER)) {
-    const parts = trimmed.split(GIT_OUTPUT_DELIMITER).map((x) => x.trim());
-    const possibleTags = parts[parts.length - 1];
-    return possibleTags ? possibleTags.split('\n').filter(Boolean) : [];
-  }
+  const inferred = parseGitUrl(remoteOrigin, stdout);
+  return {
+    org: config.org ?? inferred.org,
+    project: config.project ?? inferred.project,
+  };
+}
 
-  return trimmed.split('\n').filter(Boolean);
+function applyConfiguredApp(
+  app: ZeGitInfo['app'],
+  config: ResolvedZephyrConfig
+): ZeGitInfo['app'] {
+  return {
+    org: config.org ?? app.org,
+    project: config.project ?? app.project,
+  };
 }
 
 /**
- * Parses the git url using the `git-url-parse` package.
+ * Parses the Git URL and falls back to configured application metadata when needed.
  *
  * This package differentiates CI providers and handles git info from various platforms
  * like GitHub, GitLab, Bitbucket, and custom git deployments.
@@ -266,15 +328,18 @@ function parseGitUrl(
 }
 
 /** Try to load git info from global git config */
-async function loadGlobalGitInfo(): Promise<ZeGitInfo> {
+async function loadGlobalGitInfo(
+  context: string,
+  zephyrConfig: ResolvedZephyrConfig
+): Promise<ZeGitInfo> {
   try {
-    const [nameResult, emailResult] = await Promise.all([
-      exec('git config --global user.name').catch(() => ({ stdout: '' })),
-      exec('git config --global user.email').catch(() => ({ stdout: '' })),
+    const [globalName, globalEmail] = await Promise.all([
+      runGit(['config', '--global', 'user.name'], context),
+      runGit(['config', '--global', 'user.email'], context),
     ]);
 
-    const name = nameResult.stdout?.trim();
-    const email = emailResult.stdout?.trim();
+    const name = globalName ?? '';
+    const email = globalEmail ?? '';
 
     if (!name && !email) {
       logFn(
@@ -306,7 +371,12 @@ async function loadGlobalGitInfo(): Promise<ZeGitInfo> {
       });
     }
 
-    const { org, project } = await getAppNamingFromPackageJson(name);
+    const app = hasConfiguredApp(zephyrConfig)
+      ? { org: zephyrConfig.org, project: zephyrConfig.project }
+      : applyConfiguredApp(
+          await getAppNamingFromPackageJson(name, context, zephyrConfig),
+          zephyrConfig
+        );
 
     const gitInfo: ZeGitInfo = {
       git: {
@@ -316,24 +386,26 @@ async function loadGlobalGitInfo(): Promise<ZeGitInfo> {
         commit: NO_GIT_COMMIT,
         tags: [],
       },
-      app: {
-        org,
-        project,
-      },
+      app,
     };
 
     ze_log.git('Using global git config (no local repository)', gitInfo);
 
-    logFn('warn', 'Configuration accepted for THIS BUILD ONLY.');
-    logFn('warn', 'This manual configuration will NOT work for production deployments.');
-    logFn(
-      'warn',
-      'Zephyr REQUIRES a proper git repository with remote origin to function correctly.'
-    );
-    logFn(
-      'warn',
-      'Please set up git before your next deployment: https://docs.zephyr-cloud.io'
-    );
+    if (!hasConfiguredApp(zephyrConfig)) {
+      logFn('warn', 'Configuration accepted for THIS BUILD ONLY.');
+      logFn(
+        'warn',
+        'This manual configuration will NOT work for production deployments.'
+      );
+      logFn(
+        'warn',
+        'Zephyr REQUIRES a proper git repository with remote origin to function correctly.'
+      );
+      logFn(
+        'warn',
+        'Please set up git before your next deployment: https://docs.zephyr-cloud.io'
+      );
+    }
 
     return gitInfo;
   } catch (error) {
@@ -346,39 +418,70 @@ async function loadGlobalGitInfo(): Promise<ZeGitInfo> {
 
 /** Get user info from API endpoint instead of JWT decoding */
 async function getUserInfoFromAPI(): Promise<UserInfo> {
-  const token = await getToken();
-  if (!token || !isTokenStillValid(token, 60)) {
-    throw new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
-      message: 'No valid authentication token found. Please login first.',
-    });
+  try {
+    let authenticationAttempted = false;
+    const authenticate = async () => {
+      authenticationAttempted = true;
+      await checkAuth();
+    };
+
+    while (true) {
+      const token = await getToken();
+      if (!token || !isTokenStillValid(token, TOKEN_EXPIRY.SHORT_VALIDITY_CHECK_SEC)) {
+        if (authenticationAttempted) {
+          throw new ZephyrError(ZeErrors.ERR_AUTH_ERROR, {
+            message: 'No valid authentication token was available after login.',
+          });
+        }
+
+        await authenticate();
+        continue;
+      }
+
+      const [ok, cause, response] = await makeRequest<{ value: UserInfo }>(
+        {
+          path: ze_api_gateway.user_info,
+          base: ZE_API_ENDPOINT(),
+          query: {},
+        },
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          credentialToken: token,
+        }
+      );
+
+      if (!ok) {
+        if (
+          !authenticationAttempted &&
+          !hasSecretToken() &&
+          ZephyrError.is(cause, ZeErrors.ERR_AUTH_ERROR)
+        ) {
+          await authenticate();
+          continue;
+        }
+
+        throw cause;
+      }
+
+      const userData = response.value;
+
+      ze_log.git('Retrieved user info from API:', {
+        name: userData.name,
+        email: userData.email,
+      });
+
+      return userData;
+    }
+  } catch (error) {
+    throw ZephyrError.withContext(error, 'get-user-info');
   }
-
-  const [ok, cause, response] = await makeRequest<{ value: UserInfo }>({
-    path: '/v2/user/me',
-    base: ZE_API_ENDPOINT(),
-    query: {},
-  });
-
-  if (!ok) {
-    throw new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
-      message:
-        'Failed to get user information from API. Please ensure you are logged in with a valid token.',
-      cause,
-    });
-  }
-
-  const userData = response.value;
-
-  ze_log.git('Retrieved user info from API:', {
-    name: userData.name,
-    email: userData.email,
-  });
-
-  return userData;
 }
 
 /** Generate fallback git info when git is completely unavailable */
-async function getFallbackGitInfo(): Promise<ZeGitInfo> {
+async function getFallbackGitInfo(
+  context: string,
+  zephyrConfig: ResolvedZephyrConfig
+): Promise<ZeGitInfo> {
   let userInfo: UserInfo;
 
   try {
@@ -391,14 +494,19 @@ async function getFallbackGitInfo(): Promise<ZeGitInfo> {
   const gitName = userInfo.name;
   const gitEmail = userInfo.email;
 
-  if (isCI) {
+  if (isCI && !hasConfiguredApp(zephyrConfig)) {
     throw new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
       message:
         'Git repository information is required in CI environments. Please ensure your CI workflow includes git repository with proper remote origin.',
     });
   }
 
-  const { org, project } = await getAppNamingFromPackageJson(userInfo.name);
+  const app = hasConfiguredApp(zephyrConfig)
+    ? { org: zephyrConfig.org, project: zephyrConfig.project }
+    : applyConfiguredApp(
+        await getAppNamingFromPackageJson(userInfo.name, context, zephyrConfig),
+        zephyrConfig
+      );
 
   const gitInfo: ZeGitInfo = {
     git: {
@@ -408,25 +516,24 @@ async function getFallbackGitInfo(): Promise<ZeGitInfo> {
       commit: `fallback-deployment-${Date.now()}`,
       tags: [`deployed-by:${userInfo.id}`],
     },
-    app: {
-      org,
-      project,
-    },
+    app,
   };
 
   ze_log.git('Using fallback git info (git not available)', gitInfo);
 
-  logFn('warn', `Using organization "${org}" from authenticated user.`);
-  logFn('warn', 'Configuration accepted for THIS BUILD ONLY.');
-  logFn('warn', 'This manual configuration will NOT work for production deployments.');
-  logFn(
-    'warn',
-    'Zephyr REQUIRES a proper git repository with remote origin to function correctly.'
-  );
-  logFn(
-    'warn',
-    'Please set up git before your next deployment: https://docs.zephyr-cloud.io'
-  );
+  if (!hasConfiguredApp(zephyrConfig)) {
+    logFn('warn', `Using organization "${app.org}" from authenticated user.`);
+    logFn('warn', 'Configuration accepted for THIS BUILD ONLY.');
+    logFn('warn', 'This manual configuration will NOT work for production deployments.');
+    logFn(
+      'warn',
+      'Zephyr REQUIRES a proper git repository with remote origin to function correctly.'
+    );
+    logFn(
+      'warn',
+      'Please set up git before your next deployment: https://docs.zephyr-cloud.io'
+    );
+  }
 
   return gitInfo;
 }
@@ -436,10 +543,9 @@ function sanitizeName(name: string): string {
   return name.replace(/[^a-zA-Z0-9-]/g, '-').toLowerCase();
 }
 
-/** Get current directory name as project name */
-function getCurrentDirectoryName(): string {
-  const cwd = process.cwd();
-  const dirName = cwd.split(sep).pop() || 'untitled-project';
+/** Get the supplied context directory name as project name. */
+function getCurrentDirectoryName(context: string): string {
+  const dirName = context.split(sep).pop() || 'untitled-project';
   return sanitizeName(dirName);
 }
 
@@ -448,10 +554,12 @@ function getCurrentDirectoryName(): string {
  * environments
  */
 async function getAppNamingFromPackageJson(
-  tokenUserName?: string
+  tokenUserName: string | undefined,
+  context: string,
+  zephyrConfig: ResolvedZephyrConfig
 ): Promise<{ org: string; project: string; app: string }> {
   try {
-    const packageJson = await getPackageJson(process.cwd());
+    const packageJson = await getPackageJson(context, zephyrConfig);
     const packageName = packageJson.name;
 
     // Require JWT username for org - no fallback to avoid build loss
@@ -474,7 +582,7 @@ async function getAppNamingFromPackageJson(
     }
 
     // Check if we're in a monorepo
-    const monorepoInfo = await detectMonorepo(process.cwd());
+    const monorepoInfo = await detectMonorepo(context);
 
     if (monorepoInfo.type !== 'none') {
       // We're in a monorepo
@@ -516,7 +624,7 @@ async function getAppNamingFromPackageJson(
     };
   } catch {
     // No package.json: use directory name
-    const dirName = getCurrentDirectoryName();
+    const dirName = getCurrentDirectoryName(context);
     if (!tokenUserName) {
       throw new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
         message:

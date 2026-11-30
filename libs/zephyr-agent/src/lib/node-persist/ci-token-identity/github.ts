@@ -17,6 +17,7 @@ interface GitHubEventPayload {
   sender?: {
     id?: number | string | null;
     login?: string | null;
+    type?: string | null;
   } | null;
   pusher?: {
     email?: string | null;
@@ -35,13 +36,16 @@ function isGitHubActions(env: NodeJS.ProcessEnv): boolean {
   return env['GITHUB_ACTIONS'] === 'true';
 }
 
-async function inferGitHubIdentity(env: NodeJS.ProcessEnv): Promise<CiTokenIdentity | undefined> {
+async function inferGitHubIdentity(
+  env: NodeJS.ProcessEnv
+): Promise<CiTokenIdentity | undefined> {
   const event = await readGitHubEventPayload(env);
   const eventEmails = getGitHubEventEmails(event, env);
   const noreplyEmail = getGitHubNoreplyEmail(env, event);
   const emails = getEmails([...eventEmails, noreplyEmail]);
   const providerSubject = getGitHubActorId(env, event);
   const username = getGitHubActor(env, event);
+  const providerActorType = getGitHubActorType(env, event);
 
   if (eventEmails.length > 0 || providerSubject) {
     return {
@@ -51,6 +55,7 @@ async function inferGitHubIdentity(env: NodeJS.ProcessEnv): Promise<CiTokenIdent
       issuer: getGitHubIssuer(env),
       providerSubject,
       username,
+      ...(providerActorType && { providerActorType }),
       source: eventEmails.length > 0 ? 'event' : 'noreply',
     };
   }
@@ -63,6 +68,7 @@ async function inferGitHubIdentity(env: NodeJS.ProcessEnv): Promise<CiTokenIdent
       issuer: getGitHubIssuer(env),
       providerSubject,
       username,
+      ...(providerActorType && { providerActorType }),
       source: 'noreply',
     };
   }
@@ -70,7 +76,9 @@ async function inferGitHubIdentity(env: NodeJS.ProcessEnv): Promise<CiTokenIdent
   return undefined;
 }
 
-async function readGitHubEventPayload(env: NodeJS.ProcessEnv): Promise<GitHubEventPayload | undefined> {
+async function readGitHubEventPayload(
+  env: NodeJS.ProcessEnv
+): Promise<GitHubEventPayload | undefined> {
   const eventPath = env['GITHUB_EVENT_PATH']?.trim();
   if (!eventPath) {
     return undefined;
@@ -83,7 +91,10 @@ async function readGitHubEventPayload(env: NodeJS.ProcessEnv): Promise<GitHubEve
   }
 }
 
-function getGitHubEventEmails(event: GitHubEventPayload | undefined, env: NodeJS.ProcessEnv): string[] {
+function getGitHubEventEmails(
+  event: GitHubEventPayload | undefined,
+  env: NodeJS.ProcessEnv
+): string[] {
   if (!event) {
     return [];
   }
@@ -125,17 +136,51 @@ function getGitHubNoreplyEmail(
     return undefined;
   }
 
-  return actorId ? `${actorId}+${actor}@users.noreply.github.com` : `${actor}@users.noreply.github.com`;
+  return actorId
+    ? `${actorId}+${actor}@users.noreply.github.com`
+    : `${actor}@users.noreply.github.com`;
 }
 
-function getGitHubActor(env: NodeJS.ProcessEnv, event: GitHubEventPayload | undefined): string | undefined {
-  return env['GITHUB_TRIGGERING_ACTOR']?.trim() || env['GITHUB_ACTOR']?.trim() || event?.sender?.login?.trim();
+function getGitHubActor(
+  env: NodeJS.ProcessEnv,
+  event: GitHubEventPayload | undefined
+): string | undefined {
+  return env['GITHUB_ACTOR']?.trim() || event?.sender?.login?.trim();
 }
 
-function getGitHubActorId(env: NodeJS.ProcessEnv, event: GitHubEventPayload | undefined): string | undefined {
+function getGitHubActorId(
+  env: NodeJS.ProcessEnv,
+  event: GitHubEventPayload | undefined
+): string | undefined {
   return env['GITHUB_ACTOR_ID']?.trim() || stringifyId(event?.sender?.id);
 }
 
+function getGitHubActorType(
+  env: NodeJS.ProcessEnv,
+  event: GitHubEventPayload | undefined
+): CiTokenIdentity['providerActorType'] {
+  const senderType = event?.sender?.type?.trim().toLowerCase();
+  if (senderType !== 'bot' && senderType !== 'user') {
+    return undefined;
+  }
+
+  const envActorId = env['GITHUB_ACTOR_ID']?.trim();
+  const senderId = stringifyId(event?.sender?.id);
+  if (envActorId && senderId) {
+    return envActorId === senderId ? senderType : undefined;
+  }
+
+  const envActor = env['GITHUB_ACTOR']?.trim().toLowerCase();
+  const senderLogin = event?.sender?.login?.trim().toLowerCase();
+  if (envActor && senderLogin && envActor !== senderLogin) {
+    return undefined;
+  }
+
+  return senderType;
+}
+
 function getGitHubIssuer(env: NodeJS.ProcessEnv): string {
-  return (env['GITHUB_SERVER_URL']?.trim() || 'https://github.com').replace(/\/+$/, '').toLowerCase();
+  return (env['GITHUB_SERVER_URL']?.trim() || 'https://github.com')
+    .replace(/\/+$/, '')
+    .toLowerCase();
 }

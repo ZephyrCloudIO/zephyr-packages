@@ -1,5 +1,4 @@
-import { getItem, removeItem, setItem } from 'node-persist';
-import { storage } from './storage';
+import { getItem, removeItem, setItem, storage } from './storage';
 import { StorageKeys } from './storage-keys';
 
 export async function saveCache(key: string, value: string): Promise<void> {

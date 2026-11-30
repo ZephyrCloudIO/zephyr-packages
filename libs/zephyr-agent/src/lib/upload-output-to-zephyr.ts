@@ -1,12 +1,19 @@
 import { relative, resolve as resolvePath } from 'node:path';
-import type { Platform, ZephyrBuildHooks, ZephyrEngineOptions } from '../zephyr-engine';
+import {
+  assertZephyrBuildTarget,
+  type ZephyrBuildTarget,
+  type ZephyrLegacyModuleFederationConfig,
+  type ZephyrModuleFederationBuildMetadata,
+  type ZephyrModuleFederationConfig,
+} from 'zephyr-edge-contract';
+import type { ZephyrBuildHooks, ZephyrEngineOptions } from '../zephyr-engine';
 import { ZephyrEngine } from '../zephyr-engine';
 import { ZeErrors, ZephyrError } from './errors';
 import { buildAssetsMapMock as buildAssetsMap } from './transformers/ze-build-assets-map';
 import { zeBuildDashData } from './transformers/ze-build-dash-data';
 import { readDirRecursiveWithContents } from './utils/read-dir-recursive';
 
-const DEFAULT_DEPLOY_TARGET: Platform = 'web';
+const DEFAULT_DEPLOY_TARGET: ZephyrBuildTarget = 'web';
 const DEFAULT_DEPLOY_SSR = true;
 const SKIP_DEPLOY_PATTERNS = [
   /\.map$/i,
@@ -37,7 +44,11 @@ export interface UploadOutputToZephyrOptions {
   publicDir?: string;
   baseURL?: string;
   builder?: ZephyrEngineOptions['builder'];
-  target?: Platform;
+  target?: ZephyrBuildTarget;
+  /** Every independently published Module Federation container. */
+  mfConfigs?: ZephyrModuleFederationConfig[];
+  /** Build-stat metadata paired with `mfConfigs`. */
+  federation?: ZephyrModuleFederationBuildMetadata[];
   ssr?: boolean;
   hooks?: ZephyrBuildHooks;
 }
@@ -130,24 +141,45 @@ function resolveDeployEntrypoint(
   return undefined;
 }
 
+function getLegacyModuleFederationConfig(
+  mfConfigs: readonly ZephyrModuleFederationConfig[] | undefined
+): ZephyrLegacyModuleFederationConfig | undefined {
+  const config = mfConfigs?.length === 1 ? mfConfigs[0] : undefined;
+  return config && typeof config.name === 'string' && typeof config.filename === 'string'
+    ? (config as ZephyrLegacyModuleFederationConfig)
+    : undefined;
+}
+
 export async function uploadOutputToZephyr(
   opts: UploadOutputToZephyrOptions
 ): Promise<UploadOutputToZephyrResult> {
+  const target = opts.target ?? DEFAULT_DEPLOY_TARGET;
+  assertZephyrBuildTarget(target, 'uploadOutputToZephyr({ target })');
   const outputDir = resolvePath(opts.outputDir);
   const publicDir = opts.publicDir ? resolvePath(opts.publicDir) : undefined;
   const files = await readDirRecursiveWithContents(outputDir);
 
-  const assets = files.reduce<Record<string, DirectoryAsset>>((memo, file) => {
+  const assets: Record<string, DirectoryAsset> = {};
+  const assetSources = new Map<string, string>();
+  for (const file of files) {
     const relativePath = resolveAssetPath(file, outputDir, publicDir, opts.baseURL);
     if (shouldSkipDeployAsset(relativePath)) {
-      return memo;
+      continue;
     }
 
-    memo[relativePath] = {
+    const existingSource = assetSources.get(relativePath);
+    if (existingSource) {
+      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+        message:
+          `uploadOutputToZephyr found conflicting output files for snapshot path ` +
+          `"${relativePath}": "${existingSource}" and "${file.fullPath}".`,
+      });
+    }
+    assets[relativePath] = {
       content: file.content,
     };
-    return memo;
-  }, {});
+    assetSources.set(relativePath, file.fullPath);
+  }
 
   if (Object.keys(assets).length === 0) {
     throw new ZephyrError(ZeErrors.ERR_ASSETS_NOT_FOUND);
@@ -171,26 +203,43 @@ export async function uploadOutputToZephyr(
   const zephyrEngine = await ZephyrEngine.create({
     builder: opts.builder ?? 'unknown',
     context: opts.rootDir,
+    target,
   });
+  let buildInProgress = true;
 
-  zephyrEngine.env.target = opts.target ?? DEFAULT_DEPLOY_TARGET;
-  zephyrEngine.env.ssr = ssr;
+  try {
+    zephyrEngine.env.target = target;
+    zephyrEngine.env.ssr = ssr;
 
-  const buildStats = await zeBuildDashData(zephyrEngine);
-  let deploymentUrl: string | null = null;
+    const buildStats = await zeBuildDashData(zephyrEngine);
+    const mfConfig = getLegacyModuleFederationConfig(opts.mfConfigs);
+    const buildStatsWithFederation = opts.federation
+      ? { ...buildStats, federation: opts.federation }
+      : buildStats;
+    let deploymentUrl: string | null = null;
 
-  await zephyrEngine.upload_assets({
-    assetsMap,
-    buildStats,
-    snapshotType: ssr ? 'ssr' : 'csr',
-    entrypoint: ssr ? entrypoint : undefined,
-    hooks: {
-      onDeployComplete: async (deploymentInfo) => {
-        deploymentUrl = deploymentInfo.url;
-        await opts.hooks?.onDeployComplete?.(deploymentInfo);
+    await zephyrEngine.upload_assets({
+      assetsMap,
+      buildStats: buildStatsWithFederation,
+      ...(mfConfig ? { mfConfig } : {}),
+      ...(opts.mfConfigs ? { mfConfigs: opts.mfConfigs } : {}),
+      snapshotType: ssr ? 'ssr' : 'csr',
+      entrypoint: ssr ? entrypoint : undefined,
+      hooks: {
+        onDeployComplete: async (deploymentInfo) => {
+          deploymentUrl = deploymentInfo.url;
+          await opts.hooks?.onDeployComplete?.(deploymentInfo);
+        },
       },
-    },
-  });
+    });
+    buildInProgress = false;
+    await zephyrEngine.build_finished();
 
-  return { deploymentUrl, entrypoint };
+    return { deploymentUrl, entrypoint };
+  } catch (error) {
+    if (buildInProgress && zephyrEngine.hasActiveBuild !== false) {
+      await zephyrEngine.build_failed(error);
+    }
+    throw error;
+  }
 }

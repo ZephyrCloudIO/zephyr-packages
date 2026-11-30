@@ -6,7 +6,11 @@ import {
   createApplicationUid,
   flatCreateSnapshotId,
 } from 'zephyr-edge-contract';
-import { applyBaseHrefToAssets } from './ze-basehref-handler';
+import {
+  applyBaseHrefToAssets,
+  applyBaseHrefToPath,
+  normalizeBasePath,
+} from './ze-basehref-handler';
 import type { ZephyrEngine } from '../../zephyr-engine';
 import { ZeErrors, ZephyrError } from '../errors';
 import { getZephyrAgentVersion } from '../version/zephyr-agent-version';
@@ -14,6 +18,7 @@ import { posix, win32 } from 'node:path';
 
 interface CreateSnapshotProps {
   mfConfig: Pick<ZephyrPluginOptions, 'mfConfig'>['mfConfig'];
+  mfConfigs?: Pick<ZephyrPluginOptions, 'mfConfigs'>['mfConfigs'];
   assets: ZeBuildAssetsMap;
   // SSR-specific parameter
   snapshotType?: 'csr' | 'ssr';
@@ -22,7 +27,7 @@ interface CreateSnapshotProps {
 
 export async function createSnapshot(
   zephyr_engine: ZephyrEngine,
-  { mfConfig, assets, snapshotType, entrypoint }: CreateSnapshotProps
+  { mfConfig, mfConfigs, assets, snapshotType, entrypoint }: CreateSnapshotProps
 ): Promise<Snapshot> {
   const buildId = await zephyr_engine.build_id;
 
@@ -42,6 +47,7 @@ export async function createSnapshot(
     edge_url: (await zephyr_engine.application_configuration).EDGE_URL,
     gitProperties: zephyr_engine.gitProperties,
     mfConfig: mfConfig,
+    mfConfigs: mfConfigs,
   };
   const version_postfix = zephyr_engine.env.isCI
     ? `${options.git_branch}.${options.buildId}`
@@ -51,6 +57,11 @@ export async function createSnapshot(
     assets,
     zephyr_engine.buildProperties.baseHref
   );
+  const normalizedBaseHref = normalizeBasePath(zephyr_engine.buildProperties.baseHref);
+  const basedEntrypoint =
+    entrypoint && (snapshotType === 'ssr' || zephyr_engine.env.ssr)
+      ? applyBaseHrefToPath(entrypoint, normalizedBaseHref)
+      : entrypoint;
 
   const snapshot: Snapshot = {
     // ZeApplicationProperties
@@ -64,6 +75,7 @@ export async function createSnapshot(
       })
     ),
     domain: options.edge_url,
+    target: zephyr_engine.env.target ?? 'web',
     uid: {
       build: options.buildId,
       app_name: options.applicationProperties.name,
@@ -77,6 +89,7 @@ export async function createSnapshot(
     },
     createdAt: Date.now(),
     mfConfig: options.mfConfig,
+    mfConfigs: options.mfConfigs,
     builder: zephyr_engine.builder,
     plugin_version: getZephyrAgentVersion(),
     assets: Object.keys(basedAssets).reduce(
@@ -92,7 +105,7 @@ export async function createSnapshot(
     // Add type field for SSR snapshots
     ...(snapshotType && { type: snapshotType }),
     // Add entrypoint field if provided
-    ...(entrypoint && { entrypoint }),
+    ...(basedEntrypoint && { entrypoint: basedEntrypoint }),
   };
 
   // Set snapshot type if SSR flag is enabled

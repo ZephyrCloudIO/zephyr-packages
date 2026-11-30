@@ -9,6 +9,7 @@ export async function setupZeDeploy({
   outDir,
   files,
   hooks,
+  mfConfig,
 }: ZephyrRspressPluginOptions): Promise<void> {
   if (!files.length) {
     ze_log.package('ZeRspressPlugin: No files to process.');
@@ -19,6 +20,16 @@ export async function setupZeDeploy({
     buildAssetMapFromFiles(outDir, files),
     Promise.resolve(buildStats(outDir, files)),
   ]);
+  const zephyr_engine = await deferEngine;
+  // The first call reuses generation zero; repeated Rspress builds allocate fresh state.
+  try {
+    await zephyr_engine.start_new_build();
+  } catch (error: unknown) {
+    if (zephyr_engine.hasActiveBuild !== false) {
+      await zephyr_engine.build_failed(error);
+    }
+    throw error;
+  }
 
   await xpack_zephyr_agent({
     stats,
@@ -26,9 +37,10 @@ export async function setupZeDeploy({
     assets,
     pluginOptions: {
       pluginName: 'rspress-ssg',
-      zephyr_engine: await deferEngine,
+      zephyr_engine,
       options: {},
       hooks,
+      ...(mfConfig === undefined ? {} : { mfConfig }),
     },
   });
 }

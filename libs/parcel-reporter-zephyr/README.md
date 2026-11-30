@@ -26,6 +26,20 @@ pnpm add --dev parcel-reporter-zephyr
 bun add --dev parcel-reporter-zephyr
 ```
 
+## AI Agent Skills (Optional)
+
+The `zephyr-core` Agent Skill teaches AI coding agents how to set up and debug
+this package, with a dedicated
+[Parcel guide](https://github.com/ZephyrCloudIO/skills/blob/main/skills/zephyr-core/references/integrations/parcel.md).
+Zephyr does not need it at runtime. Add it to your project with the
+[`skills` CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add ZephyrCloudIO/skills --skill zephyr-core
+```
+
+Add `--skill zephyr-module-federation` if the application uses Module Federation.
+
 ## Usage
 
 ### With .parcelrc (Recommended)
@@ -69,6 +83,32 @@ The plugin works out of the box with minimal configuration. It will automaticall
 - Collect build assets and metadata
 - Upload to Zephyr Cloud during the build process
 - Enable deployment capabilities for your application
+
+### TAP package target
+
+For a TAP package, use the programmatic reporter factory and select the `tap-app`
+artifact family:
+
+```js
+const { createZephyrReporter } = require('parcel-reporter-zephyr');
+
+const reporter = createZephyrReporter({
+  target: 'tap-app',
+  mfConfigs: [
+    { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
+    { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' },
+  ],
+  federation: [
+    { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs', library_type: 'module' },
+    { name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs', library_type: 'module' },
+  ],
+});
+```
+
+Both arrays must be non-empty, have the same containers, and pair each `name` with
+`filename === remote`. The reporter rejects incomplete or mismatched TAP metadata. A
+single valid container also supplies the legacy `mfConfig`; multi-container builds
+retain only the full arrays rather than choosing an arbitrary container.
 
 ## Features
 

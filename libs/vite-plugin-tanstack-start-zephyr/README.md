@@ -2,18 +2,33 @@
 
 ![Vite compatibility](https://registry.vite.dev/api/badges?package=vite-plugin-tanstack-start-zephyr&tool=vite)
 
-Vite plugin for deploying TanStack Start applications to Zephyr with SSR support.
+Vite plugin for deploying TanStack Start applications to Zephyr with SSR and TAP CSR
+support.
 
 ## Overview
 
 This plugin runs after TanStack Start finishes building, packages the `dist/`
-output, and uploads the server and client assets to Zephyr for SSR deployment.
+output, and uploads it as an SSR deployment or a TAP CSR package.
 
 ## Installation
 
 ```bash
 pnpm add -D vite-plugin-tanstack-start-zephyr
 ```
+
+## AI Agent Skills (Optional)
+
+The `zephyr-core` Agent Skill teaches AI coding agents how to set up and debug
+this package, with a dedicated
+[TanStack Start guide](https://github.com/ZephyrCloudIO/skills/blob/main/skills/zephyr-core/references/integrations/tanstack-start.md).
+Zephyr does not need it at runtime. Add it to your project with the
+[`skills` CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add ZephyrCloudIO/skills --skill zephyr-core
+```
+
+Add `--skill zephyr-module-federation` if the application uses Module Federation.
 
 ## Usage
 
@@ -36,28 +51,69 @@ projects, `withZephyr()` is enough.
 
 ### Plugin options
 
-| Option       | Type     | Required | Description                                                          |
-| ------------ | -------- | -------- | -------------------------------------------------------------------- |
-| `outputDir`  | `string` | No       | Build output root. Defaults to `dist/`.                              |
-| `entrypoint` | `string` | No       | Server entry relative to `outputDir`. Defaults to `server/index.js`. |
+| Option         | Type             | Required | Description                                                              |
+| -------------- | ---------------- | -------- | ------------------------------------------------------------------------ |
+| `target`       | `string`         | No       | Zephyr artifact family; use `tap-app` for TAP packages.                  |
+| `mfConfigs`    | `array`          | TAP      | Every Module Federation container included in the snapshot.              |
+| `federation`   | `array`          | TAP      | Matching build-stat metadata for each `mfConfigs` entry.                 |
+| `outputDir`    | `string`         | No       | Build output root. Defaults to `dist/`.                                  |
+| `snapshotType` | `'csr' \| 'ssr'` | No       | TAP defaults to CSR; ordinary TanStack Start deployments default to SSR. |
+| `entrypoint`   | `string`         | No       | Server entry relative to `outputDir`, used only for an SSR snapshot.     |
 
 Example with overrides:
 
 ```typescript
+const tapFederationMetadata = {
+  mfConfigs: [
+    { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs', library: { type: 'module' } },
+    { name: 'mobile', filename: 'targets/mobile/remoteEntry.mjs', library: { type: 'module' } },
+    { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs', library: { type: 'module' } },
+  ],
+  federation: [
+    { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs', library_type: 'module' },
+    { name: 'mobile', remote: 'targets/mobile/remoteEntry.mjs', library_type: 'module' },
+    { name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs', library_type: 'module' },
+  ],
+};
+
 withZephyr({
+  target: 'tap-app',
   outputDir: 'dist',
-  entrypoint: 'server/index.js',
+  ...tapFederationMetadata,
 });
 ```
 
+TAP output is uploaded as a CSR package by default, so a desktop/mobile/QuickJS ESM
+package does not need a `server/index.js`. To publish an actual SSR package, opt in
+explicitly:
+
+```typescript
+withZephyr({
+  target: 'tap-app',
+  snapshotType: 'ssr',
+  entrypoint: 'server/index.js',
+  ...tapFederationMetadata,
+});
+```
+
+TAP publication requires both non-empty metadata arrays. Every `mfConfigs` item must
+have exactly one `federation` item with the same `name` and with
+`filename === remote`; mismatched metadata fails before the build starts. TanStack
+Start does not infer this information from framework plugins. A valid singleton is
+also exposed through the legacy `mfConfig` field for older consumers; multi-container
+packages use only the complete `mfConfigs` array.
+
 ## How It Works
 
-1. **Build**: TanStack Start writes its output to `dist/`
-2. **Extract**: Plugin collects server modules and client assets
-3. **Bundle**: Server code is bundled with all dependencies
-4. **Upload**: Both server and client files are uploaded to Zephyr
+1. **Build**: TanStack Start owns and completes its client/server child compilers
+2. **Finalize**: The plugin's post-ordered `buildApp` hook waits for framework post-processing
+3. **Extract**: The plugin collects the finalized shared output tree once
+4. **Upload**: Server, client, public, and prerendered files are uploaded as one snapshot
 5. **Deploy**: Files are stored in content-addressable KV storage
 6. **Run**: Orchestration worker loads and runs your app on the edge
+
+The plugin never starts TanStack's child compilers itself and refuses to publish when an
+environment is incomplete.
 
 ## Build Output
 
@@ -113,9 +169,9 @@ pnpm link --global vite-plugin-tanstack-start-zephyr
 
 ## Requirements
 
-- Node.js version supported by Vite 7 and TanStack Start 1.x
+- Node.js version supported by Vite 7 or 8 and TanStack Start 1.x
 - TanStack Start 1.0+
-- Vite 7+
+- Vite 7 or 8
 
 ## License
 

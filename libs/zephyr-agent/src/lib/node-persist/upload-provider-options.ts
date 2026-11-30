@@ -1,4 +1,3 @@
-// libs/api/builder-packages-api/src/lib/builder-packages-api.service.ts
 export interface ZeApplicationConfig {
   application_uid: string;
   BUILD_ID_ENDPOINT: string;

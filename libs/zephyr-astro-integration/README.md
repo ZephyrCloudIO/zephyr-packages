@@ -12,6 +12,20 @@ pnpm add zephyr-astro-integration
 yarn add zephyr-astro-integration
 ```
 
+## AI Agent Skills (Optional)
+
+The `zephyr-core` Agent Skill teaches AI coding agents how to set up and debug
+this package, with a dedicated
+[Astro guide](https://github.com/ZephyrCloudIO/skills/blob/main/skills/zephyr-core/references/integrations/astro.md).
+Zephyr does not need it at runtime. Add it to your project with the
+[`skills` CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add ZephyrCloudIO/skills --skill zephyr-core
+```
+
+Add `--skill zephyr-module-federation` if the application uses Module Federation.
+
 ## Usage
 
 Add the integration to your `astro.config.mjs`:
@@ -51,9 +65,39 @@ The integration works out of the box without additional configuration. For advan
 
 ```js
 withZephyr({
-  // Add custom options here when needed
+  // Publish a TAP package rather than the default web artifact.
+  target: 'tap-app',
 });
 ```
+
+`target` accepts the Zephyr artifact families (`web`, `ios`, `android`, and
+`tap-app`). Use `tap-app` when the Astro output is part of a TAP package.
+
+### Module Federation metadata
+
+If the package SDK emits multiple Module Federation containers, pass its
+JSON-serializable metadata through unchanged:
+
+```ts
+withZephyr({
+  target: 'tap-app',
+  mfConfigs: [
+    { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
+    { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' },
+  ],
+  federation: [
+    { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs' },
+    { name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs' },
+  ],
+});
+```
+
+For `tap-app`, both arrays are required and non-empty. Each `mfConfigs` entry
+must pair a unique `name` and `filename` with a `federation` entry having the
+same `name` and `remote`; publication otherwise fails before upload. The
+adapter does not derive or alter SDK metadata. For non-TAP artifacts, both
+fields are optional. A complete singleton config also populates the legacy
+`mfConfig` snapshot field for backward compatibility.
 
 ## Requirements
 

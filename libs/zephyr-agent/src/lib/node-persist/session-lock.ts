@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { setInterval } from 'node:timers/promises';
-import { checkSync, lockSync } from 'proper-lockfile';
+import { checkSync, lockSync } from '@bybrave/proper-lockfile2';
 import { DEFAULT_AUTH_COMPLETION_TIMEOUT_MS } from '../auth/auth-flags';
 import { ze_log } from '../logging';
-import { ZE_SESSION_LOCK } from './storage-keys';
+import { ensurePrivateFilePermissions, ZE_SESSION_LOCK } from './storage-keys';
 
 // 72 bits of entropy is more than enough (80b to have 50% collisions)
 const SESSION_LENGTH = 9;
@@ -30,6 +30,7 @@ export function getSessionKey(): SessionLock {
   // Another process has the lock = concurrent login is in progress,
   // use that session key instead
   if (!unlock) {
+    ensurePrivateFilePermissions(ZE_SESSION_LOCK);
     ze_log.misc('Lock is already held by another process, using the same session key');
     session = fs.readFileSync(ZE_SESSION_LOCK);
 
@@ -41,7 +42,8 @@ export function getSessionKey(): SessionLock {
   } else {
     ze_log.misc('Lock acquired, writing session key to lockfile');
     // read and write as array buffer
-    fs.writeFileSync(ZE_SESSION_LOCK, session, { flush: true });
+    fs.writeFileSync(ZE_SESSION_LOCK, session, { flush: true, mode: 0o600 });
+    ensurePrivateFilePermissions(ZE_SESSION_LOCK);
   }
 
   return {
@@ -63,7 +65,6 @@ export interface SessionLock extends Disposable {
 /** @returns Either a function to unlock the lock or null if the lock could not be acquired */
 function safeLockSync(createIfNotExists = true): (() => void) | null {
   try {
-    // The timeout to the whole login process makes sense to keep the lock for the same amount of time
     return lockSync(ZE_SESSION_LOCK, { stale: DEFAULT_AUTH_COMPLETION_TIMEOUT_MS });
   } catch (ex: unknown) {
     const error = ex as { code: string };
@@ -71,9 +72,19 @@ function safeLockSync(createIfNotExists = true): (() => void) | null {
       return null;
     }
 
-    // Creates the file if it does not exist
     if (error.code === 'ENOENT' && createIfNotExists) {
-      fs.writeFileSync(ZE_SESSION_LOCK, '', 'utf8');
+      try {
+        fs.writeFileSync(ZE_SESSION_LOCK, '', {
+          encoding: 'utf8',
+          flag: 'wx',
+          mode: 0o600,
+        });
+      } catch (creationError) {
+        if ((creationError as NodeJS.ErrnoException).code !== 'EEXIST') {
+          throw creationError;
+        }
+      }
+      ensurePrivateFilePermissions(ZE_SESSION_LOCK);
       return safeLockSync(false);
     }
 

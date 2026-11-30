@@ -1,3 +1,6 @@
+import { afterEach, describe, expect, it, rs } from '@rstest/core';
+
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,11 +18,11 @@ describe('inferCiTokenIdentity', () => {
   const originalFetch = global.fetch;
   let tempDirs: string[] = [];
 
-  afterEach(() => {
+  afterEach(async () => {
     global.fetch = originalFetch;
     const dirs = tempDirs;
     tempDirs = [];
-    return Promise.all(dirs.map((dir) => rm(dir, { force: true, recursive: true })));
+    await Promise.all(dirs.map((dir) => rm(dir, { force: true, recursive: true })));
   });
 
   it('infers GitLab actor email from CI_JOB_TOKEN JWT claims', async () => {
@@ -51,7 +54,7 @@ describe('inferCiTokenIdentity', () => {
   });
 
   it('falls back to GitLab job API for legacy/non-email job tokens', async () => {
-    global.fetch = jest.fn().mockResolvedValue(
+    global.fetch = rs.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
           id: 123,
@@ -100,7 +103,7 @@ describe('inferCiTokenIdentity', () => {
   });
 
   it('ignores GitLab API jobs that do not match the current job environment', async () => {
-    global.fetch = jest.fn().mockResolvedValue(
+    global.fetch = rs.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
           id: 999,
@@ -123,7 +126,9 @@ describe('inferCiTokenIdentity', () => {
   });
 
   it('falls back to GitLab predefined actor email for unavailable job identity', async () => {
-    global.fetch = jest.fn().mockResolvedValue(new Response('{}', { status: 404 })) as typeof fetch;
+    global.fetch = rs
+      .fn()
+      .mockResolvedValue(new Response('{}', { status: 404 })) as typeof fetch;
 
     const identity = await inferCiTokenIdentity({
       GITLAB_CI: 'true',
@@ -236,6 +241,189 @@ describe('inferCiTokenIdentity', () => {
       source: 'noreply',
     });
   });
+
+  it('reports a GitHub bot when the event sender matches the workflow actor', async () => {
+    const eventPath = await writeGitHubEvent({
+      sender: {
+        id: 29139614,
+        login: 'renovate[bot]',
+        type: 'Bot',
+      },
+    });
+
+    const identity = await inferCiTokenIdentity({
+      GITHUB_ACTIONS: 'true',
+      GITHUB_EVENT_PATH: eventPath,
+      GITHUB_ACTOR: 'renovate[bot]',
+      GITHUB_ACTOR_ID: '29139614',
+    });
+
+    expect(identity).toEqual({
+      provider: 'github',
+      email: '29139614+renovate[bot]@users.noreply.github.com',
+      emails: ['29139614+renovate[bot]@users.noreply.github.com'],
+      issuer: 'https://github.com',
+      providerSubject: '29139614',
+      username: 'renovate[bot]',
+      providerActorType: 'bot',
+      source: 'noreply',
+    });
+  });
+
+  it('ignores sender type when the sender does not match the workflow actor', async () => {
+    const eventPath = await writeGitHubEvent({
+      sender: {
+        id: 29139614,
+        login: 'renovate[bot]',
+        type: 'Bot',
+      },
+    });
+
+    const identity = await inferCiTokenIdentity({
+      GITHUB_ACTIONS: 'true',
+      GITHUB_EVENT_PATH: eventPath,
+      GITHUB_ACTOR: 'octocat',
+      GITHUB_ACTOR_ID: '12345',
+    });
+
+    expect(identity?.providerActorType).toBeUndefined();
+    expect(identity?.providerSubject).toBe('12345');
+    expect(identity?.username).toBe('octocat');
+  });
+
+  it('keeps the GitHub actor login aligned with the stable actor ID on reruns', async () => {
+    const eventPath = await writeGitHubEvent({});
+
+    const identity = await inferCiTokenIdentity({
+      GITHUB_ACTIONS: 'true',
+      GITHUB_EVENT_PATH: eventPath,
+      GITHUB_ACTOR: 'original-actor',
+      GITHUB_ACTOR_ID: '12345',
+      GITHUB_TRIGGERING_ACTOR: 'rerun-actor',
+    });
+
+    expect(identity).toEqual({
+      provider: 'github',
+      email: '12345+original-actor@users.noreply.github.com',
+      emails: ['12345+original-actor@users.noreply.github.com'],
+      issuer: 'https://github.com',
+      providerSubject: '12345',
+      username: 'original-actor',
+      source: 'noreply',
+    });
+  });
+
+  it('infers EAS actor emails from the built commit', async () => {
+    const { dir, commit } = await createGitRepo('author@example.com');
+
+    const identity = await inferCiTokenIdentity({
+      EAS_BUILD: 'true',
+      EAS_BUILD_USERNAME: 'expo-dev',
+      EAS_BUILD_WORKINGDIR: dir,
+      EAS_BUILD_GIT_COMMIT_HASH: commit,
+    });
+
+    expect(identity).toEqual({
+      provider: 'eas',
+      email: 'author@example.com',
+      emails: ['author@example.com', 'committer@example.com'],
+      username: 'expo-dev',
+      source: 'git',
+    });
+  });
+
+  it('ignores the deprecated ZE_USER_EMAIL on EAS', async () => {
+    const dir = await createTempDir('zephyr-eas-no-git-');
+
+    const identity = await inferCiTokenIdentity({
+      EAS_BUILD: 'true',
+      EAS_BUILD_USERNAME: 'expo-dev',
+      EAS_BUILD_WORKINGDIR: dir,
+      ZE_USER_EMAIL: 'member@example.com',
+    });
+
+    expect(identity?.emails).toBeUndefined();
+    expect(identity?.providerActorType).toBe('bot');
+  });
+
+  it('reports the EAS user as a bot when no email is available', async () => {
+    const dir = await createTempDir('zephyr-eas-no-git-');
+
+    const identity = await inferCiTokenIdentity({
+      EAS_BUILD: 'true',
+      EAS_BUILD_USERNAME: 'expo-dev',
+      EAS_BUILD_PROJECT_ID: 'project-id',
+      EAS_BUILD_WORKINGDIR: dir,
+    });
+
+    expect(identity).toEqual({
+      provider: 'eas',
+      issuer: 'https://expo.dev',
+      providerSubject: 'expo-dev',
+      username: 'expo-dev',
+      providerActorType: 'bot',
+      source: 'env',
+    });
+  });
+
+  it('reports EAS robot users by project ID', async () => {
+    const dir = await createTempDir('zephyr-eas-no-git-');
+
+    const identity = await inferCiTokenIdentity({
+      EAS_BUILD: 'true',
+      EAS_BUILD_PROJECT_ID: 'project-id',
+      EAS_BUILD_WORKINGDIR: dir,
+    });
+
+    expect(identity).toEqual({
+      provider: 'eas',
+      issuer: 'https://expo.dev',
+      providerSubject: 'project-id',
+      username: undefined,
+      providerActorType: 'bot',
+      source: 'env',
+    });
+  });
+
+  it('prefers GitHub Actions identity for local EAS builds on GitHub', async () => {
+    const identity = await inferCiTokenIdentity({
+      EAS_BUILD: 'true',
+      EAS_BUILD_USERNAME: 'expo-dev',
+      GITHUB_ACTIONS: 'true',
+      GITHUB_ACTOR: 'octocat',
+      GITHUB_ACTOR_ID: '12345',
+    });
+
+    expect(identity?.provider).toBe('github');
+  });
+
+  async function createTempDir(prefix: string): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  async function createGitRepo(
+    authorEmail: string
+  ): Promise<{ dir: string; commit: string }> {
+    const dir = await createTempDir('zephyr-eas-git-');
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Author',
+          GIT_AUTHOR_EMAIL: authorEmail,
+          GIT_COMMITTER_NAME: 'Committer',
+          GIT_COMMITTER_EMAIL: 'committer@example.com',
+        },
+      }).trim();
+
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '--no-gpg-sign', '-m', 'init');
+    return { dir, commit: git('rev-parse', 'HEAD') };
+  }
 
   async function writeGitHubEvent(payload: Record<string, unknown>): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), 'zephyr-github-event-'));

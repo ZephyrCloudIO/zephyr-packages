@@ -1,23 +1,33 @@
 import { existsSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
-import { ZeErrors, ZephyrEngine, ZephyrError } from 'zephyr-agent';
+import {
+  isZephyrDisabled,
+  ZE_DISABLED_MESSAGE,
+  ZeErrors,
+  ZephyrEngine,
+  ZephyrError,
+} from 'zephyr-agent';
+import type { ZephyrBuildTarget } from 'zephyr-edge-contract';
 import { detectMultipleCommands } from '../lib/command-detector';
 import { extractAssetsFromDirectory } from '../lib/extract-assets';
+import { loadPublicationMetadata } from '../lib/publication-metadata';
 import { parseShellCommand, splitCommands } from '../lib/shell-parser';
 import { executeCommand } from '../lib/spawn-helper';
 import { uploadAssets } from '../lib/upload';
 
 export interface RunOptions {
   commandLine: string;
-  target?: 'web' | 'ios' | 'android';
+  target?: ZephyrBuildTarget;
   verbose?: boolean;
   ssr?: boolean;
+  /** JSON sidecar emitted by a TAP SDK or compatible bundler. */
+  metadataPath?: string;
   cwd: string;
 }
 
 /** Run command: Execute a build command and automatically upload the resulting assets. */
 export async function runCommand(options: RunOptions): Promise<void> {
-  const { commandLine, target, verbose, ssr, cwd } = options;
+  const { commandLine, target, verbose, ssr, metadataPath, cwd } = options;
 
   // Log to stderr so it doesn't interfere with command output
   const log = (level: 'info' | 'warn' | 'error', message: string) => {
@@ -34,6 +44,39 @@ export async function runCommand(options: RunOptions): Promise<void> {
 
   if (individualCommands.length > 1) {
     log('info', `Detected ${individualCommands.length} commands to execute`);
+  }
+
+  const executeBuildCommands = async (): Promise<void> => {
+    for (let i = 0; i < individualCommands.length; i++) {
+      const cmd = individualCommands[i];
+      log('info', `Executing command ${i + 1}/${individualCommands.length}: ${cmd}`);
+
+      try {
+        const parsed = parseShellCommand(cmd);
+        const result = await executeCommand(parsed, cwd);
+
+        if (result.exitCode !== 0) {
+          throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
+            message: `Build command failed with exit code ${result.exitCode}`,
+          });
+        }
+
+        log('info', `Command ${i + 1} completed successfully`);
+      } catch (error) {
+        throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
+          message: `Failed to execute command: ${cmd}\n${(error as Error).message}`,
+        });
+      }
+    }
+  };
+
+  // Skip mode: run the build as it is. No output detection, no Zephyr engine, no token,
+  // no git information and no network request.
+  if (isZephyrDisabled()) {
+    await executeBuildCommands();
+    log('info', 'All build commands completed successfully');
+    console.error(`[ze-cli] ${ZE_DISABLED_MESSAGE}`);
+    return;
   }
 
   // Detect multiple commands and their output directories
@@ -86,9 +129,9 @@ export async function runCommand(options: RunOptions): Promise<void> {
     console.error('[ze-cli] ');
     console.error('[ze-cli] Recommendations:');
     console.error('[ze-cli] 1. Use a Zephyr bundler plugin:');
-    console.error('[ze-cli]    - @zephyrcloud/webpack-plugin');
-    console.error('[ze-cli]    - @zephyrcloud/rollup-plugin');
-    console.error('[ze-cli]    - @zephyrcloud/vite-plugin');
+    console.error('[ze-cli]    - zephyr-webpack-plugin');
+    console.error('[ze-cli]    - rollup-plugin-zephyr');
+    console.error('[ze-cli]    - vite-plugin-zephyr');
     console.error('[ze-cli]    - etc.');
     console.error('[ze-cli] 2. Or use "ze-cli deploy <dir>" after building');
     console.error('[ze-cli] ');
@@ -105,28 +148,7 @@ export async function runCommand(options: RunOptions): Promise<void> {
     }
   }
 
-  // Execute all build commands sequentially
-  for (let i = 0; i < individualCommands.length; i++) {
-    const cmd = individualCommands[i];
-    log('info', `Executing command ${i + 1}/${individualCommands.length}: ${cmd}`);
-
-    try {
-      const parsed = parseShellCommand(cmd);
-      const result = await executeCommand(parsed, cwd);
-
-      if (result.exitCode !== 0) {
-        throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
-          message: `Build command failed with exit code ${result.exitCode}`,
-        });
-      }
-
-      log('info', `Command ${i + 1} completed successfully`);
-    } catch (error) {
-      throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
-        message: `Failed to execute command: ${cmd}\n${(error as Error).message}`,
-      });
-    }
-  }
+  await executeBuildCommands();
 
   log('info', 'All build commands completed successfully');
 
@@ -139,13 +161,12 @@ export async function runCommand(options: RunOptions): Promise<void> {
     outputDir = resolve(cwd, detectedCommands[0].outputDir);
   }
 
-  // If we couldn't detect the output directory, stop here
   if (!outputDir) {
-    console.error('[ze-cli] ');
-    console.error('[ze-cli] Could not detect output directory. Skipping upload.');
-    console.error('[ze-cli] Please use "ze-cli deploy <dir>" to upload manually.');
-    console.error('[ze-cli] ');
-    return;
+    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+      message:
+        'Could not detect the output directory, so the build was not uploaded. ' +
+        'Run "ze-cli deploy <dir>" to upload it.',
+    });
   }
 
   log('info', `Using output directory: ${relative(cwd, outputDir) || '.'}`);
@@ -157,6 +178,14 @@ export async function runCommand(options: RunOptions): Promise<void> {
     });
   }
 
+  // The SDK writes this during the build command, so load it only after output exists
+  // but before opening a Zephyr build session.
+  const publicationMetadata = await loadPublicationMetadata({
+    metadataPath,
+    cwd,
+    target,
+  });
+
   // Determine the primary build tool for ZephyrEngine
   const primaryTool = detectedCommands[0]?.tool || 'unknown';
 
@@ -166,12 +195,8 @@ export async function runCommand(options: RunOptions): Promise<void> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     builder: primaryTool as any,
     context: cwd,
+    ...(target === undefined ? {} : { target }),
   });
-
-  // Set build target if specified
-  if (target) {
-    zephyr_engine.env.target = target;
-  }
 
   // Set SSR flag if specified
   if (ssr) {
@@ -180,7 +205,15 @@ export async function runCommand(options: RunOptions): Promise<void> {
 
   // Extract assets from the output directory
   log('info', 'Extracting assets from output directory...');
-  const assetsMap = await extractAssetsFromDirectory(outputDir);
+  let assetsMap;
+  try {
+    assetsMap = await extractAssetsFromDirectory(outputDir, { target });
+  } catch (error: unknown) {
+    if (zephyr_engine.hasActiveBuild) {
+      await zephyr_engine.build_failed(error);
+    }
+    throw error;
+  }
 
   const assetCount = Object.keys(assetsMap).length;
   log('info', `Found ${assetCount} assets to upload`);
@@ -190,6 +223,7 @@ export async function runCommand(options: RunOptions): Promise<void> {
   await uploadAssets({
     zephyr_engine,
     assetsMap,
+    publicationMetadata,
   });
 
   log('info', 'Upload completed successfully');

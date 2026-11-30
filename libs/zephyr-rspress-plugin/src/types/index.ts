@@ -1,11 +1,28 @@
-import type { ZephyrEngine, ZephyrBuildHooks } from 'zephyr-agent';
-import type { XStats, XStatsCompilation } from 'zephyr-xpack-internal';
+import type {
+  ZephyrEngine,
+  ZephyrBuildHooks,
+  ZephyrBundlerBuildTarget,
+} from 'zephyr-agent';
+import type {
+  ModuleFederationPlugin,
+  XStats,
+  XStatsCompilation,
+} from 'zephyr-xpack-internal';
 
 export interface ZephyrRspressPluginOptions {
   deferEngine: Promise<ZephyrEngine>;
   outDir: string;
   files: string[];
   hooks?: ZephyrBuildHooks;
+  /** Deployable browser compilers' Module Federation plugins for publication metadata. */
+  mfConfig?: ModuleFederationPlugin[] | ModuleFederationPlugin;
+}
+
+/** Internal SSG publication options shared by the Rspress config and build hooks. */
+export interface ZephyrRspressSSGOptions {
+  hooks?: ZephyrBuildHooks;
+  target?: ZephyrBundlerBuildTarget;
+  mfConfig?: ModuleFederationPlugin[] | ModuleFederationPlugin;
 }
 
 /**
@@ -29,6 +46,7 @@ export interface BuilderConfigWithPlugins {
  * stricter types like RsbuildConfig that don't have index signatures.
  */
 export interface RspressUserConfig {
+  plugins?: unknown[];
   ssg?: SSGConfig;
   root?: string;
   outDir?: string;
@@ -52,7 +70,8 @@ export interface RspressPlugin<TConfig extends RspressUserConfig = RspressUserCo
     },
     isProd: boolean
   ) => TConfig | Promise<TConfig>;
-  afterBuild?: () => void | Promise<void>;
+  beforeBuild?: (config?: TConfig, isProd?: boolean) => void | Promise<void>;
+  afterBuild?: (config?: TConfig, isProd?: boolean) => void | Promise<void>;
 }
 
 export interface StatsAsset {

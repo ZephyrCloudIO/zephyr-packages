@@ -1,13 +1,15 @@
-import isCI from 'is-ci';
+import { isCI } from 'ci-info';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ZephyrDependency } from 'zephyr-edge-contract';
 import {
+  assertZephyrBuildTarget,
   type Snapshot,
   ZEPHYR_MANIFEST_FILENAME,
   ZE_ENV,
   type ZeBuildAsset,
   type ZeBuildAssetsMap,
+  type ZephyrBuildTarget,
   ZeUtils,
   type ZephyrBuildStats,
   type ZephyrPluginOptions,
@@ -16,14 +18,27 @@ import {
 } from 'zephyr-edge-contract';
 import { checkAuth } from '../lib/auth/login';
 import type { ZePackageJson } from '../lib/build-context/ze-package-json.type';
+import { applyTargetPlaceholder } from '../lib/build-context/ze-util-parse-ze-dependencies';
 import { type ZeGitInfo, getGitInfo } from '../lib/build-context/ze-util-get-git-info';
 import { getPackageJson } from '../lib/build-context/ze-util-read-package-json';
+import {
+  getZephyrConfig,
+  mergeRemoteDependencies,
+  type ResolvedZephyrConfig,
+} from '../lib/build-context/zephyr-config';
 import { getUploadStrategy } from '../lib/deployment/get-upload-strategy';
 import { get_hash_list } from '../lib/edge-hash-list/distributed-hash-control';
 import { get_missing_assets } from '../lib/edge-hash-list/get-missing-assets';
 import { getApplicationConfiguration } from '../lib/edge-requests/get-application-configuration';
 import { getBuildId } from '../lib/edge-requests/get-build-id';
-import { ZephyrError } from '../lib/errors';
+import { withRequestIdentity } from '../lib/http/request-identity';
+import {
+  type HandleGlobalErrorOptions,
+  ZeErrors,
+  ZephyrError,
+  isZephyrUnreachableError,
+  shouldFailBuild,
+} from '../lib/errors';
 import { ze_log } from '../lib/logging';
 import { cyanBright, greenBright, white, yellow } from '../lib/logging/picocolor';
 import { type ZeLogger, logFn, logger } from '../lib/logging/ze-log-event';
@@ -36,18 +51,53 @@ import {
   createManifestContent,
 } from '../lib/transformers/ze-create-manifest';
 import { maybeShowOutdatedPluginWarning } from '../lib/version/outdated-plugin-warning';
-import { resolveZephyrPluginPackageName } from '../lib/version/plugin-package-name';
+import {
+  resolveZephyrPluginIdentity,
+  resolveZephyrPluginPackageName,
+  type ZephyrPluginIdentity,
+} from '../lib/version/plugin-package-name';
 import { getZephyrAgentVersion } from '../lib/version/zephyr-agent-version';
 import {
   type ZeResolvedDependency,
+  create_dependency_build_context,
   resolve_remote_dependency,
 } from './resolve_remote_dependency';
+import {
+  engineBuilderIdentity,
+  engineLogContext,
+  reportBuildFailure,
+  withAvailableEngineRequestIdentity,
+  withEngineRequestIdentity,
+} from './engine-telemetry';
 import type {
   ZephyrEngineBuilderTypes,
   ZephyrEngineOptions,
 } from './zephyr-engine.types';
 
+export { ApplicationContext, ApplicationContextRegistry } from './application-context';
+export {
+  BuildParticipantFailedError,
+  BuildSession,
+  BuildSessionAbortedError,
+  BuildSessionAssetCollisionError,
+  BuildSessionNotReadyError,
+  BuildSessionRollbackError,
+  BuildSessionStateError,
+} from './build-session';
 export type {
+  ApplicationContextOptions,
+  ApplicationContextRegistryLocator,
+  BeginBuildOptions,
+  BuildContribution,
+  BuildParticipant,
+  BuildParticipantRole,
+  BuildSessionIdentity,
+  BuildSessionFailureCallback,
+  BuildSessionLifecycleCallback,
+  BuildSessionPublication,
+  BuildSessionReadiness,
+  BuildSessionStatus,
+  PublishedBuildContribution,
   ZephyrEngineBuilderTypes,
   ZephyrEngineOptions,
 } from './zephyr-engine.types';
@@ -58,7 +108,8 @@ export interface ZeApplicationProperties {
   version: string;
 }
 
-export type Platform = 'ios' | 'android' | 'web' | undefined;
+/** @deprecated Prefer `ZephyrBuildTarget` from `zephyr-edge-contract`. */
+export type Platform = ZephyrBuildTarget | undefined;
 
 export type DeferredZephyrEngine = {
   zephyr_engine_defer: Promise<ZephyrEngine>;
@@ -97,6 +148,12 @@ export interface ZeUser {
 }
 
 export interface ZephyrBuildHooks {
+  /**
+   * Called after a successful upload. Not called when the upload fails, including a
+   * deploy a permission profile denied (`ZE10038`), whose error carries the kept
+   * version's URL in `data.versionUrl`. Errors thrown here are logged and do not fail the
+   * build.
+   */
   onDeployComplete?: (deploymentInfo: DeploymentInfo) => void | Promise<void>;
 }
 
@@ -118,6 +175,7 @@ export class ZephyrEngine {
   // npm and git properties initialized in `create` method
   npmProperties!: ZePackageJson;
   gitProperties!: ZeGitInfo;
+  zephyrConfig!: ResolvedZephyrConfig;
   // generated in the `create` constructor
   application_uid!: string;
 
@@ -135,6 +193,8 @@ export class ZephyrEngine {
   } = { isCI, target: 'web', env: ZE_ENV(), ssr: false };
   buildProperties: BuildProperties = { output: './dist' };
   builder: ZephyrEngineBuilderTypes;
+  /** Plugin package and version, for log context and the User-Agent. */
+  plugin_identity: ZephyrPluginIdentity = {};
 
   // resolved dependencies
   federated_dependencies: ZeResolvedDependency[] | null = null;
@@ -157,6 +217,16 @@ export class ZephyrEngine {
   ze_env_vars_hash: string | null = null;
   // Version of worker engine that processed snapshot upload
   worker_version: string | null = null;
+  // Whether `build:failed` was already sent for the current logger's build. It outlives
+  // the build reset so a plugin's later `build_failed(error)` cannot report it twice.
+  build_failure_reported = false;
+
+  /** Whether this engine still owns state that must be finished or rolled back. */
+  get hasActiveBuild(): boolean {
+    return (
+      this.build_start_time !== null || this.build_id !== null || this.snapshotId !== null
+    );
+  }
 
   get zephyr_dependencies(): Record<string, ZephyrDependency> {
     return convertResolvedDependencies(this.federated_dependencies ?? []);
@@ -170,51 +240,80 @@ export class ZephyrEngine {
   static defer_create(): DeferredZephyrEngine {
     let resolve: (value: ZephyrEngine) => void;
     let reject: (reason?: unknown) => void;
+    let creationStarted = false;
+
+    const zephyr_engine_defer = new Promise<ZephyrEngine>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+
+    // Engine initialization starts in an early bundler hook, while the first await often
+    // happens in a much later output hook. Mark the promise handled immediately so a fast
+    // initialization failure cannot become an unhandledRejection in between. Awaiting the
+    // original promise still observes the same rejection.
+    void zephyr_engine_defer.catch(() => undefined);
 
     return {
-      zephyr_engine_defer: new Promise<ZephyrEngine>((res, rej) => {
-        resolve = res;
-        reject = rej;
-      }),
+      zephyr_engine_defer,
 
-      // All zephyr_engine_defer calls are wrapped inside a try/catch,
-      // so its safe to reject the promise here and expect it to be handled
       zephyr_defer_create(options: ZephyrEngineOptions) {
-        ZephyrEngine.create(options).then(resolve, reject);
+        // Reusable plugin instances can receive buildStart/config hooks for every watch
+        // generation. They must reuse the resolved engine, not allocate abandoned engines.
+        if (creationStarted) return;
+        creationStarted = true;
+        void ZephyrEngine.create(options).then(resolve, reject);
       },
     };
   }
 
-  // todo: extract to a separate fn
+  /** Create one initialized engine and allocate its first logical build generation. */
   static async create(options: ZephyrEngineOptions): Promise<ZephyrEngine> {
+    if (options.target !== undefined) {
+      assertZephyrBuildTarget(options.target, 'ZephyrEngine.create({ target })');
+    }
     const context = options.context || process.cwd();
+    const zephyrConfig = getZephyrConfig(context);
 
     ze_log.init(`Initializing: Zephyr Engine for ${context}...`);
     const ze = new ZephyrEngine({ context, builder: options.builder });
+    if (options.target !== undefined) {
+      ze.env.target = options.target;
+    }
+    ze.zephyrConfig = zephyrConfig;
 
     ze_log.init('Initializing: npm package info...');
 
-    ze.npmProperties = await getPackageJson(context);
+    ze.npmProperties = await getPackageJson(context, zephyrConfig);
     const pluginPackageName = resolveZephyrPluginPackageName(
       ze.npmProperties,
       options.builder
     );
     void maybeShowOutdatedPluginWarning(pluginPackageName);
+    ze.plugin_identity = resolveZephyrPluginIdentity(
+      ze.npmProperties,
+      options.builder,
+      context
+    );
 
     ze_log.init('Initializing: git info...');
-    ze.gitProperties = await getGitInfo();
+    ze.gitProperties = await getGitInfo(context, zephyrConfig);
     // mut: set application_uid and applicationProperties
     mut_zephyr_app_uid(ze);
     const application_uid = ze.application_uid;
 
     // starting async load of application configuration, build_id and hash_list
 
+    // Requests made before a build exists still identify the builder and plugin.
+    const builderIdentity = engineBuilderIdentity(ze);
+
     ze_log.init('Initializing: checking authentication...');
-    await checkAuth(ze.gitProperties);
+    await withRequestIdentity(builderIdentity, () => checkAuth(ze.gitProperties));
 
     ze_log.init('Initialized: loading application configuration...');
 
-    ze.application_configuration = getApplicationConfiguration({ application_uid });
+    ze.application_configuration = withRequestIdentity(builderIdentity, () =>
+      getApplicationConfiguration({ application_uid })
+    );
 
     ze.application_configuration
       .then((appConfig) => {
@@ -223,13 +322,14 @@ export class ZephyrEngine {
       })
       .catch((err) => ze_log.init(`Failed to get application configuration: ${err}`));
 
-    await ze.start_new_build();
-
-    void ze.logger.then(async (logger) => {
-      const { username } = await ze.application_configuration;
-      const buildId = await ze.build_id;
-
-      logger({
+    try {
+      await ze.start_new_build();
+      const [initializedLogger, { username }, buildId] = await Promise.all([
+        ze.logger,
+        ze.application_configuration,
+        ze.build_id,
+      ]);
+      initializedLogger({
         level: 'info',
         action: 'build:info:user',
         ignore: true,
@@ -237,9 +337,16 @@ export class ZephyrEngine {
           `#${buildId}`
         )}\n`,
       });
-    });
 
-    return ze;
+      return ze;
+    } catch (error: unknown) {
+      // start_new_build completed, so any later initialization/logging failure owns an
+      // active build identity that must not escape through a rejected create() call.
+      if (ze.hasActiveBuild) {
+        await ze.build_failed(error);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -251,29 +358,17 @@ export class ZephyrEngine {
    */
   async resolve_remote_dependencies(
     deps: ZeDependencyPair[],
-    defaultLibraryType = 'var'
+    defaultLibraryType = 'var',
+    options: HandleGlobalErrorOptions = {}
   ): Promise<ZeResolvedDependency[] | null> {
     if (!deps) {
       return null;
     }
 
-    const app_config = await this.application_configuration;
     const ze_dependencies = this.npmProperties.zephyrDependencies;
-    const platform = this.env.target;
-    const build_context_json = {
-      target: this.env.target,
-      isCI,
-      branch: this.gitProperties.git.branch,
-      username: app_config.username,
-      env: this.env.env,
-    };
-    if (this.env.env) {
-      ze_log.config('Using environment:', this.env.env);
-    }
-    // convert to base64
-    const build_context = Buffer.from(JSON.stringify(build_context_json)).toString(
-      'base64'
-    );
+    const platform = this.env.target ?? 'web';
+    assertZephyrBuildTarget(platform, 'ZephyrEngine.env.target');
+    const build_context = await create_dependency_build_context(this, platform);
 
     ze_log.remotes(
       'resolve_remote_dependencies.deps',
@@ -301,13 +396,20 @@ export class ZephyrEngine {
       // if default url is url - set as default, if not use app remote_host as default
       // if default url is not url - send it as a semver to deps resolution
 
+      // `${target}` is expanded for the resolver only: adapters match the resolved
+      // dependency to its declaration by the selector as written.
+      const selector = ze_dependency?.version ?? dep.version;
+      const requested = applyTargetPlaceholder(selector, platform);
       const tuple = await ZeUtils.PromiseTuple(
-        resolve_remote_dependency({
-          application_uid: dep_application_uid,
-          version: ze_dependency?.version ?? dep.version,
-          platform,
-          build_context,
-        })
+        withAvailableEngineRequestIdentity(this, () =>
+          resolve_remote_dependency({
+            application_uid: dep_application_uid,
+            version: requested,
+            platform,
+            build_context,
+            dependencyUrlMode: this.zephyrConfig.dependencyUrlMode,
+          })
+        )
       );
 
       // If you couldn't resolve remote dependency, skip replacing it
@@ -323,7 +425,9 @@ export class ZephyrEngine {
       ze_log.remotes(`Resolved dependency: ${tuple[1].default_url}`);
 
       if (dep.name === tuple[1].name) {
-        return tuple[1];
+        return tuple[1].version === requested && requested !== selector
+          ? Object.assign({}, tuple[1], { version: selector })
+          : tuple[1];
       }
 
       return Object.assign({ library_type: defaultLibraryType }, tuple[1], {
@@ -353,11 +457,29 @@ export class ZephyrEngine {
       logger({
         level: 'warn',
         action: 'build:error:dependency_resolution',
+        data: {
+          failed_count: resolution_errors.length,
+          dependencies: resolution_errors.map(({ dep, error }) => ({
+            name: dep.name,
+            version: dep.version,
+            error_code: ZephyrError.is(error) ? error.code : null,
+          })),
+        },
         message: `Failed to resolve remote dependencies:
 ${errorSummary}\n
 More information on remote dependency resolution please check:
 https://docs.zephyr-cloud.io/features/remote-dependencies`,
       });
+    }
+
+    // A remote that does not exist is skipped, so a host can build before its remote.
+    // An unreachable Zephyr is different: the remote may exist, and ZE_FAIL_BUILD=true
+    // means a Zephyr failure must stop the build instead of shipping unresolved remotes.
+    if (shouldFailBuild(options)) {
+      const outage = resolution_errors.find(({ error }) =>
+        isZephyrUnreachableError(error)
+      );
+      if (outage) throw outage.error;
     }
 
     this.federated_dependencies = resolution_results.filter(
@@ -381,121 +503,186 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
     const ze = this;
     ze.build_start_time = Date.now();
 
-    if ((await ze.build_id) && (await ze.snapshotId)) {
+    if (ze.build_id && ze.snapshotId && (await ze.build_id) && (await ze.snapshotId)) {
       ze_log.init('Skip: creating new build because no assets was uploaded');
       return;
     }
 
     const application_uid = ze.application_uid;
+    // The requests that create a build carry who is building but no build ID: `build_id`
+    // still holds the previous generation's. The scope is entered synchronously so these
+    // requests keep starting alongside the application configuration request.
+    const builderIdentity = engineBuilderIdentity(ze);
 
     ze_log.init('Initializing: loading of hash list');
-    ze.hash_list = get_hash_list(application_uid);
-    ze.hash_list
+    const hashList = withRequestIdentity(builderIdentity, () =>
+      get_hash_list(application_uid)
+    );
+    ze.hash_list = hashList;
+    hashList
       .then((hash_set) => {
-        ze.resolved_hash_list = hash_set;
-        ze_log.app(`Loaded: hash list with ${hash_set.hash_set.size} entries`);
+        // A failed generation may be reset while this optimization is still in flight.
+        // Never let its late result contaminate a newer generation.
+        if (ze.hash_list === hashList) {
+          ze.resolved_hash_list = hash_set;
+          ze_log.app(`Loaded: hash list with ${hash_set.hash_set.size} entries`);
+        }
       })
       .catch((err) => ze_log.app(`Failed to get hash list: ${err}`));
 
     ze_log.init('Initializing: loading of build id');
-    ze.build_id = getBuildId(application_uid);
-    ze.build_id
+    const buildId = withRequestIdentity(builderIdentity, () =>
+      getBuildId(application_uid)
+    );
+    ze.build_id = buildId;
+    buildId
       .then((buildId) => ze_log.app(`Loaded build id "${buildId}"`))
       .catch((err) => ze_log.app(`Failed to get build id: ${err}`));
 
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    if (!ze.logger) {
-      ze_log.init('Initializing: logger');
-      let resolve: (value: ZeLogger) => void;
-      ze.logger = new Promise<ZeLogger>((r) => (resolve = r));
-
-      // internally logger will try to load app_config
-      void Promise.all([ze.application_configuration, ze.build_id]).then((record) => {
-        const buildId = record[1];
+    // The logger carries a build ID and must therefore be recreated per generation.
+    // Chaining it directly to its prerequisites propagates rejection to every waiter;
+    // a resolve-only deferred promise would remain pending forever on either failure.
+    ze_log.init('Initializing: logger');
+    const initializedLogger = Promise.all([ze.application_configuration, buildId]).then(
+      (record) => {
+        const resolvedBuildId = record[1];
         ze_log.init('Initialized: application configuration, build id and hash list');
 
-        resolve(logger({ application_uid, buildId, git: ze.gitProperties.git }));
-      });
-    }
+        return logger({
+          application_uid,
+          buildId: resolvedBuildId,
+          git: ze.gitProperties.git,
+          context: () => engineLogContext(ze),
+        });
+      }
+    );
+    ze.logger = initializedLogger;
+    ze.build_failure_reported = false;
+
     // snapshotId is a flat version of application_uid and build_id
-    ze.snapshotId = Promise.all([ze.application_configuration, ze.build_id]).then(
-      async (record) =>
+    const snapshotId = Promise.all([ze.application_configuration, buildId]).then(
+      (record) =>
         flatCreateSnapshotId({
           ...ze.applicationProperties,
           buildId: record[1],
           username: record[0].username,
         })
     );
+    ze.snapshotId = snapshotId;
+
+    try {
+      // Build identity is required state, unlike the best-effort hash-list cache. Do not
+      // report a usable engine/generation until all identity-dependent awaiters settle.
+      await Promise.all([initializedLogger, snapshotId]);
+    } catch (error: unknown) {
+      if (ze.build_id === buildId) {
+        resetBuildState(ze);
+      }
+      throw error;
+    }
   }
 
   async build_finished(): Promise<void> {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const zephyr_engine = this;
-    const logger = await zephyr_engine.logger;
-    const zeStart = zephyr_engine.build_start_time;
-    const buildStatsTime = zephyr_engine.build_stats_time;
-    const versionUrl = zephyr_engine.version_url;
-    const targetUrls = zephyr_engine.target_urls;
-    const dependencies = zephyr_engine.federated_dependencies;
+    try {
+      const logger = await zephyr_engine.logger;
+      const zeStart = zephyr_engine.build_start_time;
+      const buildStatsTime = zephyr_engine.build_stats_time;
+      const versionUrl = zephyr_engine.version_url;
+      const targetUrls = zephyr_engine.target_urls;
+      const dependencies = zephyr_engine.federated_dependencies;
 
-    const if_target_is_react_native =
-      zephyr_engine.env.target === 'ios' || zephyr_engine.env.target === 'android';
+      const if_target_is_react_native =
+        zephyr_engine.env.target === 'ios' || zephyr_engine.env.target === 'android';
 
-    const ze_env = ZE_ENV();
-    if (ze_env) {
-      logger({
-        level: 'info',
-        action: 'build:info:env',
-        ignore: true,
-        message: `Using environment: ${cyanBright(ze_env)}`,
-      });
-      zephyr_engine.env.env = ze_env;
-    }
-
-    if (zeStart && versionUrl) {
-      if (dependencies && dependencies.length > 0) {
+      const ze_env = ZE_ENV();
+      if (ze_env) {
         logger({
           level: 'info',
-          action: 'build:info:user',
+          action: 'build:info:env',
           ignore: true,
-          message: if_target_is_react_native
-            ? `Resolved zephyr dependencies: ${dependencies
-                .map((dep) => dep.name)
-                .join(', ')} for platform: ${zephyr_engine.env.target}`
-            : `Resolved zephyr dependencies: ${dependencies
-                .map((dep) => dep.name)
-                .join(', ')}`,
+          message: `Using environment: ${cyanBright(ze_env)}`,
+        });
+        zephyr_engine.env.env = ze_env;
+      }
+
+      if (zeStart && versionUrl) {
+        if (dependencies && dependencies.length > 0) {
+          logger({
+            level: 'info',
+            action: 'build:info:user',
+            ignore: true,
+            message: if_target_is_react_native
+              ? `Resolved zephyr dependencies: ${dependencies
+                  .map((dep) => dep.name)
+                  .join(', ')} for platform: ${zephyr_engine.env.target}`
+              : `Resolved zephyr dependencies: ${dependencies
+                  .map((dep) => dep.name)
+                  .join(', ')}`,
+          });
+        }
+
+        const deployDurationMs = Date.now() - zeStart;
+        logger({
+          level: 'trace',
+          action: 'deploy:url',
+          data: { outcome: 'deployed', duration_ms: deployDurationMs, url: versionUrl },
+          message: `Deployed to ${cyanBright('Zephyr')}'s edge in ${yellow(
+            `${deployDurationMs}`
+          )}ms.\n\n${cyanBright(versionUrl)}`,
         });
       }
 
-      logger({
-        level: 'trace',
-        action: 'deploy:url',
-        message: `Deployed to ${cyanBright('Zephyr')}'s edge in ${yellow(
-          `${Date.now() - zeStart}`
-        )}ms.\n\n${cyanBright(versionUrl)}`,
-      });
-    }
+      if (targetUrls?.length && buildStatsTime) {
+        logger({
+          level: 'trace',
+          action: 'deploy:url',
+          data: {
+            duration_ms: buildStatsTime,
+            targets_count: targetUrls.length,
+            urls: targetUrls,
+          },
+          message: `\nUpdated ${greenBright(targetUrls.length.toString())} targets in ${yellow(buildStatsTime?.toString())}ms\n- ${targetUrls.join('\n- ')}`,
+        });
+      }
 
-    if (targetUrls?.length && buildStatsTime) {
-      logger({
-        level: 'trace',
-        action: 'deploy:url',
-        message: `\nUpdated ${greenBright(targetUrls.length.toString())} targets in ${yellow(buildStatsTime?.toString())}ms\n- ${targetUrls.join('\n- ')}`,
-      });
+      // The final URL is the event most worth keeping; don't let the process exit first.
+      await logger.flush?.();
+    } finally {
+      resetBuildState(this);
     }
-
-    this.build_id = null;
-    this.snapshotId = null;
-    this.version_url = null;
-    this.target_urls = null;
-    this.build_start_time = null;
   }
 
+  /**
+   * Discard every value owned by a failed/aborted logical build generation.
+   *
+   * With an `error`, it also reports `build:failed` for the active build (once per
+   * build). The reset happens synchronously; the returned promise only waits, briefly,
+   * for log delivery and never rejects, so callers may ignore it.
+   */
+  build_failed(error?: unknown): Promise<void> {
+    let reported: Promise<void>;
+    try {
+      // Runs before the reset: it needs to know whether this build is still active.
+      reported = reportBuildFailure(this, error);
+    } catch {
+      reported = Promise.resolve();
+    }
+    resetBuildState(this);
+    return reported;
+  }
+
+  /**
+   * Upload one sealed logical build. This method does not finish or reset the build;
+   * callers must invoke build_finished explicitly (normally as
+   * ApplicationContext.finish).
+   */
   async upload_assets(props: {
     assetsMap: ZeBuildAssetsMap;
     buildStats: ZephyrBuildStats;
     mfConfig?: Pick<ZephyrPluginOptions, 'mfConfig'>['mfConfig'];
+    mfConfigs?: Pick<ZephyrPluginOptions, 'mfConfigs'>['mfConfigs'];
     // SSR-specific parameter
     snapshotType?: 'csr' | 'ssr';
     entrypoint?: string;
@@ -503,115 +690,205 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
   }): Promise<void> {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const zephyr_engine = this;
-    ze_log.upload('Initializing: upload assets');
-    const { assetsMap, buildStats, mfConfig, snapshotType, entrypoint } = props;
+    try {
+      ze_log.upload('Initializing: upload assets');
+      const {
+        assetsMap: providedAssetsMap,
+        buildStats,
+        mfConfig,
+        mfConfigs,
+        snapshotType,
+        entrypoint,
+      } = props;
+      const target = zephyr_engine.env?.target ?? 'web';
+      assertZephyrBuildTarget(target, 'ZephyrEngine.env.target');
+      // BuildSession publications are immutable. Preserve the legacy mutation behavior for
+      // direct adapter maps while accepting sealed maps without throwing.
+      const assetsMap = Object.isFrozen(providedAssetsMap)
+        ? { ...providedAssetsMap }
+        : providedAssetsMap;
 
-    const manifest = {
-      filepath: ZEPHYR_MANIFEST_FILENAME,
-      content: createManifestContent(zephyr_engine.federated_dependencies ?? []),
-    };
-    const manifestAsset = zeBuildAssets(manifest);
-    assetsMap[manifestAsset.hash] = manifestAsset;
+      // Build an index before looking for the manifest so two inputs can never silently
+      // publish to the same normalized snapshot path.
+      const assetsByPath = indexAssetsBySnapshotPath(assetsMap);
 
-    if (!zephyr_engine.application_uid || !zephyr_engine.build_id) {
-      ze_log.upload('Failed to upload assets: missing application_uid or build_id');
-      return;
+      // Reuse a manifest emitted by a bundler rather than generating a second asset at
+      // the same snapshot path.
+      const emittedManifest = assetsByPath.get(ZEPHYR_MANIFEST_FILENAME);
+      if (!emittedManifest) {
+        const manifest = {
+          filepath: ZEPHYR_MANIFEST_FILENAME,
+          content: createManifestContent(zephyr_engine.federated_dependencies ?? []),
+        };
+        const manifestAsset = zeBuildAssets(manifest);
+        if (assetsMap[manifestAsset.hash]) {
+          throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+            message:
+              `Generated ${ZEPHYR_MANIFEST_FILENAME} hash ${manifestAsset.hash} ` +
+              'collides with an existing asset map entry.',
+          });
+        }
+        assetsMap[manifestAsset.hash] = manifestAsset;
+      }
+
+      if (!zephyr_engine.application_uid || !zephyr_engine.build_id) {
+        throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+          message:
+            'ZephyrEngine cannot upload before application_uid and build_id are initialized.',
+        });
+      }
+
+      await zephyr_engine.build_id;
+      let hash_set = zephyr_engine.resolved_hash_list;
+      if (!hash_set && zephyr_engine.hash_list) {
+        try {
+          hash_set = await zephyr_engine.hash_list;
+          zephyr_engine.resolved_hash_list = hash_set;
+        } catch (error) {
+          // Hash-list lookup is an optimization. A transient cache/API failure must not
+          // publish against an incomplete set; upload every asset instead.
+          ze_log.upload(`Failed to load hash list; uploading all assets: ${error}`);
+          hash_set = { hash_set: new Set() };
+        }
+      }
+
+      const missingAssets = get_missing_assets({
+        assetsMap,
+        hash_set: hash_set ?? { hash_set: new Set() },
+      });
+
+      // upload data
+      const snapshot = await createSnapshot(zephyr_engine, {
+        assets: assetsMap,
+        mfConfig,
+        mfConfigs,
+        snapshotType,
+        entrypoint,
+      });
+
+      const waitForCompletion = !!process.env['ZE_WAIT_FOR_DEPLOYMENTS']?.trim();
+
+      if (waitForCompletion) {
+        const logger = await this.logger;
+
+        logger({
+          action: 'deploy:wait',
+          level: 'info',
+          message: `Waiting for deployment to complete...`,
+        });
+      }
+
+      const upload_options: UploadOptions = {
+        snapshot,
+        getDashData: (engine) => {
+          const dash_data =
+            buildStats.ze_envs || buildStats.ze_envs_hash
+              ? buildStats
+              : {
+                  ...buildStats,
+                  ze_envs: (engine || zephyr_engine).ze_env_vars || undefined,
+                  ze_envs_hash: (engine || zephyr_engine).ze_env_vars_hash || undefined,
+                };
+
+          return {
+            ...dash_data,
+            builder: dash_data.builder ?? zephyr_engine.builder,
+            plugin_version: dash_data.plugin_version ?? getZephyrAgentVersion(),
+            worker_version:
+              dash_data.worker_version ?? zephyr_engine.worker_version ?? undefined,
+            waitForCompletion,
+          };
+        },
+        assets: {
+          assetsMap,
+          missingAssets,
+        },
+      };
+
+      // upload
+      const platform = (await zephyr_engine.application_configuration).PLATFORM;
+      const strategy = getUploadStrategy(platform);
+      // Every Zephyr request of the upload carries this build's identity.
+      zephyr_engine.version_url = await withEngineRequestIdentity(zephyr_engine, () =>
+        strategy(zephyr_engine, upload_options)
+      );
+
+      const application_uid = zephyr_engine.application_uid;
+      await setAppDeployResult(application_uid, {
+        urls: [zephyr_engine.version_url],
+        snapshot,
+      });
+
+      // Call deployment hook if provided
+      if (props.hooks?.onDeployComplete && zephyr_engine.version_url) {
+        try {
+          const snapshotId = await zephyr_engine.snapshotId;
+          const deploymentInfo: DeploymentInfo = {
+            url: zephyr_engine.version_url,
+            snapshotId,
+            snapshot,
+            federatedDependencies: zephyr_engine.federated_dependencies || [],
+            buildStats: upload_options.getDashData(zephyr_engine),
+          };
+
+          await props.hooks.onDeployComplete(deploymentInfo);
+        } catch (error: unknown) {
+          // Log hook errors but don't fail the build
+          ze_log.upload('Warning: deployment hook failed', error);
+        }
+      }
+    } catch (error: unknown) {
+      await zephyr_engine.build_failed(error);
+      throw error;
     }
+  }
+}
 
-    await zephyr_engine.build_id;
-    const hash_set = zephyr_engine.resolved_hash_list;
+/**
+ * Index output by its portable snapshot path without rewriting an asset's path, hash,
+ * size, metadata, or bytes.
+ */
+function indexAssetsBySnapshotPath(
+  assetsMap: ZeBuildAssetsMap
+): Map<string, ZeBuildAsset> {
+  const assetsByPath = new Map<string, ZeBuildAsset>();
 
-    const missingAssets = get_missing_assets({
-      assetsMap,
-      hash_set: hash_set ?? { hash_set: new Set() },
-    });
-
-    // upload data
-    const snapshot = await createSnapshot(zephyr_engine, {
-      assets: assetsMap,
-      mfConfig,
-      snapshotType,
-      entrypoint,
-    });
-
-    const waitForCompletion = !!process.env['ZE_WAIT_FOR_DEPLOYMENTS']?.trim();
-
-    if (waitForCompletion) {
-      const logger = await this.logger;
-
-      logger({
-        action: 'deploy:wait',
-        level: 'info',
-        message: `Waiting for deployment to complete...`,
+  for (const asset of Object.values(assetsMap)) {
+    const canonicalPath = asset.path.replaceAll('\\', '/');
+    const existing = assetsByPath.get(canonicalPath);
+    if (existing) {
+      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+        message:
+          `Ambiguous asset path "${canonicalPath}": ` +
+          `${existing.hash} and ${asset.hash} would publish to the same location.`,
       });
     }
-
-    const upload_options: UploadOptions = {
-      snapshot,
-      getDashData: (engine) => {
-        const dash_data =
-          buildStats.ze_envs || buildStats.ze_envs_hash
-            ? buildStats
-            : {
-                ...buildStats,
-                ze_envs: (engine || zephyr_engine).ze_env_vars || undefined,
-                ze_envs_hash: (engine || zephyr_engine).ze_env_vars_hash || undefined,
-              };
-
-        return {
-          ...dash_data,
-          builder: dash_data.builder ?? zephyr_engine.builder,
-          plugin_version: dash_data.plugin_version ?? getZephyrAgentVersion(),
-          worker_version:
-            dash_data.worker_version ?? zephyr_engine.worker_version ?? undefined,
-          waitForCompletion,
-        };
-      },
-      assets: {
-        assetsMap,
-        missingAssets,
-      },
-    };
-
-    // upload
-    const platform = (await zephyr_engine.application_configuration).PLATFORM;
-    const strategy = getUploadStrategy(platform);
-    zephyr_engine.version_url = await strategy(zephyr_engine, upload_options);
-
-    const application_uid = zephyr_engine.application_uid;
-    await setAppDeployResult(application_uid, {
-      urls: [zephyr_engine.version_url],
-      snapshot,
-    });
-
-    // Call deployment hook if provided
-    if (props.hooks?.onDeployComplete && zephyr_engine.version_url) {
-      try {
-        const snapshotId = await zephyr_engine.snapshotId;
-        const deploymentInfo: DeploymentInfo = {
-          url: zephyr_engine.version_url,
-          snapshotId,
-          snapshot,
-          federatedDependencies: zephyr_engine.federated_dependencies || [],
-          buildStats: upload_options.getDashData(zephyr_engine),
-        };
-
-        await props.hooks.onDeployComplete(deploymentInfo);
-      } catch (error: unknown) {
-        // Log hook errors but don't fail the build
-        ze_log.upload('Warning: deployment hook failed', error);
-      }
-    }
-
-    await this.build_finished();
+    assetsByPath.set(canonicalPath, asset);
   }
+
+  return assetsByPath;
+}
+
+function resetBuildState(zephyr_engine: ZephyrEngine): void {
+  zephyr_engine.build_id = null;
+  zephyr_engine.snapshotId = null;
+  zephyr_engine.hash_list = null;
+  zephyr_engine.resolved_hash_list = null;
+  zephyr_engine.version_url = null;
+  zephyr_engine.target_urls = null;
+  zephyr_engine.build_start_time = null;
+  zephyr_engine.build_stats_time = null;
+  zephyr_engine.snapshot_with_envs = null;
+  zephyr_engine.ze_env_vars = null;
+  zephyr_engine.ze_env_vars_hash = null;
+  zephyr_engine.worker_version = null;
 }
 
 function mut_zephyr_app_uid(ze: ZephyrEngine): void {
   ze.applicationProperties = {
     org: ze.gitProperties.app.org,
     project: ze.gitProperties.app.project,
-    name: ze.npmProperties.name,
+    name: ze.zephyrConfig.appName ?? ze.npmProperties.name,
     version: ze.npmProperties.version,
   };
   ze.application_uid = createApplicationUid(ze.applicationProperties);
@@ -630,12 +907,24 @@ export interface ZephyrDependencies {
   [key: string]: string;
 }
 
-export function readPackageJson(root: string): {
-  zephyrDependencies: ZephyrDependencies;
+export function readPackageJson(
+  root: string,
+  zephyrConfig: ResolvedZephyrConfig = getZephyrConfig(root)
+): {
+  zephyrDependencies?: ZephyrDependencies;
 } {
   const packageJsonPath = join(root, 'package.json');
   const packageJsonContent = existsSync(packageJsonPath)
     ? readFileSync(packageJsonPath, 'utf-8')
     : '{}';
-  return JSON.parse(packageJsonContent);
+  const packageJson = JSON.parse(packageJsonContent) as {
+    zephyrDependencies?: ZephyrDependencies;
+    ['zephyr:dependencies']?: ZephyrDependencies;
+  };
+  const zephyrDependencies = mergeRemoteDependencies(
+    packageJson.zephyrDependencies ?? packageJson['zephyr:dependencies'],
+    zephyrConfig
+  );
+
+  return zephyrDependencies ? { ...packageJson, zephyrDependencies } : packageJson;
 }

@@ -2,15 +2,26 @@ import {
   withZephyr as zephyrRsbuildPlugin,
   type ZephyrBuildHooks,
 } from 'zephyr-rsbuild-plugin';
+import { assertZephyrBundlerBuildTarget } from 'zephyr-edge-contract';
+import {
+  isZephyrDisabled,
+  logZephyrDisabled,
+  type ZephyrBundlerBuildTarget,
+} from 'zephyr-agent';
+import type { ModuleFederationPlugin } from 'zephyr-xpack-internal';
 import { zephyrRspressSSGPlugin } from './zephyrRspressSSGPlugin';
+import { moduleFederationPublicPathPlugin } from './internal/assets/moduleFederationPublicPathPlugin';
 import type {
   SSGConfig,
   RspressUserConfig,
   RspressPlugin,
   BuilderConfigWithPlugins,
+  ZephyrRspressSSGOptions,
 } from './types';
 
 export interface ZephyrRspressOptions {
+  /** Zephyr artifact family, including `tap-app` for TAP packages. */
+  target?: ZephyrBundlerBuildTarget;
   hooks?: ZephyrBuildHooks;
 }
 
@@ -59,13 +70,61 @@ function isSsgEnabled(
 export function withZephyr<TConfig extends RspressUserConfig = RspressUserConfig>(
   options?: ZephyrRspressOptions
 ): RspressPlugin<TConfig> {
+  if (options?.target !== undefined) {
+    assertZephyrBundlerBuildTarget(options.target, 'withZephyr({ target })');
+  }
+
+  // Skip mode: no engine, no token, no git information, no request. Rspress builds the
+  // site as it is, and the SSG hook only says that nothing was deployed. A plain build
+  // still gets the Rsbuild plugin, which has its own skip mode.
+  const disabled = isZephyrDisabled();
+
+  // Rspress materializes one configuration per compiler. Keep deployable browser
+  // federation plugins in this mutable collection so the SSG hook can forward them to
+  // xpack after the build, when snapshot and dashboard metadata are produced. The
+  // build-time node compiler still contributes files through the shared output directory.
+  const mfConfigs: ModuleFederationPlugin[] = [];
+  const portableFederationPlugin = moduleFederationPublicPathPlugin({
+    target: options?.target,
+    onModuleFederationPlugins(plugins) {
+      mfConfigs.splice(0, mfConfigs.length, ...plugins);
+    },
+  });
+
   return {
     name: 'zephyr-rspress-plugin',
     async config(config, { addPlugin }) {
       const { ssg } = config;
 
-      if (isSsgEnabled(ssg)) {
-        addPlugin(zephyrRspressSSGPlugin(config, options) as RspressPlugin<TConfig>);
+      if (disabled && isSsgEnabled(ssg)) {
+        addPlugin({
+          name: 'zephyr-rspress-plugin-ssg',
+          afterBuild() {
+            logZephyrDisabled();
+          },
+        } as RspressPlugin<TConfig>);
+      } else if (isSsgEnabled(ssg)) {
+        if (isRspressV1(config)) {
+          const existingPlugins = config.builderPlugins ?? [];
+          if (!existingPlugins.some((plugin) => plugin === portableFederationPlugin)) {
+            config.builderPlugins = [...existingPlugins, portableFederationPlugin];
+          }
+        } else {
+          const existingPlugins = config.builderConfig?.plugins ?? [];
+          const newBuilderConfig: BuilderConfigWithPlugins = {
+            ...config.builderConfig,
+            plugins: existingPlugins.some((plugin) => plugin === portableFederationPlugin)
+              ? existingPlugins
+              : [...existingPlugins, portableFederationPlugin],
+          };
+          (config as { builderConfig?: BuilderConfigWithPlugins }).builderConfig =
+            newBuilderConfig;
+        }
+        const ssgOptions: ZephyrRspressSSGOptions = {
+          ...options,
+          mfConfig: mfConfigs,
+        };
+        addPlugin(zephyrRspressSSGPlugin(config, ssgOptions) as RspressPlugin<TConfig>);
       } else {
         // Support both rspress v1 (builderPlugins) and v2 (builderConfig.plugins)
         if (isRspressV1(config)) {

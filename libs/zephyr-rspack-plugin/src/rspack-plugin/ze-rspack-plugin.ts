@@ -7,8 +7,12 @@ import {
   type ZephyrEngine,
   type ZephyrBuildHooks,
 } from 'zephyr-agent';
-import type { ModuleFederationPlugin } from 'zephyr-xpack-internal';
+import type {
+  ModuleFederationPlugin,
+  XPackBuildCoordinator,
+} from 'zephyr-xpack-internal';
 import {
+  detectBaseHref,
   detectAndStoreBaseHref,
   logBuildSteps,
   setupManifestEmission,
@@ -27,6 +31,10 @@ export interface ZephyrRspackInternalPluginOptions {
   wait_for_index_html?: boolean;
   // outputPath?: string;
   hooks?: ZephyrBuildHooks;
+  failBuild?: boolean;
+  coordinator?: XPackBuildCoordinator;
+  participant?: string;
+  assetPrefix?: string;
 }
 
 export class ZeRspackPlugin {
@@ -38,10 +46,24 @@ export class ZeRspackPlugin {
 
   apply(compiler: Compiler): void {
     this._options.zephyr_engine.buildProperties.output = compiler.outputPath;
-    detectAndStoreBaseHref(this._options.zephyr_engine, compiler);
+    if (this._options.coordinator && this._options.participant) {
+      this._options.coordinator.registerParticipantBaseHref(
+        this._options.participant,
+        detectBaseHref(compiler)
+      );
+    } else {
+      detectAndStoreBaseHref(this._options.zephyr_engine, compiler);
+    }
     logBuildSteps(this._options, compiler);
     setupManifestEmission(this._options, compiler);
     setupZeDeploy(this._options, compiler);
+
+    // TAP package descriptors lock the finalized module and HTML bytes. Import maps
+    // and virtual-env rewrites are web-runtime conveniences, so keep publication hooks
+    // but never install transformations that would alter SDK-emitted output.
+    if (this._options.zephyr_engine.env?.target === 'tap-app') {
+      return;
+    }
 
     // Inject import map into HTML at build time for consistent structure
     this.#injectImportMapAtBuildTime(compiler);

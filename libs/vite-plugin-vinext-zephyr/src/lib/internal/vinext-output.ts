@@ -1,10 +1,22 @@
 import * as path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { ZeErrors, ZephyrError } from 'zephyr-agent';
+import { ZeErrors, ZephyrError, type ZephyrBuildTarget } from 'zephyr-agent';
 
 export interface VinextBuildAsset {
   content: Buffer;
   type: string;
+}
+
+/** An environment output directory built outside the output root, and its snapshot path. */
+export interface VinextOutputMount {
+  sourceDir: string;
+  snapshotDir: string;
+}
+
+/** Controls target-specific transport transformations for finalized Vinext output. */
+export interface VinextOutputCollectionOptions {
+  target?: ZephyrBuildTarget;
+  mounts?: VinextOutputMount[];
 }
 
 export interface RscEnvironmentBuildConfigLike {
@@ -35,6 +47,13 @@ interface OutputAssetLike {
 }
 
 export type OutputBundleLike = Record<string, OutputChunkLike | OutputAssetLike>;
+
+const REDUNDANT_NODE_SIDE_EFFECT_LINE_IMPORT_RE =
+  /^[\t ]*import\s*['"]node:(?:fs|path)['"];?[\t ]*(?:\r?\n|$)/gm;
+const REDUNDANT_NODE_SIDE_EFFECT_LEADING_IMPORT_RE =
+  /^import\s*['"]node:(?:fs|path)['"];?/;
+const REDUNDANT_NODE_SIDE_EFFECT_INLINE_IMPORT_RE =
+  /(?<=;)import\s*['"]node:(?:fs|path)['"];?/g;
 
 const CONTENT_TYPES_BY_EXTENSION: Record<string, string> = {
   '.avif': 'image/avif',
@@ -83,7 +102,37 @@ function toBuffer(item: OutputChunkLike | OutputAssetLike): Buffer {
 }
 
 export function normalizePathForSnapshot(filePath: string): string {
-  return filePath.split(path.sep).join('/');
+  return filePath.split(path.sep).join('/').replace(/\\/g, '/');
+}
+
+/**
+ * Vinext can leave unused built-in side-effect imports in its Worker entry. Cloudflare
+ * Workers does not provide these Node modules unless compatibility flags are enabled, and
+ * the imports have no observable side effects.
+ */
+export function stripRedundantNodeSideEffectImports(code: string): string {
+  return code
+    .replace(REDUNDANT_NODE_SIDE_EFFECT_LINE_IMPORT_RE, '')
+    .replace(REDUNDANT_NODE_SIDE_EFFECT_LEADING_IMPORT_RE, '')
+    .replace(REDUNDANT_NODE_SIDE_EFFECT_INLINE_IMPORT_RE, '');
+}
+
+function workerAssetContent(
+  snapshotPath: string,
+  content: Buffer,
+  options: VinextOutputCollectionOptions
+): Buffer {
+  if (options.target === 'tap-app') {
+    return content;
+  }
+
+  if (!snapshotPath.startsWith('server/') || !/\.[cm]?js$/i.test(snapshotPath)) {
+    return content;
+  }
+  return Buffer.from(
+    stripRedundantNodeSideEffectImports(content.toString('utf8')),
+    'utf8'
+  );
 }
 
 export function normalizeEntrypoint(entrypoint: string): string {
@@ -98,15 +147,21 @@ export function normalizeEntrypoint(entrypoint: string): string {
   if (normalized.startsWith('dist/')) {
     normalized = normalized.slice('dist/'.length);
   }
-
-  return normalized;
+  const segments = normalized.split('/').filter((segment) => segment && segment !== '.');
+  if (!normalized || segments.length === 0 || segments.includes('..')) {
+    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+      message: `Vinext entrypoint must be inside the output directory: "${entrypoint}".`,
+    });
+  }
+  return segments.join('/');
 }
 
 export function collectAssetsFromBundle(
   assets: Record<string, VinextBuildAsset>,
   outputRootDir: string,
   bundleDir: string,
-  bundle: OutputBundleLike
+  bundle: OutputBundleLike,
+  options: VinextOutputCollectionOptions = {}
 ): void {
   const relativeDir = getRelativeBundleDir(outputRootDir, bundleDir);
 
@@ -117,7 +172,7 @@ export function collectAssetsFromBundle(
       : normalizedFileName;
 
     assets[snapshotPath] = {
-      content: toBuffer(item),
+      content: workerAssetContent(snapshotPath, toBuffer(item), options),
       type: getAssetType(snapshotPath),
     };
   }
@@ -198,6 +253,137 @@ export async function collectStaticClientAssets(
   }
 }
 
+function isInsideDir(parentDir: string, childDir: string): boolean {
+  const relativeDir = path.relative(path.resolve(parentDir), path.resolve(childDir));
+  return (
+    relativeDir === '' ||
+    (relativeDir !== '..' &&
+      !relativeDir.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relativeDir))
+  );
+}
+
+/**
+ * The Cloudflare Vite plugin 2.x writes the Worker to
+ * `.cloudflare/output/v0/workers/<name>` (`bundle` for the server, `assets` for the
+ * client) instead of `dist/server` and `dist/client`. Mount those directories at their
+ * `dist`-relative snapshot paths so the published snapshot keeps the same `server/` and
+ * `client/` layout. App Router builds the Worker in the `rsc` environment; Pages Router
+ * has no `rsc` environment and builds it in Cloudflare's default `ssr` environment.
+ */
+export function resolveVinextOutputMounts(
+  outputRootDir: string,
+  environments: Record<string, RscEnvironmentConfigLike | undefined>
+): VinextOutputMount[] {
+  const serverDir = (environments['rsc'] ?? environments['ssr'])?.build?.outDir;
+  if (!serverDir || isInsideDir(outputRootDir, serverDir)) {
+    return [];
+  }
+
+  const mounts: VinextOutputMount[] = [{ sourceDir: serverDir, snapshotDir: 'server' }];
+  const clientDir = environments['client']?.build?.outDir;
+  if (
+    clientDir &&
+    !isInsideDir(outputRootDir, clientDir) &&
+    !isInsideDir(serverDir, clientDir)
+  ) {
+    mounts.push({ sourceDir: clientDir, snapshotDir: 'client' });
+  }
+  return mounts;
+}
+
+async function collectDirectoryAssets(
+  assets: Record<string, VinextBuildAsset>,
+  sourceDir: string,
+  snapshotDir: string,
+  options: VinextOutputCollectionOptions
+): Promise<void> {
+  for (const filePath of await walkFiles(sourceDir)) {
+    const snapshotPath = buildSnapshotPath(
+      snapshotDir,
+      path.relative(sourceDir, filePath)
+    );
+    const content = await fs.readFile(filePath);
+    assets[snapshotPath] = {
+      content: workerAssetContent(snapshotPath, content, options),
+      type: getAssetType(snapshotPath),
+    };
+  }
+}
+
+/** Collect the complete Vinext output after every Vite environment has finished. */
+export async function collectOutputDirectoryAssets(
+  assets: Record<string, VinextBuildAsset>,
+  outputRootDir: string,
+  options: VinextOutputCollectionOptions = {}
+): Promise<void> {
+  const mounts = options.mounts ?? [];
+  const outputRootExists = await pathExists(outputRootDir);
+  if (!outputRootExists && mounts.length === 0) {
+    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+      message: `Vinext output directory does not exist: ${outputRootDir}`,
+    });
+  }
+
+  if (outputRootExists) {
+    await collectDirectoryAssets(assets, outputRootDir, '', options);
+  }
+  // Mounted environment output is authoritative over leftovers in the output root.
+  for (const mount of mounts) {
+    if (!(await pathExists(mount.sourceDir))) {
+      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+        message: `Vinext output directory does not exist: ${mount.sourceDir}`,
+      });
+    }
+    await collectDirectoryAssets(assets, mount.sourceDir, mount.snapshotDir, options);
+  }
+}
+
+export function detectEntrypointFromAssets(
+  assets: Record<string, VinextBuildAsset>
+): string | undefined {
+  const candidates = [
+    'server/index.js',
+    'server/index.mjs',
+    'server/index.cjs',
+    'ssr/index.js',
+    'ssr/index.mjs',
+    'ssr/index.cjs',
+    'rsc/index.js',
+    'rsc/index.mjs',
+    'rsc/index.cjs',
+  ];
+  const preferred = candidates.find((candidate) => assets[candidate]);
+  if (preferred) return preferred;
+
+  const paths = new Set(Object.keys(assets));
+  for (const assetPath of paths) {
+    if (!/(^|\/)wrangler\.jsonc?$/.test(assetPath)) continue;
+    const directory = path.posix.dirname(assetPath);
+    for (const fileName of ['index.js', 'index.mjs', 'index.cjs']) {
+      const candidate = directory === '.' ? fileName : `${directory}/${fileName}`;
+      if (paths.has(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
+function getSnapshotDir(
+  outputRootDir: string,
+  targetDir: string,
+  mounts: readonly VinextOutputMount[] = []
+): string {
+  for (const mount of mounts) {
+    if (isInsideDir(mount.sourceDir, targetDir)) {
+      const relativeDir = path.relative(mount.sourceDir, targetDir);
+      return relativeDir
+        ? buildSnapshotPath(mount.snapshotDir, relativeDir)
+        : mount.snapshotDir;
+    }
+  }
+  return getRelativeDirFromRoot(outputRootDir, targetDir);
+}
+
 function getRelativeDirFromRoot(outputRootDir: string, targetDir: string): string {
   const relativeDir = normalizePathForSnapshot(
     path.relative(path.resolve(outputRootDir), path.resolve(targetDir))
@@ -207,8 +393,15 @@ function getRelativeDirFromRoot(outputRootDir: string, targetDir: string): strin
     return '';
   }
 
-  if (relativeDir.startsWith('../')) {
-    return '';
+  if (
+    relativeDir === '..' ||
+    relativeDir.startsWith('../') ||
+    path.posix.isAbsolute(relativeDir) ||
+    /^[A-Za-z]:\//.test(relativeDir)
+  ) {
+    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+      message: `Vinext output path "${targetDir}" is outside output root "${outputRootDir}".`,
+    });
   }
 
   return relativeDir;
@@ -221,8 +414,13 @@ function serializeBuildAssetsManifest(manifest: unknown): Buffer {
 export function injectRscAssetsManifest(
   assets: Record<string, VinextBuildAsset>,
   outputRootDir: string,
-  manager: RscPluginManagerLike | undefined
+  manager: RscPluginManagerLike | undefined,
+  options: VinextOutputCollectionOptions = {}
 ): void {
+  if (options.target === 'tap-app') {
+    return;
+  }
+
   const manifest = manager?.buildAssetsManifest;
   const environments = manager?.config?.environments;
   if (!manifest || !environments) {
@@ -238,7 +436,7 @@ export function injectRscAssetsManifest(
       continue;
     }
 
-    const relativeDir = getRelativeDirFromRoot(outputRootDir, outDir);
+    const relativeDir = getSnapshotDir(outputRootDir, outDir, options.mounts);
     if (!relativeDir) {
       continue;
     }

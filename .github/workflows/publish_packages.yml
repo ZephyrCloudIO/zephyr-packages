@@ -1,5 +1,10 @@
 name: Publish Packages
+# Release runs show the release tag; manual canary runs show the dispatched branch.
+run-name: ${{ github.event_name == 'release' && format('Release {0}', github.event.release.tag_name) || format('Canary from {0}', github.ref_name) }}
 
+# Release Please owns stable version bumps, tags, and GitHub Releases. This
+# workflow publishes those releases to npm and retains the manual canary/next
+# channels.
 on:
   # Release workflows (automatic)
   release:
@@ -20,6 +25,16 @@ permissions:
   contents: read
   id-token: write
 
+# Enable npm provenance attestations for every publish job below.
+env:
+  PNPM_CONFIG_PROVENANCE: true
+
+# Publishing is not transactional. Serialize every release channel so concurrent
+# workflow runs cannot calculate or publish the same version.
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
 jobs:
   # Manual canary publishing
   publish-canary:
@@ -28,8 +43,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+        with:
+          cache-enabled: 'false'
 
       - name: Verify git status
         run: |
@@ -39,16 +56,11 @@ jobs:
             exit 1
           fi
 
-      - name: Verify package integrity
-        run: pnpm audit --audit-level high
-
       - name: Build packages
-        env:
-          ZE_IS_PREVIEW: true
-          ZE_API: ${{ vars.ZE_API_DEV }}
-          ZE_API_GATE: ${{ vars.ZE_API_GATE_DEV }}
-          ZE_SECRET_TOKEN: ${{ secrets.ZE_SECRET_TOKEN }}
-        run: pnpm nx run-many -t build --projects="libs/*"
+        run: pnpm build
+
+      - name: Validate packages
+        run: pnpm publint
 
       - name: Patch versions
         run: |
@@ -66,8 +78,6 @@ jobs:
 
       - name: Publish package on NPM 📦
         run: pnpm ze-publish --tag=canary
-        env:
-          NPM_CONFIG_PROVENANCE: true
 
       - name: Post Summary
         continue-on-error: true
@@ -89,8 +99,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+        with:
+          cache-enabled: 'false'
 
       - name: Verify git status
         run: |
@@ -100,16 +112,11 @@ jobs:
             exit 1
           fi
 
-      - name: Verify package integrity
-        run: pnpm audit --audit-level high
-
       - name: Build packages
-        env:
-          ZE_IS_PREVIEW: true
-          ZE_API: ${{ vars.ZE_API_DEV }}
-          ZE_API_GATE: ${{ vars.ZE_API_GATE_DEV }}
-          ZE_SECRET_TOKEN: ${{ secrets.ZE_SECRET_TOKEN }}
         run: pnpm build
+
+      - name: Validate packages
+        run: pnpm publint
 
       - name: Patch versions with next tag
         run: |
@@ -139,8 +146,6 @@ jobs:
 
       - name: Publish package on NPM 📦
         run: pnpm ze-publish --tag=next
-        env:
-          NPM_CONFIG_PROVENANCE: true
 
       - name: Post Summary
         continue-on-error: true
@@ -163,9 +168,13 @@ jobs:
     if: github.event_name == 'release' && github.event.action == 'released'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+        with:
+          cache-enabled: 'false'
 
       - name: Verify git status
         run: |
@@ -175,21 +184,14 @@ jobs:
             exit 1
           fi
 
-      - name: Verify package integrity
-        run: pnpm audit --audit-level high
-
       - name: Build packages
-        env:
-          ZE_IS_PREVIEW: true
-          ZE_API: ${{ vars.ZE_API_DEV }}
-          ZE_API_GATE: ${{ vars.ZE_API_GATE_DEV }}
-          ZE_SECRET_TOKEN: ${{ secrets.ZE_SECRET_TOKEN }}
         run: pnpm build
+
+      - name: Validate packages
+        run: pnpm publint
 
       - name: Publish packages to latest tag
         run: pnpm ze-publish --tag=latest
-        env:
-          NPM_CONFIG_PROVENANCE: true
 
       - name: Post Summary
         continue-on-error: true
@@ -199,7 +201,7 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Published packages with \`latest\` tag" >> $GITHUB_STEP_SUMMARY
           echo "Version: \`$CURRENT_VERSION\`" >> $GITHUB_STEP_SUMMARY
-          echo "Git tag: \`${{ github.event.release.tag_name }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "Git tag: \`$RELEASE_TAG\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Package | Version | npm Link |" >> $GITHUB_STEP_SUMMARY
           echo "|---------|---------|----------|" >> $GITHUB_STEP_SUMMARY

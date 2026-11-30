@@ -1,41 +1,85 @@
 {
   "name": "parcel-reporter-zephyr",
-  "version": "1.1.1",
+  "version": "1.9.0",
   "description": "Parcel reporter for Zephyr",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/ZephyrCloudIO/zephyr-packages.git",
-    "directory": "libs/parcel-reporter-zephyr"
-  },
   "license": "Apache-2.0",
   "author": {
     "name": "ZephyrCloudIO",
     "url": "https://github.com/ZephyrCloudIO"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZephyrCloudIO/zephyr-packages.git",
+    "directory": "libs/parcel-reporter-zephyr"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "!dist/**/*.map"
+  ],
   "type": "commonjs",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
-  "scripts": {
-    "build": "nx run parcel-reporter-zephyr:build",
-    "patch-version": "pnpm version"
-  },
-  "dependencies": {
-    "tslib": "catalog:typescript",
-    "zephyr-agent": "workspace:*"
-  },
-  "devDependencies": {
-    "@parcel/plugin": "catalog:parcel",
-    "@parcel/types": "catalog:parcel",
-    "@types/jest": "catalog:typescript",
-    "@typescript-eslint/eslint-plugin": "catalog:eslint",
-    "ts-jest": "catalog:typescript"
-  },
-  "peerDependencies": {
-    "@parcel/plugin": "^2.0.0",
-    "@parcel/types": "^2.0.0"
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./package.json": "./package.json",
+    "./dist/*.mjs": "./dist/*.mjs",
+    "./dist/*.js": {
+      "import": {
+        "types": "./dist/*.d.mts",
+        "default": "./dist/*.mjs"
+      },
+      "require": {
+        "types": "./dist/*.d.ts",
+        "default": "./dist/*.js"
+      }
+    },
+    "./dist/*": {
+      "import": {
+        "types": "./dist/*.d.mts",
+        "default": "./dist/*.mjs"
+      },
+      "require": {
+        "types": "./dist/*.d.ts",
+        "default": "./dist/*.js"
+      }
+    }
   },
   "publishConfig": {
     "access": "public",
     "provenance": true
+  },
+  "scripts": {
+    "build": "rslib build --lib esm && rslib build --lib cjs --no-clean",
+    "patch-version": "pnpm version",
+    "dev": "rslib build --watch",
+    "typecheck": "tsc -b",
+    "test": "rstest run"
+  },
+  "dependencies": {
+    "zephyr-agent": "workspace:*",
+    "zephyr-edge-contract": "workspace:*"
+  },
+  "devDependencies": {
+    "@parcel/plugin": "catalog:parcel",
+    "@parcel/types": "catalog:parcel",
+    "@rslib/core": "catalog:rslib",
+    "@rstest/core": "catalog:rstest",
+    "typescript": "catalog:typescript"
+  },
+  "peerDependencies": {
+    "@parcel/plugin": "catalog:peer-compat",
+    "@parcel/types": "catalog:peer-compat"
   }
 }

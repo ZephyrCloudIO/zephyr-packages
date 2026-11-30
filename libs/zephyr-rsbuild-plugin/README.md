@@ -36,6 +36,20 @@ pnpm add --save-dev zephyr-rsbuild-plugin
 bun add --dev zephyr-rsbuild-plugin
 ```
 
+## AI Agent Skills (Optional)
+
+The `zephyr-core` Agent Skill teaches AI coding agents how to set up and debug
+this package, with a dedicated
+[Rsbuild guide](https://github.com/ZephyrCloudIO/skills/blob/main/skills/zephyr-core/references/integrations/rsbuild.md).
+Zephyr does not need it at runtime. Add it to your project with the
+[`skills` CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add ZephyrCloudIO/skills --skill zephyr-core
+```
+
+Add `--skill zephyr-module-federation` if the application uses Module Federation.
+
 ## Usage
 
 ### Basic Setup
@@ -68,11 +82,19 @@ export default defineConfig({
   plugins: [
     pluginReact(),
     withZephyr({
+      target: 'tap-app',
       wait_for_index_html: true, // Wait for HTML processing
+      snapshotType: 'ssr',
+      entrypoint: 'server/index.js',
     }),
   ],
 });
 ```
+
+When Rsbuild creates multiple Rspack configurations (for example client and server), the
+plugin coordinates them as one logical build, validates path collisions, and publishes a
+single snapshot after every compiler finishes. `snapshotType` and `entrypoint` override
+the inferred SSR metadata when necessary.
 
 ### TypeScript Configuration
 
@@ -178,7 +200,10 @@ Creates an Rsbuild plugin for Zephyr integration.
 #### Parameters
 
 - `options` (optional): Configuration options
+  - `target?: 'web' | 'ios' | 'android' | 'tap-app'` - Zephyr build target
   - `wait_for_index_html?: boolean` - Wait for HTML processing before deployment
+  - `snapshotType?: 'csr' | 'ssr'` - Override automatic snapshot type detection
+  - `entrypoint?: string` - Server entrypoint relative to the output root
 
 #### Returns
 

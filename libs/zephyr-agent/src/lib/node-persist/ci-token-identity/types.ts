@@ -1,4 +1,4 @@
-export type CiProvider = 'gitlab' | 'github';
+export type CiProvider = 'gitlab' | 'github' | 'eas';
 
 export interface CiTokenIdentity {
   provider: CiProvider;
@@ -7,7 +7,8 @@ export interface CiTokenIdentity {
   issuer?: string;
   providerSubject?: string;
   username?: string;
-  source: 'jwt' | 'api' | 'env' | 'event' | 'noreply';
+  providerActorType?: 'user' | 'bot';
+  source: 'jwt' | 'api' | 'env' | 'event' | 'noreply' | 'git';
 }
 
 export interface CiIdentityProvider {

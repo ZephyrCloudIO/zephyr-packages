@@ -1,50 +1,46 @@
+import { beforeEach, describe, expect, it, rs } from '@rstest/core';
+import type { Mock } from '@rstest/core';
+
 import type { OutputAsset, OutputChunk } from 'rollup';
-import {
-  buildAssetsMap,
-  getPartialAssetMap,
-  removePartialAssetMap,
-  type ZeBuildAssetsMap,
-  type ZephyrEngine,
-} from 'zephyr-agent';
+import { buildAssetsMap, type ZephyrEngine } from 'zephyr-agent';
 import type { ZephyrInternalOptions } from '../../types/zephyr-internal-options';
 import { extract_vite_assets_map } from '../extract_vite_assets_map';
 import { loadStaticAssets } from '../load_static_assets';
 
-jest.mock('zephyr-agent', () => ({
-  buildAssetsMap: jest.fn(),
-  getPartialAssetMap: jest.fn(),
-  removePartialAssetMap: jest.fn(),
+rs.mock('zephyr-agent', () => {
+  class MockZephyrError extends Error {
+    constructor(_code: string, options?: { message?: string }) {
+      super(options?.message ?? _code);
+    }
+  }
+
+  return {
+    buildAssetsMap: rs.fn(),
+    ZeErrors: { ERR_DEPLOY_LOCAL_BUILD: 'ERR_DEPLOY_LOCAL_BUILD' },
+    ZephyrError: MockZephyrError,
+  };
+});
+
+rs.mock('../load_static_assets', () => ({
+  loadStaticAssets: rs.fn(),
 }));
 
-jest.mock('../load_static_assets', () => ({
-  loadStaticAssets: jest.fn(),
-}));
-
-const mockBuildAssetsMap = buildAssetsMap as jest.MockedFunction<typeof buildAssetsMap>;
-const mockGetPartialAssetMap = getPartialAssetMap as jest.MockedFunction<
-  typeof getPartialAssetMap
->;
-const mockRemovePartialAssetMap = removePartialAssetMap as jest.MockedFunction<
-  typeof removePartialAssetMap
->;
-const mockLoadStaticAssets = loadStaticAssets as jest.MockedFunction<
-  typeof loadStaticAssets
->;
+const mockBuildAssetsMap = buildAssetsMap as Mock<typeof buildAssetsMap>;
+const mockLoadStaticAssets = loadStaticAssets as Mock<typeof loadStaticAssets>;
 
 // Mock data shared across all tests
 const mockZephyrEngine: ZephyrEngine = {
   application_uid: 'test-app-uid',
 } as ZephyrEngine;
 
+const runtimeAsset = {
+  type: 'chunk',
+  code: 'console.log("runtime");',
+} as OutputChunk;
 const mockViteInternalOptions: ZephyrInternalOptions = {
   root: '/test/root',
   outDir: '/test/out',
-  assets: {
-    'runtime-asset.js': {
-      type: 'chunk',
-      code: 'console.log("runtime");',
-    } as OutputChunk,
-  },
+  assets: { 'runtime-asset.js': runtimeAsset },
 };
 
 const PNG_HEADER_BYTES = [137, 80, 78, 71]; // PNG file signature magic bytes
@@ -52,7 +48,7 @@ const binaryData = new Uint8Array(PNG_HEADER_BYTES);
 
 describe('extract_vite_assets_map', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    rs.clearAllMocks();
   });
 
   it('should extract vite assets map successfully', async () => {
@@ -63,19 +59,10 @@ describe('extract_vite_assets_map', () => {
       } as OutputAsset,
     };
 
-    const mockPartialAssetMap = {
-      'partial-asset.js': {
-        type: 'chunk',
-        code: 'console.log("partial");',
-      } as unknown as ZeBuildAssetsMap[string],
-    };
-
-    const mockBuildResult = { assets: 'mock-build-result' };
+    const mockBuildResult: ReturnType<typeof buildAssetsMap> = {};
 
     mockLoadStaticAssets.mockResolvedValue(mockStaticAssets);
-    mockGetPartialAssetMap.mockResolvedValue(mockPartialAssetMap);
-    mockRemovePartialAssetMap.mockResolvedValue();
-    mockBuildAssetsMap.mockReturnValue(mockBuildResult as any);
+    mockBuildAssetsMap.mockReturnValue(mockBuildResult);
 
     const result = await extract_vite_assets_map(
       mockZephyrEngine,
@@ -83,27 +70,23 @@ describe('extract_vite_assets_map', () => {
     );
 
     expect(mockLoadStaticAssets).toHaveBeenCalledWith(mockViteInternalOptions);
-    expect(mockGetPartialAssetMap).toHaveBeenCalledWith('test-app-uid');
-    expect(mockRemovePartialAssetMap).toHaveBeenCalledWith('test-app-uid');
     expect(mockBuildAssetsMap).toHaveBeenCalledWith(
       expect.objectContaining({
         'static-asset.css': mockStaticAssets['static-asset.css'],
-        'runtime-asset.js': mockViteInternalOptions.assets!['runtime-asset.js'],
+        'runtime-asset.js': runtimeAsset,
       }),
       expect.any(Function), // extractBuffer
       expect.any(Function) // getAssetType
     );
-    expect(result).toBe(mockBuildResult);
+    expect(result).toEqual(mockBuildResult);
   });
 
   it('should handle null partial asset map', async () => {
     const mockStaticAssets = {};
-    const mockBuildResult = { assets: 'mock-build-result' };
+    const mockBuildResult: ReturnType<typeof buildAssetsMap> = {};
 
     mockLoadStaticAssets.mockResolvedValue(mockStaticAssets);
-    mockGetPartialAssetMap.mockResolvedValue(undefined);
-    mockRemovePartialAssetMap.mockResolvedValue();
-    mockBuildAssetsMap.mockReturnValue(mockBuildResult as any);
+    mockBuildAssetsMap.mockReturnValue(mockBuildResult);
 
     const result = await extract_vite_assets_map(
       mockZephyrEngine,
@@ -112,12 +95,114 @@ describe('extract_vite_assets_map', () => {
 
     expect(mockBuildAssetsMap).toHaveBeenCalledWith(
       expect.objectContaining({
-        'runtime-asset.js': mockViteInternalOptions.assets!['runtime-asset.js'],
+        'runtime-asset.js': runtimeAsset,
       }),
       expect.any(Function),
       expect.any(Function)
     );
-    expect(result).toBe(mockBuildResult);
+    expect(result).toEqual(mockBuildResult);
+  });
+
+  it('rejects runtime bytes that conflict with a static asset at the same path', async () => {
+    const staticBytes = Uint8Array.from([0x01, 0x02, 0x03]);
+    const runtimeBytes = Uint8Array.from([0x01, 0x02, 0x04]);
+    mockLoadStaticAssets.mockResolvedValue({
+      'manifest.tap.lock': {
+        type: 'asset',
+        source: staticBytes,
+      } as OutputAsset,
+    });
+
+    await expect(
+      extract_vite_assets_map(mockZephyrEngine, {
+        ...mockViteInternalOptions,
+        target: 'tap-app',
+        assets: {
+          'manifest.tap.lock': {
+            type: 'asset',
+            source: runtimeBytes,
+          } as OutputAsset,
+        },
+      })
+    ).rejects.toThrow('Vite emitted conflicting assets for "manifest.tap.lock".');
+    expect(mockBuildAssetsMap).not.toHaveBeenCalled();
+  });
+
+  it('allows byte-identical runtime and static assets at the same path', async () => {
+    const bytes = Uint8Array.from([0xff, 0x00, 0x80]);
+    const staticAsset = {
+      type: 'asset',
+      source: bytes,
+    } as OutputAsset;
+    mockLoadStaticAssets.mockResolvedValue({
+      'manifest.tap.lock': staticAsset,
+    });
+    mockBuildAssetsMap.mockReturnValue({});
+
+    await extract_vite_assets_map(mockZephyrEngine, {
+      ...mockViteInternalOptions,
+      target: 'tap-app',
+      assets: {
+        'manifest.tap.lock': {
+          type: 'asset',
+          source: Uint8Array.from(bytes),
+        } as OutputAsset,
+      },
+    });
+
+    const submittedAssets = mockBuildAssetsMap.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(submittedAssets).toEqual({ 'manifest.tap.lock': staticAsset });
+  });
+
+  it('prefers emitted runtime output over an on-disk copy for conventional Vite builds', async () => {
+    const staticAsset = {
+      type: 'asset' as const,
+      source: 'written before finalization',
+    } as OutputAsset;
+    const runtimeAsset = {
+      type: 'chunk' as const,
+      code: 'final emitted runtime',
+    } as OutputChunk;
+    mockLoadStaticAssets.mockResolvedValue({ 'remoteEntry.js': staticAsset });
+    mockBuildAssetsMap.mockReturnValue({});
+
+    await extract_vite_assets_map(mockZephyrEngine, {
+      ...mockViteInternalOptions,
+      assets: { 'remoteEntry.js': runtimeAsset },
+    });
+
+    const submittedAssets = mockBuildAssetsMap.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(submittedAssets).toEqual({ 'remoteEntry.js': runtimeAsset });
+  });
+
+  it('rejects byte-identical TAP bundle aliases before normalizing their path', async () => {
+    const bytes = Uint8Array.from([0xff, 0x00, 0x80]);
+    mockLoadStaticAssets.mockResolvedValue({});
+
+    await expect(
+      extract_vite_assets_map(mockZephyrEngine, {
+        ...mockViteInternalOptions,
+        target: 'tap-app',
+        assets: {
+          'tap/asset-lock.json': {
+            type: 'asset',
+            source: bytes,
+          } as OutputAsset,
+          'tap\\asset-lock.json': {
+            type: 'asset',
+            source: Uint8Array.from(bytes),
+          } as OutputAsset,
+        },
+      })
+    ).rejects.toThrow('canonical snapshot spelling');
+
+    expect(mockBuildAssetsMap).not.toHaveBeenCalled();
   });
 
   it('should skip vite inspect artifacts from upload map', async () => {
@@ -131,12 +216,10 @@ describe('extract_vite_assets_map', () => {
         code: 'console.log("app");',
       } as OutputChunk,
     };
-    const mockBuildResult = { assets: 'mock-build-result' };
+    const mockBuildResult: ReturnType<typeof buildAssetsMap> = {};
 
     mockLoadStaticAssets.mockResolvedValue(mockStaticAssets);
-    mockGetPartialAssetMap.mockResolvedValue(undefined);
-    mockRemovePartialAssetMap.mockResolvedValue();
-    mockBuildAssetsMap.mockReturnValue(mockBuildResult as any);
+    mockBuildAssetsMap.mockReturnValue(mockBuildResult);
 
     await extract_vite_assets_map(mockZephyrEngine, mockViteInternalOptions);
 
@@ -158,12 +241,10 @@ describe('getAssetType', () => {
   // So we'll test it indirectly through the main function
   it('should return correct asset type for chunk', async () => {
     const mockAssets = {};
-    const mockBuildResult = { assets: 'mock-build-result' };
+    const mockBuildResult: ReturnType<typeof buildAssetsMap> = {};
 
     mockLoadStaticAssets.mockResolvedValue(mockAssets);
-    mockGetPartialAssetMap.mockResolvedValue(undefined);
-    mockRemovePartialAssetMap.mockResolvedValue();
-    mockBuildAssetsMap.mockReturnValue(mockBuildResult as any);
+    mockBuildAssetsMap.mockReturnValue(mockBuildResult);
 
     await extract_vite_assets_map(mockZephyrEngine, mockViteInternalOptions);
 
@@ -175,12 +256,10 @@ describe('getAssetType', () => {
 
   it('should return correct asset type for asset', async () => {
     const mockAssets = {};
-    const mockBuildResult = { assets: 'mock-build-result' };
+    const mockBuildResult: ReturnType<typeof buildAssetsMap> = {};
 
     mockLoadStaticAssets.mockResolvedValue(mockAssets);
-    mockGetPartialAssetMap.mockResolvedValue(undefined);
-    mockRemovePartialAssetMap.mockResolvedValue();
-    mockBuildAssetsMap.mockReturnValue(mockBuildResult as any);
+    mockBuildAssetsMap.mockReturnValue(mockBuildResult);
 
     await extract_vite_assets_map(mockZephyrEngine, mockViteInternalOptions);
 
@@ -194,12 +273,10 @@ describe('getAssetType', () => {
 describe('extractBuffer', () => {
   it('should extract code from chunk assets', async () => {
     const mockAssets = {};
-    const mockBuildResult = { assets: 'mock-build-result' };
+    const mockBuildResult: ReturnType<typeof buildAssetsMap> = {};
 
     mockLoadStaticAssets.mockResolvedValue(mockAssets);
-    mockGetPartialAssetMap.mockResolvedValue(undefined);
-    mockRemovePartialAssetMap.mockResolvedValue();
-    mockBuildAssetsMap.mockReturnValue(mockBuildResult as any);
+    mockBuildAssetsMap.mockReturnValue(mockBuildResult);
 
     await extract_vite_assets_map(mockZephyrEngine, mockViteInternalOptions);
 
@@ -214,12 +291,10 @@ describe('extractBuffer', () => {
 
   it('should extract string source from asset', async () => {
     const mockAssets = {};
-    const mockBuildResult = { assets: 'mock-build-result' };
+    const mockBuildResult: ReturnType<typeof buildAssetsMap> = {};
 
     mockLoadStaticAssets.mockResolvedValue(mockAssets);
-    mockGetPartialAssetMap.mockResolvedValue(undefined);
-    mockRemovePartialAssetMap.mockResolvedValue();
-    mockBuildAssetsMap.mockReturnValue(mockBuildResult as any);
+    mockBuildAssetsMap.mockReturnValue(mockBuildResult);
 
     await extract_vite_assets_map(mockZephyrEngine, mockViteInternalOptions);
 
@@ -234,12 +309,10 @@ describe('extractBuffer', () => {
 
   it('should convert buffer source to Buffer for binary assets', async () => {
     const mockAssets = {};
-    const mockBuildResult = { assets: 'mock-build-result' };
+    const mockBuildResult: ReturnType<typeof buildAssetsMap> = {};
 
     mockLoadStaticAssets.mockResolvedValue(mockAssets);
-    mockGetPartialAssetMap.mockResolvedValue(undefined);
-    mockRemovePartialAssetMap.mockResolvedValue();
-    mockBuildAssetsMap.mockReturnValue(mockBuildResult as any);
+    mockBuildAssetsMap.mockReturnValue(mockBuildResult);
 
     await extract_vite_assets_map(mockZephyrEngine, mockViteInternalOptions);
 
@@ -257,12 +330,10 @@ describe('extractBuffer', () => {
 
   it('should return undefined for unknown asset types', async () => {
     const mockAssets = {};
-    const mockBuildResult = { assets: 'mock-build-result' };
+    const mockBuildResult: ReturnType<typeof buildAssetsMap> = {};
 
     mockLoadStaticAssets.mockResolvedValue(mockAssets);
-    mockGetPartialAssetMap.mockResolvedValue(undefined);
-    mockRemovePartialAssetMap.mockResolvedValue();
-    mockBuildAssetsMap.mockReturnValue(mockBuildResult as any);
+    mockBuildAssetsMap.mockReturnValue(mockBuildResult);
 
     await extract_vite_assets_map(mockZephyrEngine, mockViteInternalOptions);
 

@@ -1,3 +1,5 @@
+import { redactString } from '../security/redaction';
+
 export interface RemoteEntry {
   name: string;
   application_uid: string;
@@ -41,7 +43,9 @@ export function buildEnvImportMap(
       } catch {
         // If URL parsing fails, skip the env:vars entry
         console.warn(
-          `Failed to parse remote URL for env vars: ${remote.remote_entry_url}`
+          redactString(
+            `Failed to parse remote URL for env vars: ${remote.remote_entry_url}`
+          )
         );
       }
     }

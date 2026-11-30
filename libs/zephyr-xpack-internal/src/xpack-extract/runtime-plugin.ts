@@ -15,7 +15,7 @@ import type {
 
 /** Options for basic runtime plugin */
 export interface ZephyrRuntimePluginOptions {
-  /** Custom manifest URL (defaults to /zephyr-manifest.json) */
+  /** Custom manifest URL (defaults to the deployment's `zephyr-manifest.json`) */
   manifestUrl?: string;
 }
 
@@ -34,28 +34,88 @@ function getGlobalManifestCache(): Map<string, Promise<ZephyrManifest | undefine
   return _global[globalCacheKey];
 }
 
+const manifestFileName = 'zephyr-manifest.json';
+
 /**
- * Attempts to determine the base URL of the script that loaded this module. Uses
- * document.currentScript to detect the script origin in browser environments.
- *
- * @returns Base URL (protocol + host) or empty string if unable to determine
+ * Parses a fetchable http(s) URL. `blob:`, `data:` and `file:` scripts have no usable
+ * origin (`new URL('file:///a.js').origin === 'null'`), so they are rejected here rather
+ * than producing a `null/zephyr-manifest.json` request.
  */
-function getScriptBaseUrl(): string {
-  // Try document.currentScript (works in browsers with <script> tags)
-  if (typeof document !== 'undefined' && document.currentScript) {
-    try {
-      const src = (document.currentScript as HTMLScriptElement).src;
-      if (src) {
-        const url = new URL(src);
-        return `${url.protocol}//${url.host}`;
-      }
-    } catch {
-      // Failed to parse URL, fall through to default
-    }
+function toHttpUrl(value: string | undefined): URL | undefined {
+  if (!value) {
+    return;
   }
 
-  // Fall back to empty string (will use relative path)
-  return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : undefined;
+  } catch {
+    return;
+  }
+}
+
+/** Reads the src of the classic script currently executing, when there is one. */
+function getCurrentScriptSrc(): string | undefined {
+  if (typeof document === 'undefined' || !document.currentScript) {
+    return;
+  }
+
+  return (document.currentScript as HTMLScriptElement).src || undefined;
+}
+
+/**
+ * Reads an explicit `<base href>` as a directory URL.
+ *
+ * The element has to be present: `document.baseURI` falls back to the page URL, so on a
+ * deep client-side route (`/products/42`) it would place the manifest in the wrong
+ * directory.
+ */
+function getDocumentBaseUrl(): URL | undefined {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') {
+    return;
+  }
+
+  if (!document.querySelector('base[href]')) {
+    return;
+  }
+
+  try {
+    // `new URL('.', ...)` keeps the directory and drops any file name, query or hash.
+    return toHttpUrl(new URL('.', document.baseURI).href);
+  } catch {
+    return;
+  }
+}
+
+/**
+ * Resolves the URL of the deployment's `zephyr-manifest.json`.
+ *
+ * The manifest is emitted at the deployment root, which is not necessarily the origin
+ * root: the same artifact can be re-served under a subpath (a CDN mounting it on
+ * `/activate/`, say), and the entry chunk itself may be nested (rsbuild emits under
+ * `static/js/`), so the script's own directory is not a usable base either.
+ */
+export function resolveManifestUrl(scriptUrl?: string): string {
+  const script = toHttpUrl(scriptUrl);
+  const documentBase = getDocumentBaseUrl();
+
+  // A `<base href>` describes where the document's routes live, so it only tells us about
+  // the deployment root while the document and the script share an origin. Assets served
+  // from a separate CDN keep their own root and are handled below.
+  if (documentBase && (!script || script.origin === documentBase.origin)) {
+    // `href` of a directory URL always ends with `/`.
+    return `${documentBase.href}${manifestFileName}`;
+  }
+
+  // Hostname-mode deployments live at the origin root.
+  if (script) {
+    return `${script.origin}/${manifestFileName}`;
+  }
+
+  // Root-relative: this is only reached when there is no `<base href>`, so a
+  // document-relative path would resolve against the page URL and break deep routes
+  // (`/products/42` -> `/products/zephyr-manifest.json`).
+  return `/${manifestFileName}`;
 }
 
 /**
@@ -73,7 +133,7 @@ function getScriptBaseUrl(): string {
 export function createZephyrRuntimePlugin(
   options: ZephyrRuntimePluginOptions = {}
 ): FederationRuntimePlugin {
-  const defaultManifestUrl = `${getScriptBaseUrl()}/zephyr-manifest.json`;
+  const defaultManifestUrl = resolveManifestUrl(getCurrentScriptSrc());
 
   const { manifestUrl = defaultManifestUrl } = options;
 
@@ -128,8 +188,8 @@ export function createZephyrRuntimePlugin(
         return args; // No matching remote found
       }
 
-      // Get the resolved URL, checking session storage first
-      const resolvedUrl = getResolvedRemoteUrl(processedRemotes[remoteName]);
+      // Get the resolved entry, checking session storage first
+      const resolvedEntry = getResolvedRemoteEntry(processedRemotes[remoteName]);
 
       const targetRemote = args.options.remotes.find(
         (remote) =>
@@ -140,8 +200,17 @@ export function createZephyrRuntimePlugin(
         return args;
       }
 
-      // Update the remote entry URL
-      targetRemote.entry = resolvedUrl;
+      targetRemote.entry = resolvedEntry.url;
+
+      if (resolvedEntry.isManifest) {
+        // The snapshot plugin derives the concrete entry type/global name from the MF
+        // manifest. Keeping a stale direct-entry type here bypasses that contract.
+        delete targetRemote.type;
+      } else if (resolvedEntry.libraryType) {
+        // Direct ESM remotes must reach the runtime with `type: module`; otherwise the
+        // runtime attempts to load them as a classic global script.
+        targetRemote.type = resolvedEntry.libraryType;
+      }
 
       return args;
     },
@@ -195,23 +264,53 @@ function hasEntry(remote: any): remote is RemoteWithEntry {
   );
 }
 
-/** Resolves the actual remote URL, checking session storage for overrides */
-function getResolvedRemoteUrl(resolvedRemote: ZephyrDependency): string {
+interface ResolvedRemoteEntry {
+  url: string;
+  isManifest: boolean;
+  libraryType?: string;
+}
+
+/** Resolves the actual remote entry, checking session storage for overrides. */
+function getResolvedRemoteEntry(resolvedRemote: ZephyrDependency): ResolvedRemoteEntry {
   const _window = typeof window !== 'undefined' ? window : globalThis;
 
   // Check for session storage override (for development/testing)
   const sessionEdgeURL = _window.sessionStorage?.getItem(resolvedRemote.application_uid);
 
-  // Use session URL if available, otherwise use resolved URL
-  let edgeUrl = sessionEdgeURL ?? resolvedRemote.remote_entry_url;
+  // A session override is intentionally highest priority. Otherwise preserve the MF
+  // manifest URL so the runtime can discover exposes, chunks, and remote entry type.
+  let edgeUrl =
+    sessionEdgeURL ?? resolvedRemote.manifest_url ?? resolvedRemote.remote_entry_url;
 
   // Handle versioned remotes (name@url format)
-  if (edgeUrl.indexOf('@') !== -1) {
-    const [, url] = edgeUrl.split('@') as [string, string];
-    edgeUrl = url;
+  edgeUrl = stripRemoteNamePrefix(edgeUrl);
+
+  const pathname = edgeUrl.split(/[?#]/, 1)[0];
+  const isManifest = pathname.endsWith('.json');
+
+  return {
+    url: edgeUrl,
+    isManifest,
+    libraryType: isManifest ? undefined : resolvedRemote.library_type,
+  };
+}
+
+function stripRemoteNamePrefix(entry: string): string {
+  if (/^(?:https?:)?\/\//.test(entry)) {
+    return entry;
   }
 
-  return edgeUrl;
+  const absoluteUrlIndex = entry.search(/https?:\/\//);
+  if (absoluteUrlIndex > 0) {
+    return entry.slice(absoluteUrlIndex);
+  }
+
+  const separatorIndex = entry.lastIndexOf('@');
+  if (separatorIndex !== -1) {
+    return entry.slice(separatorIndex + 1);
+  }
+
+  return entry;
 }
 
 /** Default export for use with Module Federation runtime plugins array */

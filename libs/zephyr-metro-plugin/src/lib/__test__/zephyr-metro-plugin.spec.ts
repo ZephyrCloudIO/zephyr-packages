@@ -1,80 +1,111 @@
+import * as path from 'node:path';
+import { beforeEach, describe, expect, it, rs } from '@rstest/core';
+import type { Mock } from '@rstest/core';
+import * as actualNativeInternal from 'zephyr-native-internal' with {
+  rstest: 'importActual',
+};
+const writeEnvPlugin = rs.hoisted(() =>
+  rs.fn().mockReturnValue('/project/node_modules/.zephyr-metro/env-plugin-abc.js')
+);
+const resolveRuntimeManifest = rs.hoisted(() =>
+  rs.fn().mockResolvedValue('https://production-ios-shell.example/zephyr-manifest.json')
+);
 /** Unit tests for ZephyrMetroPlugin class */
 
 // Mock zephyr-agent - must be before imports
-jest.mock('zephyr-agent', () => ({
+rs.mock('zephyr-agent', () => ({
   ze_log: {
-    config: jest.fn(),
-    app: jest.fn(),
-    error: jest.fn(),
-    manifest: jest.fn(),
+    config: rs.fn(),
+    app: rs.fn(),
+    error: rs.fn(),
+    manifest: rs.fn(),
   },
   ZephyrEngine: {
-    create: jest.fn().mockResolvedValue({
+    create: rs.fn().mockResolvedValue({
       env: { target: 'ios' as const },
       applicationProperties: { name: 'TestApp' },
       application_uid: 'test-app-uid',
+      zephyrConfig: {},
       npmProperties: {
         dependencies: { react: '^18.0.0' },
         devDependencies: { typescript: '^5.0.0' },
         optionalDependencies: {},
         peerDependencies: {},
       },
-      resolve_remote_dependencies: jest.fn().mockResolvedValue([
+      resolve_remote_dependencies: rs.fn().mockResolvedValue([
         {
           name: 'RemoteApp',
           version: 'latest',
+          application_uid: 'remote-app.project.org',
           resolved_url: 'http://cdn.example.com/remote.js',
         },
       ]),
-      start_new_build: jest.fn().mockResolvedValue(undefined),
-      upload_assets: jest.fn().mockResolvedValue(undefined),
-      build_finished: jest.fn().mockResolvedValue(undefined),
+      zephyr_dependencies: {
+        RemoteApp: {
+          application_uid: 'remote-app.project.org',
+          remote_entry_url: 'http://cdn.example.com/remote.js',
+          default_url: 'http://cdn.example.com/remote.js',
+          name: 'RemoteApp',
+          library_type: 'module',
+        },
+      },
+      build_id: Promise.resolve('build-id'),
+      start_new_build: rs.fn().mockResolvedValue(undefined),
+      upload_assets: rs.fn().mockResolvedValue(undefined),
+      build_finished: rs.fn().mockResolvedValue(undefined),
+      build_failed: rs.fn(),
     }),
   },
-  buildAssetsMap: jest.fn().mockReturnValue({}),
-  resolveMfManifestPath: jest.fn().mockReturnValue('mf-manifest.json'),
+  buildAssetsMap: rs.fn().mockReturnValue({}),
+  resolveMfManifestPath: rs.fn().mockReturnValue('mf-manifest.json'),
+}));
+
+rs.mock('zephyr-native-internal', () => ({
+  ...actualNativeInternal,
+  writeNativeEnvRuntimePlugin: writeEnvPlugin,
+  resolveRuntimeManifestUrl: resolveRuntimeManifest,
 }));
 
 // Mock internal dependencies
-jest.mock('../internal/extract-mf-remotes', () => ({
-  extract_remotes_dependencies: jest
+rs.mock('../internal/extract-mf-remotes', () => ({
+  extract_remotes_dependencies: rs
     .fn()
     .mockReturnValue([{ name: 'RemoteApp', version: 'latest' }]),
 }));
 
-jest.mock('../internal/mutate-mf-config', () => ({
-  mutateMfConfig: jest.fn(),
+rs.mock('../internal/mutate-mf-config', () => ({
+  mutateMfConfig: rs.fn(),
 }));
 
-jest.mock('../internal/metro-build-stats', () => ({
-  createMinimalBuildStats: jest.fn().mockResolvedValue({
+rs.mock('../internal/metro-build-stats', () => ({
+  createMinimalBuildStats: rs.fn().mockResolvedValue({
     id: 'test-build-id',
     timestamp: Date.now(),
   }),
-  resolveCatalogDependencies: jest.fn().mockReturnValue({}),
+  resolveCatalogDependencies: rs.fn().mockReturnValue({}),
 }));
 
-jest.mock('../internal/extract-modules-from-exposes', () => ({
-  extractModulesFromExposes: jest.fn().mockReturnValue([]),
+rs.mock('../internal/extract-modules-from-exposes', () => ({
+  extractModulesFromExposes: rs.fn().mockReturnValue([]),
 }));
 
-jest.mock('../internal/get-package-dependencies', () => ({
-  getPackageDependencies: jest.fn().mockReturnValue([]),
+rs.mock('../internal/get-package-dependencies', () => ({
+  getPackageDependencies: rs.fn().mockReturnValue([]),
 }));
 
-jest.mock('../internal/parse-shared-dependencies', () => ({
-  parseSharedDependencies: jest.fn().mockReturnValue({}),
+rs.mock('../internal/parse-shared-dependencies', () => ({
+  parseSharedDependencies: rs.fn().mockReturnValue({}),
 }));
 
-jest.mock('../internal/load-static-entries', () => ({
-  load_static_entries: jest.fn().mockResolvedValue([]),
+rs.mock('../internal/load-static-entries', () => ({
+  load_static_entries: rs.fn().mockResolvedValue([]),
 }));
 
 import { ZephyrMetroPlugin } from '../zephyr-metro-plugin';
 
 describe('ZephyrMetroPlugin', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    rs.clearAllMocks();
   });
 
   describe('constructor', () => {
@@ -104,11 +135,182 @@ describe('ZephyrMetroPlugin', () => {
 
       expect(plugin).toBeInstanceOf(ZephyrMetroPlugin);
     });
+
+    it('rejects tap-app from untyped callers before creating an engine', async () => {
+      const { ZephyrEngine } = await import('zephyr-agent');
+
+      expect(
+        () =>
+          new ZephyrMetroPlugin({
+            platform: 'tap-app' as never,
+            mode: 'production',
+            context: '/project',
+            outDir: 'dist',
+            mfConfig: undefined,
+          })
+      ).toThrow('Metro cannot publish tap-app artifacts.');
+      expect(ZephyrEngine.create).not.toHaveBeenCalled();
+    });
   });
 
   describe('beforeBuild', () => {
+    it('registers resolved remote UIDs as a runtime plugin', async () => {
+      const { writeNativeEnvRuntimePlugin } = await import('zephyr-native-internal');
+      const mfConfig = {
+        name: 'TestApp',
+        remotes: {},
+        plugins: ['core'],
+      } as never;
+      const plugin = new ZephyrMetroPlugin({
+        platform: 'ios',
+        mode: 'development',
+        context: '/project',
+        outDir: 'dist',
+        mfConfig,
+      });
+
+      await plugin.beforeBuild();
+
+      expect(writeNativeEnvRuntimePlugin).toHaveBeenCalledWith(
+        path.join('/project', 'node_modules', '.zephyr-metro'),
+        [
+          expect.objectContaining({
+            name: 'RemoteApp',
+            application_uid: 'remote-app.project.org',
+          }),
+        ],
+        undefined
+      );
+      expect((mfConfig as { plugins: string[] }).plugins).toEqual([
+        'core',
+        '/project/node_modules/.zephyr-metro/env-plugin-abc.js',
+      ]);
+    });
+
+    it('binds the runtimeManifest set by withZephyr over the config file', async () => {
+      const { ZephyrEngine } = await import('zephyr-agent');
+      const engine = await ZephyrEngine.create({
+        builder: 'metro',
+        context: '/project',
+      } as never);
+      global.__ZEPHYR_METRO_RUNTIME_MANIFEST__ = '@production-${target}';
+      engine.zephyrConfig = { runtimeManifest: '@dev-${target}' };
+      try {
+        const plugin = new ZephyrMetroPlugin({
+          platform: 'ios',
+          mode: 'production',
+          context: '/project',
+          outDir: 'dist',
+          mfConfig: { name: 'shell', remotes: {}, plugins: [] } as never,
+        });
+
+        await plugin.beforeBuild();
+      } finally {
+        global.__ZEPHYR_METRO_RUNTIME_MANIFEST__ = undefined;
+        engine.zephyrConfig = {};
+      }
+
+      expect(resolveRuntimeManifest).toHaveBeenCalledWith(
+        engine,
+        '@production-${target}'
+      );
+      expect(writeEnvPlugin).toHaveBeenCalledWith(expect.any(String), expect.any(Array), {
+        name: 'shell',
+        applicationUid: 'test-app-uid',
+        manifestUrl: 'https://production-ios-shell.example/zephyr-manifest.json',
+      });
+    });
+
+    it('binds the zephyr.config runtimeManifest when withZephyr sets none', async () => {
+      const { ZephyrEngine } = await import('zephyr-agent');
+      const engine = await ZephyrEngine.create({
+        builder: 'metro',
+        context: '/project',
+      } as never);
+      engine.zephyrConfig = { runtimeManifest: '@dev-${target}' };
+      try {
+        const plugin = new ZephyrMetroPlugin({
+          platform: 'ios',
+          mode: 'production',
+          context: '/project',
+          outDir: 'dist',
+          mfConfig: { name: 'shell', remotes: {}, plugins: [] } as never,
+        });
+
+        await plugin.beforeBuild();
+      } finally {
+        engine.zephyrConfig = {};
+      }
+
+      expect(resolveRuntimeManifest).toHaveBeenCalledWith(engine, '@dev-${target}');
+      expect(writeEnvPlugin).toHaveBeenCalledWith(expect.any(String), expect.any(Array), {
+        name: 'shell',
+        applicationUid: 'test-app-uid',
+        manifestUrl: 'https://production-ios-shell.example/zephyr-manifest.json',
+      });
+    });
+    it('adds no env plugin when no remote resolves', async () => {
+      const { ZephyrEngine } = await import('zephyr-agent');
+      const engine = await ZephyrEngine.create({
+        builder: 'metro',
+        context: '/project',
+      } as never);
+      (engine.resolve_remote_dependencies as Mock).mockResolvedValueOnce([]);
+      writeEnvPlugin.mockReturnValueOnce(undefined);
+      const mfConfig = { name: 'TestApp', remotes: {}, plugins: ['core'] };
+      const plugin = new ZephyrMetroPlugin({
+        platform: 'ios',
+        mode: 'development',
+        context: '/project',
+        outDir: 'dist',
+        mfConfig,
+      });
+
+      await plugin.beforeBuild();
+
+      expect(mfConfig.plugins).toEqual(['core']);
+    });
+
+    it('reapplies rewritten remotes and the env plugin to rebuilt federation options', async () => {
+      const { mutateMfConfig } = require('../internal/mutate-mf-config');
+      (mutateMfConfig as Mock).mockImplementationOnce(
+        (_engine: unknown, config: { remotes: Record<string, string> }) => {
+          config.remotes.RemoteApp = 'RemoteApp@https://edge.example/mf-manifest.json';
+        }
+      );
+      const plugin = new ZephyrMetroPlugin({
+        platform: 'ios',
+        mode: 'production',
+        context: '/project',
+        outDir: 'dist',
+        mfConfig: {
+          name: 'TestApp',
+          remotes: { RemoteApp: 'RemoteApp@http://localhost:9000/mf-manifest.json' },
+        },
+      });
+      await plugin.beforeBuild();
+
+      const rebuilt = {
+        remotes: {
+          RemoteApp: 'RemoteApp@http://localhost:9000/mf-manifest.json',
+          Other: 'Other@http://localhost:9001/mf-manifest.json',
+        },
+        plugins: ['core'],
+      };
+      plugin.applyToFederationConfig(rebuilt);
+      plugin.applyToFederationConfig(rebuilt);
+
+      expect(rebuilt).toEqual({
+        remotes: {
+          RemoteApp: 'RemoteApp@https://edge.example/mf-manifest.json',
+          Other: 'Other@http://localhost:9001/mf-manifest.json',
+        },
+        plugins: ['core', '/project/node_modules/.zephyr-metro/env-plugin-abc.js'],
+      });
+    });
+
     it('should initialize ZephyrEngine with metro builder', async () => {
-      const { ZephyrEngine } = require('zephyr-agent');
+      const { ZephyrEngine } = await import('zephyr-agent');
 
       const plugin = new ZephyrMetroPlugin({
         platform: 'ios',
@@ -130,7 +332,7 @@ describe('ZephyrMetroPlugin', () => {
     });
 
     it('should resolve remote dependencies', async () => {
-      const { ZephyrEngine } = require('zephyr-agent');
+      const { ZephyrEngine } = await import('zephyr-agent');
 
       const plugin = new ZephyrMetroPlugin({
         platform: 'ios',
@@ -206,7 +408,7 @@ describe('ZephyrMetroPlugin', () => {
     });
 
     it('should log configuration', async () => {
-      const { ze_log } = require('zephyr-agent');
+      const { ze_log } = await import('zephyr-agent');
 
       const plugin = new ZephyrMetroPlugin({
         platform: 'ios',
@@ -223,8 +425,26 @@ describe('ZephyrMetroPlugin', () => {
   });
 
   describe('afterBuild', () => {
+    it('rejects a tap-app engine mutation before publishing assets', async () => {
+      const plugin = new ZephyrMetroPlugin({
+        platform: 'ios',
+        mode: 'production',
+        context: '/project',
+        outDir: 'dist',
+        mfConfig: undefined,
+      });
+      await plugin.beforeBuild();
+      plugin.zephyr_engine.env.target = 'tap-app' as never;
+
+      await expect(plugin.afterBuild()).rejects.toThrow(
+        'Metro cannot publish tap-app artifacts.'
+      );
+      expect(plugin.zephyr_engine.upload_assets).not.toHaveBeenCalled();
+      expect(plugin.zephyr_engine.build_failed).toHaveBeenCalledTimes(1);
+    });
+
     it('should complete build lifecycle', async () => {
-      const { ZephyrEngine } = require('zephyr-agent');
+      const { ZephyrEngine } = await import('zephyr-agent');
 
       const plugin = new ZephyrMetroPlugin({
         platform: 'ios',
@@ -242,6 +462,49 @@ describe('ZephyrMetroPlugin', () => {
 
       // The plugin should have called engine methods
       expect(ZephyrEngine.create).toHaveBeenCalled();
+    });
+
+    it('reports resolved remotes as zephyrDependencies in the uploaded build stats', async () => {
+      const plugin = new ZephyrMetroPlugin({
+        platform: 'ios',
+        mode: 'production',
+        context: '/project',
+        outDir: 'dist',
+        mfConfig: { name: 'TestApp', remotes: {} },
+      });
+      await plugin.beforeBuild();
+      await plugin.afterBuild();
+
+      expect(plugin.zephyr_engine.upload_assets).toHaveBeenCalledWith(
+        expect.objectContaining({
+          buildStats: expect.objectContaining({
+            zephyrDependencies: plugin.zephyr_engine.zephyr_dependencies,
+          }),
+        })
+      );
+    });
+
+    it('rolls back a failed upload and allows a fresh afterBuild retry', async () => {
+      const plugin = new ZephyrMetroPlugin({
+        platform: 'ios',
+        mode: 'production',
+        context: '/project',
+        outDir: 'dist',
+        mfConfig: { name: 'TestApp', remotes: {} },
+      });
+      await plugin.beforeBuild();
+      const engine = plugin.zephyr_engine;
+      const uploadFailure = new Error('upload failed');
+      (engine.upload_assets as Mock)
+        .mockRejectedValueOnce(uploadFailure)
+        .mockResolvedValueOnce(undefined);
+
+      await expect(plugin.afterBuild()).rejects.toBe(uploadFailure);
+      await expect(plugin.afterBuild()).resolves.toBeUndefined();
+
+      expect(engine.build_failed).toHaveBeenCalledTimes(1);
+      expect(engine.start_new_build).toHaveBeenCalledTimes(2);
+      expect(engine.build_finished).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -273,7 +536,7 @@ describe('ZephyrMetroPlugin', () => {
 
   describe('context handling', () => {
     it('should use provided context path', async () => {
-      const { ZephyrEngine } = require('zephyr-agent');
+      const { ZephyrEngine } = await import('zephyr-agent');
 
       const plugin = new ZephyrMetroPlugin({
         platform: 'ios',

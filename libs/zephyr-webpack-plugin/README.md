@@ -28,6 +28,20 @@ pnpm add --dev zephyr-webpack-plugin
 bun add --dev zephyr-webpack-plugin
 ```
 
+## AI Agent Skills (Optional)
+
+The `zephyr-core` Agent Skill teaches AI coding agents how to set up and debug
+this package, with a dedicated
+[webpack guide](https://github.com/ZephyrCloudIO/skills/blob/main/skills/zephyr-core/references/integrations/webpack.md).
+Zephyr does not need it at runtime. Add it to your project with the
+[`skills` CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add ZephyrCloudIO/skills --skill zephyr-core
+```
+
+Add `--skill zephyr-module-federation` if the application uses Module Federation.
+
 ## Usage
 
 ### With Nx and Webpack
@@ -82,6 +96,11 @@ const config = {
 
 module.exports = withZephyr()(config);
 ```
+
+Webpack configuration arrays are coordinated as one logical application build. Client
+and server compiler assets are merged only after every compiler finishes and are uploaded
+once. For custom SSR layouts, pass `snapshotType: 'ssr'` and an `entrypoint` relative to
+the shared output root.
 
 ### TypeScript Configuration
 

@@ -1,55 +1,106 @@
-import { exec as node_exec } from 'node:child_process';
+import { beforeEach, describe, expect, it, rs } from '@rstest/core';
+import type { Mock } from '@rstest/core';
+
+import { execFile as node_execFile } from 'node:child_process';
+import { ZE_API_ENDPOINT } from 'zephyr-edge-contract';
+import { ZeErrors, ZephyrError } from '../../errors';
 import { getGitInfo } from '../ze-util-get-git-info';
 
-jest.mock('node:child_process', () => ({
-  exec: jest.fn(),
+rs.mock('node:child_process', () => ({
+  execFile: rs.fn(),
 }));
 
-jest.mock('../../node-persist/secret-token', () => ({
-  hasSecretToken: jest.fn().mockReturnValue(false),
+rs.mock('../../node-persist/secret-token', () => ({
+  hasSecretToken: rs.fn().mockReturnValue(false),
 }));
 
-jest.mock('../../logging', () => ({
+rs.mock('../../logging', () => ({
   ze_log: {
-    git: jest.fn(),
+    git: rs.fn(),
   },
 }));
 
-jest.mock('../../logging/ze-log-event', () => ({
-  logFn: jest.fn(),
+rs.mock('../../logging/ze-log-event', () => ({
+  logFn: rs.fn(),
 }));
 
-jest.mock('is-ci', () => false);
+rs.mock('ci-info', () => ({ isCI: false }));
 
-jest.mock('../ze-util-read-package-json', () => ({
-  getPackageJson: jest.fn(),
+rs.mock('../ze-util-read-package-json', () => ({
+  getPackageJson: rs.fn(),
 }));
 
-jest.mock('../../node-persist/token', () => ({
-  getToken: jest.fn(),
+rs.mock('../../node-persist/token', () => ({
+  getToken: rs.fn(),
 }));
 
-jest.mock('../../http/http-request', () => ({
-  makeRequest: jest.fn(),
+rs.mock('../../http/http-request', () => ({
+  makeRequest: rs.fn(),
 }));
 
-jest.mock('../../auth/login', () => ({
-  isTokenStillValid: jest.fn(),
+rs.mock('../../auth/login', () => ({
+  checkAuth: rs.fn(),
+  isTokenStillValid: rs.fn(),
 }));
 
-jest.mock('../detect-monorepo', () => ({
-  detectMonorepo: jest.fn().mockResolvedValue({ type: 'none', root: process.cwd() }),
-  getMonorepoRootPackageJson: jest.fn().mockResolvedValue(null),
+rs.mock('../detect-monorepo', () => ({
+  detectMonorepo: rs.fn().mockResolvedValue({ type: 'none', root: process.cwd() }),
+  getMonorepoRootPackageJson: rs.fn().mockResolvedValue(null),
 }));
+
+type GitOutputs = Record<string, string>;
 
 describe('getGitInfo - non-git environments', () => {
-  const mockExec = node_exec as unknown as jest.Mock;
-  let mockGitLog: jest.Mock;
-  let mockLogFn: jest.Mock;
-  let mockGetPackageJson: jest.Mock;
+  const mockExecFile = node_execFile as unknown as Mock;
+  type ExecCallback = (error: Error | null, stdout?: unknown, stderr?: string) => void;
+
+  /**
+   * ExecFile is called as execFile('git', args, options, callback). Tests reply
+   * per-command using the git args, matching the per-command implementation.
+   */
+  const mockGit = (
+    resolve: (args: string[]) => { stdout?: string; error?: Error } | undefined
+  ) => {
+    mockExecFile.mockImplementation(
+      (_file: string, args: string[], _options: unknown, callback?: ExecCallback) => {
+        const cb = (typeof _options === 'function' ? _options : callback) as ExecCallback;
+        if (!cb) throw new Error('expected child_process.execFile callback');
+        const result = resolve(args) ?? { error: new Error('command failed') };
+        if (result.error) {
+          cb(result.error, '', 'fatal: command failed');
+        } else {
+          cb(null, { stdout: result.stdout ?? '', stderr: '' });
+        }
+        return undefined;
+      }
+    );
+  };
+
+  /** Every git command fails => no local repository at all. */
+  const noGitRepo = () => mockGit(() => ({ error: new Error('Not a git repository') }));
+
+  /** Local repo unavailable, but global config resolves. */
+  const globalGitOnly = (outputs: GitOutputs) =>
+    mockGit((args) => {
+      const key = args.join(' ');
+      if (key in outputs) return { stdout: outputs[key] };
+      return { error: new Error('Not a git repository') };
+    });
+
+  const gitAvailable = (outputs: GitOutputs) =>
+    mockGit((args) => {
+      const key = args.join(' ');
+      if (key in outputs) return { stdout: outputs[key] };
+      return { stdout: '' };
+    });
+
+  let mockGitLog: Mock;
+  let mockLogFn: Mock;
+  let mockGetPackageJson: Mock;
+  let mockCheckAuth: Mock;
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    rs.clearAllMocks();
 
     // Set NODE_ENV to production for tests expecting 'main' branch
     process.env.NODE_ENV = 'production';
@@ -74,8 +125,13 @@ describe('getGitInfo - non-git environments', () => {
 
     // Mock authentication and API calls for fallback scenarios
     const { getToken } = require('../../node-persist/token');
-    const { isTokenStillValid } = require('../../auth/login');
+    const { hasSecretToken } = require('../../node-persist/secret-token');
+    const { checkAuth, isTokenStillValid } = require('../../auth/login');
     const { makeRequest } = require('../../http/http-request');
+
+    mockCheckAuth = checkAuth;
+    mockCheckAuth.mockResolvedValue(undefined);
+    hasSecretToken.mockReturnValue(false);
 
     // Default token setup
     getToken.mockResolvedValue('valid-token');
@@ -94,26 +150,9 @@ describe('getGitInfo - non-git environments', () => {
   });
 
   it('should fall back to global git config when local repo not available', async () => {
-    mockExec.mockImplementation((cmd, callback) => {
-      if (typeof callback === 'function') {
-        // Mock exec with callback
-        if (cmd.includes('git config --global user.name')) {
-          callback(null, { stdout: 'Global User\n', stderr: '' });
-        } else if (cmd.includes('git config --global user.email')) {
-          callback(null, { stdout: 'global@example.com\n', stderr: '' });
-        } else {
-          callback(new Error('Not a git repository'), '', 'fatal: not a git repository');
-        }
-      } else {
-        // Mock promisified exec
-        if (cmd.includes('git config --global user.name')) {
-          return Promise.resolve({ stdout: 'Global User\n', stderr: '' });
-        } else if (cmd.includes('git config --global user.email')) {
-          return Promise.resolve({ stdout: 'global@example.com\n', stderr: '' });
-        } else {
-          return Promise.reject(new Error('Not a git repository'));
-        }
-      }
+    globalGitOnly({
+      'config --global user.name': 'Global User',
+      'config --global user.email': 'global@example.com',
     });
 
     const result = await getGitInfo();
@@ -126,14 +165,23 @@ describe('getGitInfo - non-git environments', () => {
     expect(result.app.project).toBe('test-project'); // from package.json
   });
 
-  it('should fall back to API user info when neither local nor global git available', async () => {
-    mockExec.mockImplementation((cmd, callback) => {
-      if (typeof callback === 'function') {
-        callback(new Error('Not a git repository'), '', 'fatal: not a git repository');
-      } else {
-        return Promise.reject(new Error('Not a git repository'));
-      }
+  it('threads an explicit context through fallback package and monorepo reads', async () => {
+    const context = '/workspace/apps/context-app';
+    const config = {};
+    globalGitOnly({
+      'config --global user.name': 'Global User',
+      'config --global user.email': 'global@example.com',
     });
+
+    await getGitInfo(context, config);
+
+    const { detectMonorepo } = require('../detect-monorepo');
+    expect(mockGetPackageJson).toHaveBeenCalledWith(context, config);
+    expect(detectMonorepo).toHaveBeenCalledWith(context);
+  });
+
+  it('should fall back to API user info when neither local nor global git available', async () => {
+    noGitRepo();
 
     const result = await getGitInfo();
 
@@ -145,19 +193,186 @@ describe('getGitInfo - non-git environments', () => {
     expect(result.app.project).toBe('test-project'); // from package.json
   });
 
+  it('authenticates interactively once before retrying the user fallback', async () => {
+    noGitRepo();
+    const { getToken } = require('../../node-persist/token');
+    const { makeRequest } = require('../../http/http-request');
+    getToken.mockReset();
+    getToken.mockResolvedValueOnce(undefined).mockResolvedValue('new-token');
+
+    const result = await getGitInfo();
+
+    expect(mockCheckAuth).toHaveBeenCalledTimes(1);
+    expect(mockCheckAuth).toHaveBeenCalledWith();
+    expect(result.git.email).toBe('api@example.com');
+    expect(makeRequest).toHaveBeenCalledWith(
+      {
+        path: '/user-info',
+        base: ZE_API_ENDPOINT(),
+        query: {},
+      },
+      {
+        headers: { Authorization: 'Bearer new-token' },
+        credentialToken: 'new-token',
+      }
+    );
+  });
+
+  it('reports authentication when browser login cannot complete', async () => {
+    noGitRepo();
+    const { getToken } = require('../../node-persist/token');
+    getToken.mockReset();
+    getToken.mockResolvedValue(undefined);
+    mockCheckAuth.mockRejectedValue(
+      new ZephyrError(ZeErrors.ERR_AUTH_ERROR, {
+        message: 'Browser authentication timed out',
+      })
+    );
+
+    await expect(getGitInfo()).rejects.toMatchObject({
+      code: 'ZE10018',
+      operation: 'get-user-info',
+      reason: 'ZE10018',
+    });
+    const warnings = mockLogFn.mock.calls.map((call) => String(call[1])).join('\n');
+    expect(warnings).not.toContain('git init');
+    expect(warnings).not.toContain('git remote add origin');
+  });
+
+  it('attributes token resolution failures to the user lookup operation', async () => {
+    noGitRepo();
+    const { getToken } = require('../../node-persist/token');
+    getToken.mockRejectedValue(
+      new ZephyrError(ZeErrors.ERR_AUTH_ERROR, {
+        message: 'CI token exchange failed',
+      })
+    );
+
+    await expect(getGitInfo()).rejects.toMatchObject({
+      code: 'ZE10018',
+      operation: 'get-user-info',
+      reason: 'ZE10018',
+    });
+  });
+
+  it('replaces an expired token through browser login before user lookup', async () => {
+    noGitRepo();
+    const { getToken } = require('../../node-persist/token');
+    const { isTokenStillValid } = require('../../auth/login');
+    getToken.mockReset();
+    getToken.mockResolvedValueOnce('expired-token').mockResolvedValue('new-token');
+    isTokenStillValid.mockReturnValueOnce(false).mockReturnValue(true);
+
+    await expect(getGitInfo()).resolves.toMatchObject({
+      git: { email: 'api@example.com' },
+    });
+
+    expect(mockCheckAuth).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries one user request after an authentication response', async () => {
+    noGitRepo();
+    const { getToken } = require('../../node-persist/token');
+    const { makeRequest } = require('../../http/http-request');
+    getToken.mockReset();
+    getToken.mockResolvedValueOnce('rejected-token').mockResolvedValue('refreshed-token');
+    makeRequest.mockReset();
+    makeRequest
+      .mockResolvedValueOnce([
+        false,
+        new ZephyrError(ZeErrors.ERR_AUTH_ERROR, { message: 'Token expired' }),
+      ])
+      .mockResolvedValueOnce([
+        true,
+        null,
+        {
+          value: {
+            name: 'API User',
+            email: 'api@example.com',
+            id: 'user-123',
+          },
+        },
+      ]);
+
+    await expect(getGitInfo()).resolves.toMatchObject({
+      git: { email: 'api@example.com' },
+    });
+
+    expect(mockCheckAuth).toHaveBeenCalledTimes(1);
+    expect(makeRequest).toHaveBeenCalledTimes(2);
+    expect(makeRequest.mock.calls[1]?.[1]).toEqual({
+      headers: { Authorization: 'Bearer refreshed-token' },
+      credentialToken: 'refreshed-token',
+    });
+  });
+
+  it('does not start browser login for a rejected environment credential', async () => {
+    noGitRepo();
+    const { hasSecretToken } = require('../../node-persist/secret-token');
+    const { makeRequest } = require('../../http/http-request');
+    hasSecretToken.mockReturnValue(true);
+    makeRequest.mockResolvedValue([
+      false,
+      new ZephyrError(ZeErrors.ERR_AUTH_ERROR, { message: 'Token expired' }),
+    ]);
+
+    await expect(getGitInfo()).rejects.toMatchObject({
+      code: 'ZE10018',
+      operation: 'get-user-info',
+      reason: 'ZE10018',
+    });
+    expect(mockCheckAuth).not.toHaveBeenCalled();
+    expect(makeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a forbidden user lookup without another Git or login attempt', async () => {
+    noGitRepo();
+    const token = 'forbidden-user-token';
+    const cause = new ZephyrError(ZeErrors.ERR_AUTH_FORBIDDEN_ERROR, {
+      message: 'Target access denied',
+      data: { Authorization: `Bearer ${token}` },
+    });
+    const { makeRequest } = require('../../http/http-request');
+    makeRequest.mockResolvedValue([false, cause]);
+
+    const error = await getGitInfo().catch((value) => value);
+
+    expect(error).toMatchObject({
+      code: 'ZE10022',
+      operation: 'get-user-info',
+      reason: 'ZE10022',
+    });
+    expect(mockCheckAuth).not.toHaveBeenCalled();
+    expect(JSON.stringify(error)).not.toContain(token);
+  });
+
+  it('preserves user API unavailability separately from denied access', async () => {
+    noGitRepo();
+    const cause = new ZephyrError(ZeErrors.ERR_HTTP_ERROR, {
+      method: 'GET',
+      url: 'https://zeapi.zephyrcloud.app/user-info',
+      status: 503,
+      content: 'Service unavailable',
+    });
+    const { makeRequest } = require('../../http/http-request');
+    makeRequest.mockResolvedValue([false, cause]);
+
+    await expect(getGitInfo()).rejects.toMatchObject({
+      code: 'ZE40035',
+      operation: 'get-user-info',
+      reason: 'ZE40035',
+    });
+    expect(mockCheckAuth).not.toHaveBeenCalled();
+  });
+
   it('should still work normally when git is available', async () => {
-    mockExec.mockImplementation((cmd, callback) => {
-      // Extract the delimiter from the command - now it's a static string
-      const delimiter = '---ZEPHYR-GIT-DELIMITER-8f3a2b1c---';
-      const output = [
-        'John Doe',
-        'john@example.com',
-        'https://github.com/example/repo.git',
-        'main',
-        'abc123def456',
-        'v1.0.0',
-      ].join(`\n${delimiter}\n`);
-      callback(null, { stdout: output, stderr: '' });
+    gitAvailable({
+      'config user.name': 'John Doe',
+      'config user.email': 'john@example.com',
+      'config --get remote.origin.url': 'https://github.com/example/repo.git',
+      'symbolic-ref --short HEAD': 'main',
+      'rev-parse HEAD': 'abc123def456',
+      'tag --points-at HEAD': 'v1.0.0',
     });
 
     const result = await getGitInfo();
@@ -173,18 +388,78 @@ describe('getGitInfo - non-git environments', () => {
     expect(mockLogFn).not.toHaveBeenCalledWith('warn', expect.any(String));
   });
 
+  it('uses configured identity without origin and runs every local git read in context', async () => {
+    const context = '/workspace/apps/configured-app';
+    gitAvailable({
+      'config user.name': 'John Doe',
+      'config user.email': 'john@example.com',
+      'symbolic-ref --short HEAD': 'main',
+      'rev-parse HEAD': 'abc123def456',
+      // no origin, no tags
+    });
+
+    const result = await getGitInfo(context, {
+      org: 'configured-org',
+      project: 'configured-project',
+    });
+
+    expect(result.app).toEqual({
+      org: 'configured-org',
+      project: 'configured-project',
+    });
+    expect(result.git.commit).toBe('abc123def456');
+    for (const call of mockExecFile.mock.calls) {
+      expect(call[2]).toEqual({ cwd: context });
+    }
+  });
+
+  it('uses authenticated fallback metadata with a configured application target', async () => {
+    noGitRepo();
+
+    const result = await getGitInfo('/workspace/apps/configured-no-git', {
+      org: 'configured-org',
+      project: 'configured-project',
+    });
+
+    expect(result.app).toEqual({
+      org: 'configured-org',
+      project: 'configured-project',
+    });
+    expect(result.git).toMatchObject({
+      name: 'API User',
+      email: 'api@example.com',
+    });
+    expect(mockLogFn).not.toHaveBeenCalledWith(
+      'warn',
+      expect.stringContaining('Using organization')
+    );
+  });
+
+  it('lets a partial config override one field inferred from origin', async () => {
+    gitAvailable({
+      'config user.name': 'John Doe',
+      'config user.email': 'john@example.com',
+      'config --get remote.origin.url':
+        'https://github.com/inferred-org/inferred-project.git',
+      'symbolic-ref --short HEAD': 'main',
+      'rev-parse HEAD': 'abc123def456',
+    });
+
+    const result = await getGitInfo('/workspace/app', { org: 'configured-org' });
+
+    expect(result.app).toEqual({
+      org: 'configured-org',
+      project: 'inferred-project',
+    });
+  });
+
   it('should parse remote origin even when repository has no commits yet', async () => {
-    mockExec.mockImplementation((_cmd, callback) => {
-      const delimiter = '---ZEPHYR-GIT-DELIMITER-8f3a2b1c---';
-      const output = [
-        'John Doe',
-        'john@example.com',
-        'git@github.com:nsttt/git-test.git',
-        'main',
-        'no-git-commit',
-        '',
-      ].join(`\n${delimiter}\n`);
-      callback(null, { stdout: output, stderr: '' });
+    gitAvailable({
+      'config user.name': 'John Doe',
+      'config user.email': 'john@example.com',
+      'config --get remote.origin.url': 'git@github.com:nsttt/git-test.git',
+      'symbolic-ref --short HEAD': 'main',
+      // no 'rev-parse HEAD' => commit becomes no-git-commit (allowed outside CI)
     });
 
     const result = await getGitInfo();
@@ -200,13 +475,7 @@ describe('getGitInfo - non-git environments', () => {
   });
 
   it('should use API user org and package.json project when git is not available', async () => {
-    mockExec.mockImplementation((cmd, callback) => {
-      if (typeof callback === 'function') {
-        callback(new Error('Not a git repository'), '', 'fatal: not a git repository');
-      } else {
-        return Promise.reject(new Error('Not a git repository'));
-      }
-    });
+    noGitRepo();
 
     const result1 = await getGitInfo();
     const result2 = await getGitInfo();
@@ -226,13 +495,7 @@ describe('getGitInfo - non-git environments', () => {
         version: '1.0.0',
       });
 
-      mockExec.mockImplementation((cmd, callback) => {
-        if (typeof callback === 'function') {
-          callback(new Error('Not a git repository'), '', 'fatal: not a git repository');
-        } else {
-          return Promise.reject(new Error('Not a git repository'));
-        }
-      });
+      noGitRepo();
 
       const result = await getGitInfo();
 
@@ -255,13 +518,7 @@ describe('getGitInfo - non-git environments', () => {
         },
       ]);
 
-      mockExec.mockImplementation((cmd, callback) => {
-        if (typeof callback === 'function') {
-          callback(new Error('Not a git repository'), '', 'fatal: not a git repository');
-        } else {
-          return Promise.reject(new Error('Not a git repository'));
-        }
-      });
+      noGitRepo();
 
       const result = await getGitInfo();
 
@@ -284,13 +541,7 @@ describe('getGitInfo - non-git environments', () => {
         },
       ]);
 
-      mockExec.mockImplementation((cmd, callback) => {
-        if (typeof callback === 'function') {
-          callback(new Error('Not a git repository'), '', 'fatal: not a git repository');
-        } else {
-          return Promise.reject(new Error('Not a git repository'));
-        }
-      });
+      noGitRepo();
 
       const result = await getGitInfo();
 

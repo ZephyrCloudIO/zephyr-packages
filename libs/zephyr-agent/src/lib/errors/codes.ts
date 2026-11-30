@@ -2,7 +2,7 @@ type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 /** Categories for all error codes. */
 export const ZeErrorCategories = {
-  /** Error we have yet catched and known */
+  /** An error not yet caught and classified */
   unknown: '00',
   /** Stage 0 build error */
   build: '10',
@@ -12,21 +12,18 @@ export const ZeErrorCategories = {
   browser: '30',
   /** Module Federation/Config related error */
   config: '40',
+  /** Zephyr could not serve a valid request: network, DNS, timeout, HTTP 5xx, rate limit. */
+  unreachable: '50',
 } as const satisfies {
   [name: string]: `${Digit}${Digit}`;
 };
 
 /**
- * A collection of error types and the error code during local/build stage
+ * A collection of error types and their error codes.
  *
- * If you are searching for an error globally, if it is a build related error, it starts
- * with `ZE10`, if it's a deployment related error, search for `ZE20` and then followed
- * with their ID.
- *
- * - `ZE` at the front is a constant
- * - Two digits at the middle PP (`10` for build error or `20` for deployment error) is
- *   their categories,
- * - Last three digits is their ID.
+ * A code is `ZE`, then two digits for the category (see `ZeErrorCategories`: `00`
+ * unknown, `10` build, `20` deploy, `30` browser, `40` config, `50` unreachable), then
+ * three digits for the ID.
  *
  * For example, if you have a `SNAPSHOT_NOT_FOUND` error, search for `ZE20023`, if you see
  * an error showing up on terminal or application, the last three numbers are their IDs.
@@ -43,7 +40,6 @@ Unknown error: {{ message }}
   },
 
   /** Package.json not found error */
-  // TODO: this error is less likely to happen
   ERR_PACKAGE_JSON_NOT_FOUND: {
     id: '010',
     message: 'package.json not found',
@@ -128,11 +124,11 @@ Failed to load git information:
   ERR_AUTH_ERROR: {
     id: '018',
     message: `
-Failed to authenticate with Zephyr.
-
-Please make sure you have a valid Zephyr account and you are logged in.
+Zephyr authentication failed: credentials are missing, invalid, or expired, or the login could not be completed.
 
 {{ message }}
+
+To log in, run the deployment in an interactive terminal. In non-interactive environments, set ZE_SECRET_TOKEN.
 `,
     kind: 'build',
   },
@@ -140,13 +136,9 @@ Please make sure you have a valid Zephyr account and you are logged in.
   ERR_GET_BUILD_ID: {
     id: '019',
     message: `
-Could not generate Build ID. Ensure you meet the following requirements:
+Could not create a Build ID for {{ application_uid }} as {{ username }}.
 
-1. Your Zephyr Account ({{ username }}) has write access to {{ application_uid }}
-2. You own the repository or is a collaborator with write access.
-3. This repository has commit history and has a proper git remote origin url.
-
-When trying out public examples, make sure to fork the repository to your account so you can have write access.
+Review the reported reason below. Authentication, target access, and service availability require different recovery actions.
 
 `,
     kind: 'build',
@@ -170,9 +162,9 @@ When trying out public examples, make sure to fork the repository to your accoun
   ERR_AUTH_FORBIDDEN_ERROR: {
     id: '022',
     message: `
-User not allowed to access the requested resource.
+The authenticated Zephyr account is not allowed to access the requested target.
 
-Please make sure you are logged in with the correct Zephyr account.
+Verify the application target and account, or ask an organization administrator for access. Reconfiguring Git will not grant target access.
 
 {{ message }}
 `,
@@ -180,7 +172,7 @@ Please make sure you are logged in with the correct Zephyr account.
   },
 
   /**
-   * Module federation configuraiton error, throw full stop if configuration is invalid -
+   * Module federation configuration error, throw full stop if configuration is invalid -
    * specifically for React Native.
    *
    * Reference:
@@ -188,7 +180,7 @@ Please make sure you are logged in with the correct Zephyr account.
    */
   ERR_INVALID_MF_CONFIG: {
     id: '023',
-    message: `Library name {{library_name}} must be a valid identifier when using "var" as library type in Module Federation configuration. Either use a valid identifier (e. g. {base_identifier}) or use a different library type (e. g. type: 'global', which assign a property on the global scope instead of declaring a variable). To see a list of valid identifiers, please refer to:
+    message: `Library name {{library_name}} must be a valid identifier when using "var" as library type in Module Federation configuration. Either use a valid identifier (e. g. \`myApp\`) or use a different library type (e. g. type: 'global', which assign a property on the global scope instead of declaring a variable). To see a list of valid identifiers, please refer to:
 - Mozilla's documentation on identifiers: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Lexical_grammar#identifiers
 - The list of Module Federation's available library type: https://github.com/module-federation/core/blob/ae5ee1eedad4565774ea82e30b3d0df7c9921c58/webpack/declarations/WebpackOptions.d.ts#L112
 
@@ -240,7 +232,7 @@ Please make sure you have set them correctly in your package.json and git reposi
 
 Failed to load Application Configuration for {{ application_uid }}.
 
-Try to remove ~/.zephyr folder and try again.
+Review the reported reason below before retrying. Do not print, export, or share credential-file contents.
 
     `,
     kind: 'deploy',
@@ -271,7 +263,7 @@ Expected one of: {{ candidates }}.
 
 Could not upload {{ type }} to your Edge Provider. This error will affect your tags and environments and it might fail deployments to custom domains.
 
-Please check your network connection and try again.
+Check the reason below. If it is a network or server error, try again later.
 
     `,
     kind: 'deploy',
@@ -358,18 +350,33 @@ Git username or email is not configured
     kind: 'deploy',
   },
 
+  /**
+   * Statuses worth a retry (5xx, 408, 425, 429) use
+   * {@linkcode ZeErrors.ERR_ZEPHYR_UNREACHABLE}.
+   */
   ERR_HTTP_ERROR: {
     id: '035',
     message: `
 
 HTTP request for {{ method }} {{ url }} failed with status code {{ status }}.
 
-Please check your network connection and try again.
-
 {{ content }}
 
 `,
     kind: 'config',
+  },
+
+  ERR_ZEPHYR_UNREACHABLE: {
+    id: '001',
+    message: `
+Zephyr cannot be reached: {{ detail }}.
+
+Request: {{ method }} {{ url }}
+
+{{ hint }}
+Service status: https://status.zephyr-cloud.io
+`,
+    kind: 'unreachable',
   },
 
   ERR_NO_WRANGLER: {
@@ -390,9 +397,9 @@ Please check your network connection and try again.
    *
    * @example
    *   {
-   *     "statusCode": 401,
-   *     "timestamp": "2024-08-23T02:21:48.873Z",
-   *     "path": "/v2/builder-packages-api/application-config?application-uid=home-spa.federated_apps.zmzlois"
+   *   "statusCode": 401,
+   *   "timestamp": "2024-08-23T02:21:48.873Z",
+   *   "path": "/v2/builder-packages-api/application-config?application-uid=home-spa.federated_apps.zmzlois"
    *   }
    */
   ERR_NO_RESPONSE_FOR_APP_CONFIG: {
@@ -442,16 +449,30 @@ ZE_CI_TOKEN could not be exchanged for a Zephyr access token.
 Zephyr detected this CI actor:
 - provider: {{ provider }}
 - username: {{ username }}
+- actor type: {{ actorType }}
 - identity source: {{ source }}
 - issuer: {{ issuer }}
 
-Link this CI actor's Git provider account in Zephyr Cloud, then rerun the workflow. Zephyr uses linked Git provider identities to map provider-native CI actor data, such as GitHub actor IDs or GitLab user IDs/emails, to a Zephyr user.
+{{ resolution }}
 
 Also check:
 - ZE_CI_TOKEN is the repository or organization secret created for this Zephyr workspace.
 - The workflow checks out the Git repository with origin and commit history.
 
 {{ details }}
+`,
+    kind: 'build',
+  },
+
+  /**
+   * A permission profile denied a write (ZephyrCloudIO/zephyr-cloud-io#4005): an upload's
+   * deploy, where the version is kept and none of the app's tags or environments moved,
+   * or a deploy or settings change refused with 403 `ENVIRONMENT_DENIED`.
+   */
+  ERR_DEPLOY_DENIED: {
+    id: '038',
+    message: `
+{{ message }}
 `,
     kind: 'build',
   },
@@ -487,6 +508,14 @@ Expected behavior:
 Application UID format: [app_name].[project_name].[org_name]
 Example: "my-remote.my-project.my-org"
 
+`,
+    kind: 'config',
+  },
+
+  ERR_ZEPHYR_CONFIG_NOT_VALID: {
+    id: '002',
+    message: `
+Invalid Zephyr config: {{ message }}
 `,
     kind: 'config',
   },

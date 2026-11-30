@@ -36,6 +36,20 @@ pnpm add --dev zephyr-modernjs-plugin
 bun add --dev zephyr-modernjs-plugin
 ```
 
+## AI Agent Skills (Optional)
+
+The `zephyr-core` Agent Skill teaches AI coding agents how to set up and debug
+this package, with a dedicated
+[Modern.js guide](https://github.com/ZephyrCloudIO/skills/blob/main/skills/zephyr-core/references/integrations/modernjs.md).
+Zephyr does not need it at runtime. Add it to your project with the
+[`skills` CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add ZephyrCloudIO/skills --skill zephyr-core
+```
+
+Add `--skill zephyr-module-federation` if the application uses Module Federation.
+
 ## Usage
 
 Add the plugin to your Modern.js configuration:
@@ -102,6 +116,11 @@ source: {
 ## Bundler Support
 
 The plugin works with both Webpack and Rspack bundlers:
+
+Modern.js can create multiple client/server compiler configurations for one build. The
+plugin coordinates the final configuration array and publishes one snapshot only after
+all compilers finish. Use `withZephyr({ snapshotType: 'ssr', entrypoint:
+'server/index.js' })` when the server role or entrypoint cannot be inferred.
 
 ### With Rspack (Recommended)
 

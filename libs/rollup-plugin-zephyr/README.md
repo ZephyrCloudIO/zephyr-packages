@@ -26,6 +26,20 @@ pnpm add --dev rollup-plugin-zephyr
 bun add --dev rollup-plugin-zephyr
 ```
 
+## AI Agent Skills (Optional)
+
+The `zephyr-core` Agent Skill teaches AI coding agents how to set up and debug
+this package, with a dedicated
+[Rollup guide](https://github.com/ZephyrCloudIO/skills/blob/main/skills/zephyr-core/references/integrations/rollup.md).
+Zephyr does not need it at runtime. Add it to your project with the
+[`skills` CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add ZephyrCloudIO/skills --skill zephyr-core
+```
+
+Add `--skill zephyr-module-federation` if the application uses Module Federation.
+
 ## Usage
 
 Add the plugin to your Rollup configuration:
@@ -83,6 +97,32 @@ export default defineConfig({
   plugins: [zephyrPlugin()],
 });
 ```
+
+### TAP Module Federation metadata
+
+Rollup does not discover independently published TAP containers. For a `tap-app`
+build, pass the SDK-produced config and build-stat records together:
+
+```ts
+import { withZephyr } from 'rollup-plugin-zephyr';
+
+withZephyr({
+  target: 'tap-app',
+  mfConfigs: [
+    { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
+    { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' },
+  ],
+  federation: [
+    { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs', library_type: 'module' },
+    { name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs', library_type: 'module' },
+  ],
+});
+```
+
+Both arrays must be non-empty, have the same containers, and pair each `name` with
+`filename === remote`. The plugin rejects incomplete or mismatched TAP metadata. A
+single valid container also supplies the legacy `mfConfig`; multi-container builds
+retain only the full arrays rather than choosing an arbitrary container.
 
 ## Features
 

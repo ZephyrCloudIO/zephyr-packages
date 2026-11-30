@@ -1,4 +1,8 @@
-import type { ZephyrEngine, ZephyrBuildHooks, ZephyrBuildTarget } from 'zephyr-agent';
+import type {
+  ZephyrEngine,
+  ZephyrBuildHooks,
+  ZephyrBundlerBuildTarget,
+} from 'zephyr-agent';
 import type {
   ModuleFederationPlugin,
   XStats,
@@ -17,7 +21,7 @@ export interface ZephyrRspressPluginOptions {
 /** Internal SSG publication options shared by the Rspress config and build hooks. */
 export interface ZephyrRspressSSGOptions {
   hooks?: ZephyrBuildHooks;
-  target?: ZephyrBuildTarget;
+  target?: ZephyrBundlerBuildTarget;
   mfConfig?: ModuleFederationPlugin[] | ModuleFederationPlugin;
 }
 
@@ -42,6 +46,7 @@ export interface BuilderConfigWithPlugins {
  * stricter types like RsbuildConfig that don't have index signatures.
  */
 export interface RspressUserConfig {
+  plugins?: unknown[];
   ssg?: SSGConfig;
   root?: string;
   outDir?: string;
@@ -65,7 +70,8 @@ export interface RspressPlugin<TConfig extends RspressUserConfig = RspressUserCo
     },
     isProd: boolean
   ) => TConfig | Promise<TConfig>;
-  afterBuild?: () => void | Promise<void>;
+  beforeBuild?: (config?: TConfig, isProd?: boolean) => void | Promise<void>;
+  afterBuild?: (config?: TConfig, isProd?: boolean) => void | Promise<void>;
 }
 
 export interface StatsAsset {

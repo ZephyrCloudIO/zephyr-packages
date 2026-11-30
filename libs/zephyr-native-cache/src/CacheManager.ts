@@ -10,7 +10,13 @@ import type {
   ManifestRelease,
   MFECacheConfig,
   NativeCacheFailureReason,
+  ZephyrVersionInfo,
 } from './types';
+import {
+  fetchVersionInfo,
+  toVersionedBundleUrl,
+  VERSION_INFO_TIMEOUT_MS,
+} from './version-info';
 
 interface GenerationArtifact {
   bundleUrl: string;
@@ -19,6 +25,8 @@ interface GenerationArtifact {
   kind: ManifestArtifact['kind'];
   downloadedAt: number;
   lastUsedAt: number;
+  /** A Zephyr version that serves exactly these bytes (see `BundleMetadata.version`). */
+  version?: ZephyrVersionInfo;
 }
 
 interface Generation {
@@ -102,7 +110,14 @@ export class CacheManager {
     this.initialized = true;
   }
 
-  async stageGeneration(release: ManifestRelease): Promise<ManifestOutcome> {
+  /**
+   * `versionInfoTimeoutMs` bounds each artifact's Zephyr version lookup, which delays its
+   * download; cold loads pass a short timeout so first launch doesn't stall.
+   */
+  async stageGeneration(
+    release: ManifestRelease,
+    options: { versionInfoTimeoutMs?: number } = {}
+  ): Promise<ManifestOutcome> {
     this.assertInitialized();
     if (release.artifacts.length === 0) {
       return this.failedManifest(release, 'missing-hash', []);
@@ -176,16 +191,13 @@ export class CacheManager {
       for (const artifact of artifacts) {
         const artifactId = await NativeMFECache!.sha256String(artifact.bundleUrl);
         const filePath = `${stageRoot}/${artifactId}.bundle`;
-        const downloaded = await NativeMFECache!.downloadFile(
+        const version = await this.downloadArtifact(
           artifact.requestUrl,
-          filePath
+          artifact.bundleUrl,
+          filePath,
+          artifact.expectedHash,
+          options.versionInfoTimeoutMs
         );
-        if (downloaded.sha256.toLowerCase() !== artifact.expectedHash) {
-          throw Object.assign(new Error('Downloaded bundle integrity check failed'), {
-            code: 'HASH_MISMATCH',
-            bundleUrl: artifact.bundleUrl,
-          });
-        }
         const storedHash = (await NativeMFECache!.sha256File(filePath)).toLowerCase();
         if (storedHash !== artifact.expectedHash) {
           throw Object.assign(new Error('Staged bundle integrity check failed'), {
@@ -201,6 +213,7 @@ export class CacheManager {
           kind: artifact.kind,
           downloadedAt: now,
           lastUsedAt: now,
+          version,
         });
       }
 
@@ -564,20 +577,77 @@ export class CacheManager {
     await this.deletePath(`${this.bundleDir}/generations`);
   }
 
+  /**
+   * Relabel active artifacts whose bytes a newer Zephyr version also serves. A publish
+   * that leaves an artifact's bytes unchanged stages nothing, so without this the
+   * artifact would keep naming the version it was first downloaded from.
+   *
+   * `release` is what `manifestUrl` currently lists. Only active artifacts with the
+   * listed hash are considered. The new version is taken only when that version's own
+   * (immutable) manifest lists the same hash for the artifact, so a publish landing
+   * between the two requests can't mislabel the file. Returns the relabeled metadata.
+   */
+  async refreshVersions(
+    manifestUrl: string,
+    release: ManifestRelease,
+    extractRelease: (manifest: unknown, manifestUrl: string) => ManifestRelease
+  ): Promise<BundleMetadata[]> {
+    this.assertInitialized();
+    const active = this.state.active[release.manifestId];
+    if (!active) return [];
+    const listed = this.artifactHashes(release);
+    const unchanged = active.artifacts.filter(
+      (artifact) => listed.get(artifact.bundleUrl) === artifact.bundleHash
+    );
+    if (!unchanged.length) return [];
+
+    const version = await fetchVersionInfo(manifestUrl);
+    if (!version) return [];
+    const stale = unchanged.filter(
+      (artifact) => artifact.version?.snapshotId !== version.snapshotId
+    );
+    const versionedManifestUrl =
+      stale.length && toVersionedBundleUrl(manifestUrl, version.versionUrl);
+    if (!versionedManifestUrl) return [];
+
+    let verified: Map<string, string | null>;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), VERSION_INFO_TIMEOUT_MS);
+    try {
+      const response = await fetch(versionedManifestUrl, { signal: controller.signal });
+      if (!response.ok) return [];
+      // Keyed like `release`: bundle URLs resolve against the environment manifest URL.
+      verified = this.artifactHashes(extractRelease(await response.json(), manifestUrl));
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const relabeled = new Set(
+      stale
+        .filter((artifact) => verified.get(artifact.bundleUrl) === artifact.bundleHash)
+        .map((artifact) => artifact.bundleUrl)
+    );
+    if (!relabeled.size) return [];
+    const generation: Generation = {
+      ...active,
+      artifacts: active.artifacts.map((artifact) =>
+        relabeled.has(artifact.bundleUrl) ? { ...artifact, version } : artifact
+      ),
+    };
+    const next = this.copyState();
+    next.active[release.manifestId] = generation;
+    await this.persistState(next);
+    this.state = next;
+    return this.generationMetadata(generation).filter((meta) =>
+      relabeled.has(meta.bundleUrl)
+    );
+  }
+
   getAllMetadata(): BundleMetadata[] {
     return Object.values(this.state.active).flatMap((generation) =>
-      generation.artifacts.map((artifact) => ({
-        remoteName: generation.remoteName,
-        bundleHash: artifact.bundleHash,
-        buildVersion: generation.generationId,
-        filePath: artifact.filePath,
-        bundleUrl: artifact.bundleUrl,
-        downloadedAt: artifact.downloadedAt,
-        lastUsedAt: artifact.lastUsedAt,
-        status: 'active' as const,
-        retryCount: 0,
-        lastRetryAt: null,
-      }))
+      this.generationMetadata(generation)
     );
   }
 
@@ -612,7 +682,7 @@ export class CacheManager {
   async saveBundleToCache(
     remoteName: string,
     filePath: string,
-    metadata: { bundleUrl: string; bundleHash?: string; buildVersion?: string }
+    metadata: { bundleUrl: string; bundleHash?: string; version?: ZephyrVersionInfo }
   ): Promise<BundleMetadata> {
     this.assertInitialized();
     const hash = normalizeSha256(metadata.bundleHash);
@@ -628,7 +698,7 @@ export class CacheManager {
     const generation: Generation = {
       manifestId: release.manifestId,
       remoteName,
-      generationId: metadata.buildVersion ?? hash,
+      generationId: hash,
       rootPath: filePath.slice(0, filePath.lastIndexOf('/')),
       createdAt: Date.now(),
       artifacts: [
@@ -639,6 +709,7 @@ export class CacheManager {
           kind: 'container',
           downloadedAt: Date.now(),
           lastUsedAt: Date.now(),
+          version: metadata.version,
         },
       ],
     };
@@ -732,6 +803,66 @@ export class CacheManager {
           .sort((a, b) => a.bundleUrl.localeCompare(b.bundleUrl))
       )
     );
+  }
+
+  private generationMetadata(generation: Generation): BundleMetadata[] {
+    return generation.artifacts.map((artifact) => ({
+      remoteName: generation.remoteName,
+      bundleHash: artifact.bundleHash,
+      version: artifact.version,
+      filePath: artifact.filePath,
+      bundleUrl: artifact.bundleUrl,
+      downloadedAt: artifact.downloadedAt,
+      lastUsedAt: artifact.lastUsedAt,
+      status: 'active' as const,
+      retryCount: 0,
+      lastRetryAt: null,
+    }));
+  }
+
+  private artifactHashes(release: ManifestRelease): Map<string, string | null> {
+    return new Map(
+      release.artifacts.map((artifact) => [
+        getBundleCacheKey(artifact.bundleUrl),
+        normalizeSha256(artifact.expectedHash),
+      ])
+    );
+  }
+
+  /**
+   * Download `requestUrl` to `filePath` and verify it against `expectedHash`. The bytes
+   * are fetched from the Zephyr version the URL's host currently serves (its immutable
+   * version URL) when the edge reports one, so the returned version provably describes
+   * the file. Falls back to `requestUrl` itself, without a version, when the version
+   * lookup or the versioned download fails or doesn't match. Throws `HASH_MISMATCH` when
+   * nothing matched.
+   */
+  private async downloadArtifact(
+    requestUrl: string,
+    bundleUrl: string,
+    filePath: string,
+    expectedHash: string,
+    versionInfoTimeoutMs: number | undefined
+  ): Promise<ZephyrVersionInfo | undefined> {
+    const version = await fetchVersionInfo(requestUrl, versionInfoTimeoutMs);
+    const versionedUrl = version && toVersionedBundleUrl(requestUrl, version.versionUrl);
+    if (versionedUrl) {
+      try {
+        const { sha256 } = await NativeMFECache!.downloadFile(versionedUrl, filePath);
+        if (sha256.toLowerCase() === expectedHash) return version;
+      } catch {
+        // Fall back to the environment URL below.
+      }
+      await this.deletePath(filePath);
+    }
+    const downloaded = await NativeMFECache!.downloadFile(requestUrl, filePath);
+    if (downloaded.sha256.toLowerCase() !== expectedHash) {
+      throw Object.assign(new Error('Downloaded bundle integrity check failed'), {
+        code: 'HASH_MISMATCH',
+        bundleUrl,
+      });
+    }
+    return undefined;
   }
 
   private findInvalidArtifact(release: ManifestRelease): ArtifactOutcome | null {
@@ -927,7 +1058,8 @@ export class CacheManager {
           artifact.filePath.startsWith(`${generation.rootPath}/`) &&
           ['container', 'exposed', 'shared'].includes(artifact.kind) &&
           typeof artifact.downloadedAt === 'number' &&
-          typeof artifact.lastUsedAt === 'number'
+          typeof artifact.lastUsedAt === 'number' &&
+          this.validVersion(artifact.version)
       ) &&
       ((generation.manifestUrl === undefined && generation.manifestJson === undefined) ||
         (typeof generation.manifestUrl === 'string' &&
@@ -943,6 +1075,17 @@ export class CacheManager {
       value !== '.' &&
       !value.startsWith('/') &&
       !value.split('/').includes('..')
+    );
+  }
+
+  private validVersion(value: unknown): value is ZephyrVersionInfo | undefined {
+    if (value === undefined) return true;
+    if (!value || typeof value !== 'object') return false;
+    const version = value as Partial<ZephyrVersionInfo>;
+    return (
+      typeof version.snapshotId === 'string' &&
+      typeof version.versionUrl === 'string' &&
+      (version.publishedAt === undefined || typeof version.publishedAt === 'number')
     );
   }
 

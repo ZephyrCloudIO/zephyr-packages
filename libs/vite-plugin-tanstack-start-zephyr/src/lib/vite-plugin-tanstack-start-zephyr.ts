@@ -7,10 +7,11 @@ import type { OutputAsset, OutputChunk } from 'rollup';
 import * as path from 'path';
 import {
   ApplicationContext,
-  assertZephyrBuildTarget,
+  assertZephyrBundlerBuildTarget,
+  isZephyrDisabled,
   ZephyrEngine,
   type ZephyrEngineOptions,
-  type ZephyrBuildTarget,
+  type ZephyrBundlerBuildTarget,
   type ZephyrLegacyModuleFederationConfig,
   type ZephyrModuleFederationBuildMetadata,
   type ZephyrModuleFederationConfig,
@@ -22,6 +23,7 @@ import {
   handleGlobalError,
 } from 'zephyr-agent';
 import { loadTanStackOutput } from './internal/extract/load-tanstack-output';
+import { zephyrDisabledPlugin } from './internal/zephyr-disabled-plugin';
 
 /** Extract buffer from Rollup output */
 function extractBuffer(item: OutputAsset | OutputChunk): Buffer {
@@ -60,7 +62,7 @@ function getAssetType(item: { fileName?: string; name?: string }): string {
  */
 export interface TanStackStartZephyrOptions {
   /** Zephyr artifact family, including `tap-app` for TAP packages. */
-  target?: ZephyrBuildTarget;
+  target?: ZephyrBundlerBuildTarget;
   /** Every independently published Module Federation container. */
   mfConfigs?: ZephyrModuleFederationConfig[];
   /** Build-stat metadata paired with `mfConfigs`. */
@@ -240,9 +242,14 @@ function getLegacyModuleFederationConfig(
  */
 export function withZephyr(options: TanStackStartZephyrOptions = {}): Plugin {
   if (options.target !== undefined) {
-    assertZephyrBuildTarget(options.target, 'withZephyr({ target })');
+    assertZephyrBundlerBuildTarget(options.target, 'withZephyr({ target })');
   }
   assertTapFederationMetadata(options);
+
+  // Skip mode: TanStack Start builds as it is. No engine, token, git information or request.
+  if (isZephyrDisabled()) {
+    return zephyrDisabledPlugin('vite-plugin-tanstack-start-zephyr');
+  }
 
   const { zephyr_engine_defer, zephyr_defer_create } = ZephyrEngine.defer_create();
   const snapshotType = resolveSnapshotType(options);
@@ -338,7 +345,7 @@ export function withZephyr(options: TanStackStartZephyrOptions = {}): Plugin {
               });
             },
             finish: () => zephyr_engine.build_finished(),
-            onFailure: () => zephyr_engine.build_failed(),
+            onFailure: (_identity, error) => void zephyr_engine.build_failed(error),
           });
 
           const outputParticipant = uniqueParticipant(
@@ -388,7 +395,7 @@ export function withZephyr(options: TanStackStartZephyrOptions = {}): Plugin {
           if (engineCreated) {
             try {
               const zephyr_engine = await zephyr_engine_defer;
-              zephyr_engine.build_failed();
+              await zephyr_engine.build_failed(error);
             } catch {
               // Engine initialization failed before any reusable build state existed.
             }

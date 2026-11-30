@@ -87,6 +87,8 @@ describe('CacheManager generation transactions', () => {
     testState.files.clear();
     testState.hashes.clear();
     testState.downloads.clear();
+    // Not a Zephyr host unless a test says otherwise.
+    globalThis.fetch = rs.fn(async () => new Response('not found', { status: 404 }));
   });
 
   it('rejects a release with a missing hash before downloading', async () => {
@@ -258,6 +260,7 @@ describe('BundleCacheLayer fail-closed loading', () => {
     testState.files.clear();
     testState.hashes.clear();
     testState.downloads.clear();
+    globalThis.fetch = rs.fn(async () => new Response('not found', { status: 404 }));
     delete (globalThis as typeof globalThis & { __mfeTestValue?: string }).__mfeTestValue;
   });
 
@@ -727,5 +730,228 @@ describe('BundleCacheLayer fail-closed loading', () => {
     expect(
       Array.from(testState.files.keys()).some((path) => path.includes('/staging/'))
     ).toBe(false);
+  });
+});
+
+describe('CacheManager Zephyr version of staged artifacts', () => {
+  const bundleUrl =
+    'https://demo-host-acme-ze.zephyrcloud.app/exposed/App.bundle?platform=ios';
+  const versionedUrl =
+    'https://alice-12-host-acme-ze.zephyrcloud.app/exposed/App.bundle?platform=ios';
+  const versionInfo = {
+    snapshot_id: 'alice-12.host.repo.acme',
+    version_url: 'alice-12-host-acme-ze.zephyrcloud.app',
+    published_at: 1700000000000,
+  };
+  const appRelease: ManifestRelease = {
+    manifestId: 'remote',
+    remoteName: 'remote',
+    artifacts: [{ bundleUrl, expectedHash: HASH_A, kind: 'exposed' }],
+  };
+
+  beforeEach(() => {
+    rs.clearAllMocks();
+    testState.files.clear();
+    testState.hashes.clear();
+    testState.downloads.clear();
+    globalThis.fetch = rs.fn(async () => Response.json(versionInfo));
+  });
+
+  async function activate(manager: CacheManager) {
+    return (await manager.stageGeneration(appRelease)).status === 'staged'
+      ? (await manager.activateStagedGeneration('remote')).status
+      : 'not-staged';
+  }
+
+  async function activeVersion(manager: CacheManager) {
+    return (await manager.getCachedBundle(bundleUrl))?.metadata.version;
+  }
+
+  it('downloads from the immutable version URL and records that version', async () => {
+    testState.downloads.set(versionedUrl, { source: 'app', hash: HASH_A });
+    const manager = new CacheManager();
+    await manager.initialize();
+
+    expect(await activate(manager)).toBe('activated');
+
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'https://demo-host-acme-ze.zephyrcloud.app/__get_version_info__',
+      expect.anything()
+    );
+    expect(nativeCache.downloadFile).toHaveBeenCalledTimes(1);
+    expect(nativeCache.downloadFile).toHaveBeenCalledWith(
+      versionedUrl,
+      expect.stringContaining('/staging/')
+    );
+    const expected = {
+      snapshotId: 'alice-12.host.repo.acme',
+      versionUrl: 'alice-12-host-acme-ze.zephyrcloud.app',
+      publishedAt: 1700000000000,
+    };
+    expect(await activeVersion(manager)).toEqual(expected);
+
+    const restarted = new CacheManager();
+    await restarted.initialize();
+    expect(await activeVersion(restarted)).toEqual(expected);
+  });
+
+  it('falls back to the environment URL without a version when the versioned bytes differ', async () => {
+    // The environment moved to a newer version after the manifest was read.
+    testState.downloads.set(versionedUrl, { source: 'newer', hash: HASH_B });
+    testState.downloads.set(bundleUrl, { source: 'app', hash: HASH_A });
+    const manager = new CacheManager();
+    await manager.initialize();
+
+    expect(await activate(manager)).toBe('activated');
+
+    expect(nativeCache.downloadFile.mock.calls.map(([url]) => url)).toEqual([
+      versionedUrl,
+      bundleUrl,
+    ]);
+    expect(await activeVersion(manager)).toBeUndefined();
+  });
+
+  it('fails the generation when neither URL serves the expected bytes', async () => {
+    testState.downloads.set(versionedUrl, { source: 'newer', hash: HASH_B });
+    testState.downloads.set(bundleUrl, { source: 'newer', hash: HASH_B });
+    const manager = new CacheManager();
+    await manager.initialize();
+
+    const outcome = await manager.stageGeneration(appRelease);
+
+    expect(outcome.status).toBe('failed');
+    expect(outcome.reason).toBe('hash-mismatch');
+    expect(manager.getAllMetadata()).toEqual([]);
+  });
+
+  it('records no version when the host has no version info', async () => {
+    globalThis.fetch = rs.fn(async () => new Response('not found', { status: 404 }));
+    testState.downloads.set(bundleUrl, { source: 'app', hash: HASH_A });
+    const manager = new CacheManager();
+    await manager.initialize();
+
+    expect(await activate(manager)).toBe('activated');
+
+    expect(nativeCache.downloadFile).toHaveBeenCalledTimes(1);
+    expect(nativeCache.downloadFile).toHaveBeenCalledWith(
+      bundleUrl,
+      expect.stringContaining('/staging/')
+    );
+    expect(await activeVersion(manager)).toBeUndefined();
+  });
+});
+
+describe('CacheManager version refresh for unchanged artifacts', () => {
+  const manifestUrl = 'https://demo-host-acme-ze.zephyrcloud.app/mf-manifest.json';
+  const bundleUrl = 'https://demo-host-acme-ze.zephyrcloud.app/exposed/App.bundle';
+  const v12 = {
+    snapshot_id: 'alice-12.host.repo.acme',
+    version_url: 'alice-12-host-acme-ze.zephyrcloud.app',
+    published_at: 1700000000000,
+  };
+  const v13 = {
+    snapshot_id: 'alice-13.host.repo.acme',
+    version_url: 'alice-13-host-acme-ze.zephyrcloud.app',
+    published_at: 1700000100000,
+  };
+  // Test manifests list their artifact hashes by path.
+  const extractRelease = (manifest: unknown, url: string): ManifestRelease => {
+    const base = url.replace(/\/[^/]*$/, '');
+    const { hashes } = manifest as { hashes: Record<string, string> };
+    return {
+      manifestId: 'remote',
+      remoteName: 'remote',
+      artifacts: Object.entries(hashes).map(([path, hash]) => ({
+        bundleUrl: `${base}/${path}`,
+        expectedHash: hash,
+        kind: 'exposed' as const,
+      })),
+    };
+  };
+  const appRelease = extractRelease(
+    { hashes: { 'exposed/App.bundle': HASH_A } },
+    manifestUrl
+  );
+  let current = v12;
+  let versionedManifests: Record<string, Record<string, string>> = {};
+
+  beforeEach(() => {
+    rs.clearAllMocks();
+    testState.files.clear();
+    testState.hashes.clear();
+    testState.downloads.clear();
+    testState.downloads.set(
+      'https://alice-12-host-acme-ze.zephyrcloud.app/exposed/App.bundle',
+      { source: 'app', hash: HASH_A }
+    );
+    current = v12;
+    versionedManifests = {};
+    globalThis.fetch = rs.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/__get_version_info__')) return Response.json(current);
+      const hashes = versionedManifests[url];
+      return hashes
+        ? Response.json({ hashes })
+        : new Response('not found', { status: 404 });
+    });
+  });
+
+  async function activeAtV12() {
+    const manager = new CacheManager();
+    await manager.initialize();
+    await manager.stageGeneration(appRelease);
+    await manager.activateStagedGeneration('remote');
+    expect((await manager.getCachedBundle(bundleUrl))?.metadata.version?.snapshotId).toBe(
+      'alice-12.host.repo.acme'
+    );
+    nativeCache.downloadFile.mockClear();
+    return manager;
+  }
+
+  it('relabels an artifact a newer version serves byte-for-byte, without downloading it', async () => {
+    const manager = await activeAtV12();
+    current = v13;
+    versionedManifests['https://alice-13-host-acme-ze.zephyrcloud.app/mf-manifest.json'] =
+      { 'exposed/App.bundle': HASH_A };
+
+    expect((await manager.stageGeneration(appRelease)).status).toBe('unchanged');
+    const relabeled = await manager.refreshVersions(
+      manifestUrl,
+      appRelease,
+      extractRelease
+    );
+
+    expect(relabeled).toHaveLength(1);
+    expect(nativeCache.downloadFile).not.toHaveBeenCalled();
+    expect((await manager.getCachedBundle(bundleUrl))?.metadata.version).toEqual({
+      snapshotId: 'alice-13.host.repo.acme',
+      versionUrl: 'alice-13-host-acme-ze.zephyrcloud.app',
+      publishedAt: 1700000100000,
+    });
+    const restarted = new CacheManager();
+    await restarted.initialize();
+    expect(
+      (await restarted.getCachedBundle(bundleUrl))?.metadata.version?.snapshotId
+    ).toBe('alice-13.host.repo.acme');
+  });
+
+  it("keeps the old version when the new version's manifest lists different bytes", async () => {
+    // The environment moved to v13 after the update check read the manifest, and v13
+    // changed this artifact: the active file is not v13's.
+    const manager = await activeAtV12();
+    current = v13;
+    versionedManifests['https://alice-13-host-acme-ze.zephyrcloud.app/mf-manifest.json'] =
+      { 'exposed/App.bundle': HASH_B };
+
+    const relabeled = await manager.refreshVersions(
+      manifestUrl,
+      appRelease,
+      extractRelease
+    );
+
+    expect(relabeled).toEqual([]);
+    expect((await manager.getCachedBundle(bundleUrl))?.metadata.version?.snapshotId).toBe(
+      'alice-12.host.repo.acme'
+    );
   });
 });

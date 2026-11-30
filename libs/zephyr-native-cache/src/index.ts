@@ -37,6 +37,7 @@ export type {
   ManifestRelease,
   NativeCacheFailureReason,
   UpdatePolicy,
+  ZephyrVersionInfo,
 } from './types';
 export { CacheEvents } from './events';
 export type {

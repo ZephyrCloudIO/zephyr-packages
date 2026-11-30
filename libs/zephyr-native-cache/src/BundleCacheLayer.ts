@@ -17,7 +17,9 @@ import type {
   MFECacheConfig,
   NativeCacheFailureReason,
   UpdatePolicy,
+  ZephyrVersionInfo,
 } from './types';
+import { COLD_LOAD_VERSION_INFO_TIMEOUT_MS } from './version-info';
 
 interface ManifestSource {
   release: ManifestRelease;
@@ -35,6 +37,10 @@ export class BundleCacheLayer {
   private inflightLoads = new Map<string, Promise<BundleLoadResult>>();
   private operationTail: Promise<void> = Promise.resolve();
   private runtimePoisoned = false;
+
+  // Bundles evaluated in this JS session: canonical bundle URL → hash. Only these can be
+  // "updated"; prefetching a never-loaded bundle is not an update.
+  private loadedHashes = new Map<string, string>();
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private isCheckingUpdates = false;
@@ -187,27 +193,44 @@ export class BundleCacheLayer {
             checked += release.artifacts.length;
             const outcome = await this.cacheManager!.stageGeneration(release);
             outcomes.push(outcome);
+
+            // Artifacts whose bytes didn't change may now belong to a newer version.
+            // Relabeling only touches metadata, so its failure leaves the outcome intact.
+            this.applyRefreshedVersions(
+              await this.cacheManager!.refreshVersions(
+                manifestUrl,
+                release,
+                source.extractRelease
+              ).catch(() => [])
+            );
             if (outcome.status !== 'staged') continue;
 
-            updated += release.artifacts.length;
-            if (!this.status.pendingUpdates.includes(release.remoteName)) {
-              this.status.pendingUpdates = [
-                ...this.status.pendingUpdates,
-                release.remoteName,
-              ];
-              this.notifyStatusChange();
-            }
             for (const artifact of release.artifacts) {
+              // A staged generation only holds artifacts with valid hashes.
+              const newHash = normalizeSha256(artifact.expectedHash)!;
+              const loadedHash = this.loadedHashes.get(
+                getBundleCacheKey(artifact.bundleUrl)
+              );
+              if (loadedHash === undefined || loadedHash === newHash) continue;
+
+              updated++;
               this.events.emitUpdateAvailable(
                 artifact.bundleUrl,
                 release.remoteName,
-                undefined,
-                artifact.expectedHash ?? ''
+                loadedHash,
+                newHash
               );
+              if (!this.status.pendingUpdates.includes(release.remoteName)) {
+                this.status.pendingUpdates = [
+                  ...this.status.pendingUpdates,
+                  release.remoteName,
+                ];
+                this.notifyStatusChange();
+              }
               this.events.emitUpdateDownloaded(
                 artifact.bundleUrl,
                 release.remoteName,
-                artifact.expectedHash ?? ''
+                newHash
               );
             }
           } catch (error) {
@@ -427,7 +450,9 @@ export class BundleCacheLayer {
       }
     }
 
-    const staged = await this.cacheManager!.stageGeneration(release);
+    const staged = await this.cacheManager!.stageGeneration(release, {
+      versionInfoTimeoutMs: COLD_LOAD_VERSION_INFO_TIMEOUT_MS,
+    });
     if (staged.status === 'failed') {
       if (active) {
         try {
@@ -545,7 +570,8 @@ export class BundleCacheLayer {
       bundleUrl,
       this.inferRemoteName(bundleUrl),
       'downloaded',
-      expectedHash!
+      expectedHash!,
+      candidate.artifact.version
     );
     return { status: 'downloaded', outcome };
   }
@@ -567,7 +593,8 @@ export class BundleCacheLayer {
       bundleUrl,
       this.inferRemoteName(bundleUrl),
       'cache-hit',
-      verified.artifact.bundleHash
+      verified.artifact.bundleHash,
+      verified.artifact.version
     );
     return { status: 'cache-hit', outcome };
   }
@@ -681,15 +708,18 @@ export class BundleCacheLayer {
     bundleUrl: string,
     remoteName: string,
     status: 'cache-hit' | 'downloaded' | 'skipped',
-    hash: string | undefined
+    hash: string | undefined,
+    version: ZephyrVersionInfo | undefined
   ): void {
     this.status.remotes[remoteName] = {
       remoteName,
       bundleUrl,
       status,
       hash,
+      version,
       loadedAt: Date.now(),
     };
+    if (hash) this.loadedHashes.set(getBundleCacheKey(bundleUrl), hash);
     if (status === 'cache-hit' || status === 'downloaded') {
       this.status.pendingUpdates = this.status.pendingUpdates.filter(
         (name) => name !== remoteName
@@ -697,6 +727,26 @@ export class BundleCacheLayer {
     }
     this.notifyStatusChange();
     this.events.emitBundleLoad(bundleUrl, remoteName, status, hash);
+  }
+
+  /**
+   * Relabeled artifacts run the same bytes as before, so loaded entries with those bytes
+   * take the new version right away.
+   */
+  private applyRefreshedVersions(relabeled: BundleMetadata[]): void {
+    let changed = false;
+    for (const meta of relabeled) {
+      for (const entry of Object.values(this.status.remotes)) {
+        if (
+          entry.hash === meta.bundleHash &&
+          getBundleCacheKey(entry.bundleUrl) === meta.bundleUrl
+        ) {
+          entry.version = meta.version;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.notifyStatusChange();
   }
 
   private applyDownloadedUpdates(): boolean {

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import nodePersist from 'node-persist';
 import { getSecretToken } from './secret-token';
-import { setPrivateItem, storage } from './storage';
+import { getItem, removeItem, setPrivateItem, storage } from './storage';
 import { StorageKeys } from './storage-keys';
 import { withStorageLock, type StorageLockOptions } from './storage-lock';
 import { makeRequest } from '../http/http-request';
@@ -76,7 +75,7 @@ export async function getToken(git_config?: ZeGitInfo): Promise<string | undefin
     'auth-token',
     async () => {
       await storage;
-      return nodePersist.getItem(StorageKeys.ze_auth_token);
+      return getItem<string>(StorageKeys.ze_auth_token);
     },
     TOKEN_LOCK
   );
@@ -92,14 +91,34 @@ export async function getToken(git_config?: ZeGitInfo): Promise<string | undefin
   return undefined;
 }
 
+export type PreflightCredentials =
+  | { source: 'ZE_SECRET_TOKEN' | 'login'; token: string }
+  | { source: 'exchange' | 'none'; token?: undefined };
+
+/**
+ * Finds the credential a build would send, without changing anything. It reads
+ * `ZE_SECRET_TOKEN` or the stored login. The CI and server tokens need an exchange with
+ * Zephyr that stores its result, so they are reported as `exchange` and not used.
+ */
+export async function resolvePreflightCredentials(): Promise<PreflightCredentials> {
+  const tokenFromEnv = getSecretToken();
+  if (tokenFromEnv) return { source: 'ZE_SECRET_TOKEN', token: tokenFromEnv };
+
+  if (getCiToken() || getServerToken()) return { source: 'exchange' };
+
+  await storage;
+  const stored = await getItem<string>(StorageKeys.ze_auth_token);
+  return stored ? { source: 'login', token: stored } : { source: 'none' };
+}
+
 export async function removeToken(expectedToken?: string): Promise<void> {
   await withStorageLock(
     'auth-token',
     async () => {
       await storage;
-      const storedToken: unknown = await nodePersist.getItem(StorageKeys.ze_auth_token);
+      const storedToken: unknown = await getItem(StorageKeys.ze_auth_token);
       if (expectedToken === undefined || storedToken === expectedToken) {
-        await nodePersist.removeItem(StorageKeys.ze_auth_token);
+        await removeItem(StorageKeys.ze_auth_token);
       }
     },
     TOKEN_LOCK
@@ -115,12 +134,12 @@ export async function cleanTokens(rejectedToken?: string): Promise<void> {
         getCiTokenLockName(cacheKey),
         async () => {
           await storage;
-          const cached: unknown = await nodePersist.getItem(cacheKey);
+          const cached: unknown = await getItem(cacheKey);
           if (
             rejectedToken === undefined ||
             (isStoredCiAccessToken(cached) && cached.accessToken === rejectedToken)
           ) {
-            await nodePersist.removeItem(cacheKey);
+            await removeItem(cacheKey);
           }
         },
         TOKEN_LOCK
@@ -174,7 +193,7 @@ async function getTokenFromCiToken(
     getCiTokenLockName(cacheKey),
     async () => {
       await storage;
-      const cached: unknown = await nodePersist.getItem(cacheKey);
+      const cached: unknown = await getItem(cacheKey);
       if (isReusableCiAccessToken(cached, scope)) {
         return cached.accessToken;
       }
@@ -198,7 +217,7 @@ async function getTokenFromCiToken(
       );
 
       if (!ok) {
-        await nodePersist.removeItem(cacheKey);
+        await removeItem(cacheKey);
         throwCiTokenAuthError(identity, cause);
       }
 
@@ -207,7 +226,7 @@ async function getTokenFromCiToken(
         !accessToken ||
         !isTokenStillValid(accessToken, TOKEN_EXPIRY.SHORT_VALIDITY_CHECK_SEC)
       ) {
-        await nodePersist.removeItem(cacheKey);
+        await removeItem(cacheKey);
         throwCiTokenAuthError(
           identity,
           new Error('CI token exchange returned an invalid or expiring access token')
@@ -286,10 +305,19 @@ function throwCiTokenAuthError(
     source: identity?.source ?? 'unknown',
     issuer: identity?.issuer ?? 'unknown',
     actorType: identity?.providerActorType ?? 'unknown',
-    resolution:
-      identity?.providerActorType === 'bot'
-        ? 'This bot is authorized by the CI token creator. Check that the token creator is still an active member of the Zephyr organization.'
-        : "Link this CI actor's Git provider account in Zephyr Cloud, then rerun the workflow. Zephyr uses linked Git provider identities to map provider-native CI actor data, such as GitHub actor IDs or GitLab user IDs/emails, to a Zephyr user.",
+    resolution: getCiTokenAuthResolution(identity),
     details,
   });
+}
+
+function getCiTokenAuthResolution(identity: CiTokenIdentity | undefined): string {
+  if (identity?.providerActorType === 'bot') {
+    return 'This bot is authorized by the CI token creator. Check that the token creator is still an active member of the Zephyr organization.';
+  }
+
+  if (identity?.provider === 'eas') {
+    return `Zephyr maps EAS builds to a user by the built commit's author or committer email (detected: ${identity.emails?.join(', ') || 'none'}). Make sure one of them belongs to an active Zephyr organization member, then rerun the build.`;
+  }
+
+  return "Link this CI actor's Git provider account in Zephyr Cloud, then rerun the workflow. Zephyr uses linked Git provider identities to map provider-native CI actor data, such as GitHub actor IDs or GitLab user IDs/emails, to a Zephyr user.";
 }

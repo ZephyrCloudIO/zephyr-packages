@@ -1,12 +1,24 @@
+// BDD description (unit tests are generated from this description):
+//
+//   Scenario: the plugin guards its public `target` option
+//     Given an untyped caller passes an unsupported target such as "desktop"
+//     Then the plugin throws before doing any work
+//
+//   Scenario: the plugin rejects the worker target
+//     Given a caller passes target "worker"
+//     Then the plugin throws a TypeError that points to ze-cli
+//     And the "worker" literal is a compile-time error for typed callers
+//
+//   Scenario: existing targets keep working
+//     Given a caller passes target "web" or "tap-app"
+//     Then the target guard does not throw
+//
+// The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
 import { beforeEach, describe, expect, it, rs } from '@rstest/core';
+import type * as ZephyrAgent from 'zephyr-agent';
 import * as path from 'node:path';
 
 const mocks = rs.hoisted(() => ({
-  assertZephyrBuildTarget: rs.fn((value: unknown, optionName = 'target') => {
-    if (!['web', 'ios', 'android', 'tap-app'].includes(value as string)) {
-      throw new TypeError(`${optionName} must be one of web, ios, android, tap-app`);
-    }
-  }),
   deferCreate: rs.fn(),
   zephyrDeferCreate: rs.fn(),
   buildAssetsMap: rs.fn(),
@@ -14,6 +26,7 @@ const mocks = rs.hoisted(() => ({
   detectEntrypointFromAssets: rs.fn(),
   injectRscAssetsManifest: rs.fn(),
   resolveVinextEntrypoint: rs.fn(),
+  resolveVinextOutputMounts: rs.fn(),
   completeParticipant: rs.fn(),
   contribute: rs.fn(),
   completePostprocess: rs.fn(),
@@ -57,11 +70,14 @@ rs.mock('zephyr-agent', () => {
         };
       }
     },
-    assertZephyrBuildTarget: mocks.assertZephyrBuildTarget,
+    assertZephyrBundlerBuildTarget: (
+      rs.requireActual('zephyr-agent') as typeof ZephyrAgent
+    ).assertZephyrBundlerBuildTarget,
     buildAssetsMap: mocks.buildAssetsMap,
     handleGlobalError: rs.fn(),
     zeBuildDashData: mocks.zeBuildDashData,
     ZeErrors: { ERR_DEPLOY_LOCAL_BUILD: 'ERR_DEPLOY_LOCAL_BUILD' },
+    isZephyrDisabled: () => false,
     ZephyrEngine: { defer_create: mocks.deferCreate },
     ZephyrError: MockZephyrError,
     ze_log: { upload: rs.fn() },
@@ -73,6 +89,7 @@ rs.mock('./internal/vinext-output', () => ({
   detectEntrypointFromAssets: mocks.detectEntrypointFromAssets,
   injectRscAssetsManifest: mocks.injectRscAssetsManifest,
   resolveVinextEntrypoint: mocks.resolveVinextEntrypoint,
+  resolveVinextOutputMounts: mocks.resolveVinextOutputMounts,
 }));
 
 import { withZephyrVinext } from './vite-plugin-vinext-zephyr';
@@ -119,6 +136,7 @@ describe('withZephyrVinext', () => {
     );
     mocks.detectEntrypointFromAssets.mockReturnValue('server/index.js');
     mocks.resolveVinextEntrypoint.mockReturnValue('server/index.js');
+    mocks.resolveVinextOutputMounts.mockReturnValue([]);
     mocks.buildAssetsMap.mockReturnValue({
       asset: { path: 'server/index.js' },
     });
@@ -131,6 +149,19 @@ describe('withZephyrVinext', () => {
       'withZephyrVinext({ target }) must be one of'
     );
     expect(mocks.deferCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects the worker target and points to ze-cli', () => {
+    // @ts-expect-error worker is publishable through ze-cli only
+    const run = () => withZephyrVinext({ target: 'worker' });
+
+    expect(run).toThrow(TypeError);
+    expect(run).toThrow('withZephyrVinext({ target }) does not support "worker"');
+    expect(run).toThrow('ze-cli');
+  });
+
+  it('keeps accepting the web target (tap-app is covered by the metadata tests)', () => {
+    expect(() => withZephyrVinext({ target: 'web' })).not.toThrow();
   });
 
   it('fails closed when TAP federation metadata is missing or not paired', () => {
@@ -172,13 +203,48 @@ describe('withZephyrVinext', () => {
     expect(mocks.collectOutputDirectoryAssets).toHaveBeenCalledWith(
       expect.any(Object),
       path.join('/workspace/tap-package', 'dist'),
-      { target: 'tap-app' }
+      { target: 'tap-app', mounts: [] }
     );
     expect(mocks.injectRscAssetsManifest).toHaveBeenCalledWith(
       expect.any(Object),
       path.join('/workspace/tap-package', 'dist'),
       undefined,
-      { target: 'tap-app' }
+      { target: 'tap-app', mounts: [] }
+    );
+  });
+
+  it('collects environment output built outside the output root', async () => {
+    const mounts = [
+      {
+        sourceDir: '/workspace/app/.cloudflare/output/v0/workers/default/bundle',
+        snapshotDir: 'server',
+      },
+    ];
+    mocks.resolveVinextOutputMounts.mockReturnValue(mounts);
+    const rscConfig = { build: { outDir: mounts[0]?.sourceDir } };
+    const plugin = withZephyrVinext();
+    plugin.configResolved?.({ root: '/workspace/app', plugins: [] } as never);
+
+    await (plugin.buildApp as { handler: (builder: unknown) => Promise<void> }).handler({
+      environments: {
+        rsc: { isBuilt: true, config: rscConfig },
+      },
+    });
+
+    expect(mocks.resolveVinextOutputMounts).toHaveBeenCalledWith(
+      path.join('/workspace/app', 'dist'),
+      { rsc: rscConfig }
+    );
+    expect(mocks.collectOutputDirectoryAssets).toHaveBeenCalledWith(
+      expect.any(Object),
+      path.join('/workspace/app', 'dist'),
+      { target: undefined, mounts }
+    );
+    expect(mocks.injectRscAssetsManifest).toHaveBeenCalledWith(
+      expect.any(Object),
+      path.join('/workspace/app', 'dist'),
+      undefined,
+      { target: undefined, mounts }
     );
   });
 

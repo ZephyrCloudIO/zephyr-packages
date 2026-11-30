@@ -2,7 +2,6 @@
 
 # compiled output
 .env
-.node-persist
 dist
 tmp
 out-tsc/
@@ -97,9 +96,11 @@ tasks/
 **/.claude/**/*.local.*
 
 .serena
+.playwright-mcp/
 
 # Turborepo
 .turbo
 
 # Legacy Nx tooling can still create a local cache through transitive packages.
 .nx
+.worktrees/

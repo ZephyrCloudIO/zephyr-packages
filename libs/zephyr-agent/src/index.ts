@@ -21,6 +21,13 @@ export {
 // global utilities
 export { getGlobal } from './lib/utils/get-global';
 export {
+  createZephyrDisabledBuildHooks,
+  isZephyrDisabled,
+  logZephyrDisabled,
+  ZE_DISABLED_MESSAGE,
+  type ZephyrDisabledBuildHooks,
+} from './lib/utils/ze-disabled';
+export {
   readDirRecursive,
   readDirRecursiveWithContents,
   type FileInfo,
@@ -32,9 +39,20 @@ export {
   type UploadOutputToZephyrResult,
 } from './lib/upload-output-to-zephyr';
 
+// security
+export { redactString } from './lib/security/redaction';
+
 // errors
-export { ZeErrors, ZephyrError } from './lib/errors';
-export { handleGlobalError } from './lib/errors';
+export { ZeErrors, ZephyrError, type ZephyrErrorOperation } from './lib/errors';
+export {
+  getZephyrErrorCategory,
+  getZephyrErrorCodeCategory,
+  handleGlobalError,
+  isZephyrUnreachableError,
+  shouldFailBuild,
+  type HandleGlobalErrorOptions,
+  type ZephyrErrorCategory,
+} from './lib/errors';
 
 // Project configuration
 export {
@@ -55,7 +73,32 @@ export {
 
 // logger
 export { ze_log } from './lib/logging';
-export { logFn } from './lib/logging/ze-log-event';
+export {
+  DEFAULT_LOG_FLUSH_TIMEOUT_MS,
+  logFn,
+  type JsonValue,
+  type LogContext,
+  type LogEventOptions,
+  type ZeLogger,
+} from './lib/logging/ze-log-event';
+export {
+  serializeLogError,
+  type SerializedLogError,
+} from './lib/logging/serialize-log-error';
+export {
+  ZE_BUILD_ID_HEADER,
+  ZE_LOG_FIELD_ATTRIBUTES,
+  ZE_USER_AGENT_PRODUCT,
+  ZeLogFields,
+  ZephyrAttributes,
+  type ZephyrAttributeName,
+} from './lib/logging/telemetry-contract';
+export {
+  formatUserAgent,
+  getRequestIdentity,
+  withRequestIdentity,
+  type RequestIdentity,
+} from './lib/http/request-identity';
 export {
   initializeLogRun,
   getCurrentRunDir,
@@ -90,8 +133,28 @@ export {
   type MfManifestConfig,
 } from './lib/transformers/resolve-mf-manifest-path';
 
+// Read-only identity and credential lookups for `ze-cli doctor --online`
+export {
+  resolvePreflightApplicationUid,
+  type PreflightApplicationUid,
+} from './lib/build-context/resolve-application-uid';
+export {
+  probeHttp,
+  type HttpProbeOptions,
+  type HttpProbeResult,
+} from './lib/http/probe-http';
+export {
+  resolvePreflightCredentials,
+  type PreflightCredentials,
+} from './lib/node-persist/token';
+
+// The access token a build used. Post-build tools (e.g. the preview environment action)
+// call it in the same job to reuse the cached ZE_CI_TOKEN exchange.
+export { getToken } from './lib/node-persist/token';
+
 // Auth related exports
 export { DEFAULT_AUTH_COMPLETION_TIMEOUT_MS, TOKEN_EXPIRY } from './lib/auth/auth-flags';
+export { setAuthOrigin, type ZeAuthOrigin } from './lib/auth/auth-origin';
 
 // Zephyr Edge is the main class which should be used
 export {
@@ -125,10 +188,23 @@ export {
   type ZephyrEngineOptions,
 } from './zephyr-engine';
 export type { Platform, ZephyrBuildHooks, DeploymentInfo } from './zephyr-engine';
-export type { ZeResolvedDependency } from './zephyr-engine/resolve_remote_dependency';
-export { assertZephyrBuildTarget, ZEPHYR_MANIFEST_FILENAME } from 'zephyr-edge-contract';
+export {
+  create_dependency_build_context,
+  resolve_remote_dependency,
+  type ZeResolvedDependency,
+} from './zephyr-engine/resolve_remote_dependency';
+export {
+  applyTargetPlaceholder,
+  parseZeDependency,
+} from './lib/build-context/ze-util-parse-ze-dependencies';
+export {
+  assertZephyrBuildTarget,
+  assertZephyrBundlerBuildTarget,
+  ZEPHYR_MANIFEST_FILENAME,
+} from 'zephyr-edge-contract';
 export type {
   ZephyrBuildTarget,
+  ZephyrBundlerBuildTarget,
   ZephyrLegacyModuleFederationConfig,
   ZephyrModuleFederationBuildMetadata,
   ZephyrModuleFederationConfig,

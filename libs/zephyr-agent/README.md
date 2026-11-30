@@ -104,22 +104,99 @@ export default defineConfig({
     remote: 'zephyr:remote.remote-project.remote-org@latest',
   },
   dependencyUrlMode: 'version',
+  runtimeManifest: '@production-${target}',
 });
 ```
 
 Name the file `zephyr.config.ts`, `.mts`, `.cts`, `.js`, `.mjs`, or `.cjs`. Only
-`org`, `project`, `appName`, `remoteDependencies`, and `dependencyUrlMode` are valid.
+`org`, `project`, `appName`, `remoteDependencies`, `dependencyUrlMode`, and
+`runtimeManifest` are valid.
 Config identity wins over Git inference, `appName` wins over the package name, and
 config remotes win by key over `package.json` `zephyr:dependencies`.
 `dependencyUrlMode: 'version'` keeps tag, environment, and workspace selection while
 embedding the resolved immutable version URLs in Module Federation configuration. The
 default `selector` mode preserves mutable tag and environment URLs. Environment identity
 overrides are not supported, and config loading never mutates `process.env`.
+`runtimeManifest` is optional and accepted by every integration, but only the Metro and
+Re.Pack plugins act on it: they bind the tag or environment's `zephyr-manifest.json` as
+the native app's runtime manifest. A `withZephyr({ runtimeManifest })` option wins over
+the config file. Selector validity is checked when the build resolves it.
 
 The config is resolved once when a `ZephyrEngine` is created and is shared by every
 compiler participating in that application build. Restart the bundler after changing
 the file so an active `ApplicationContext` never changes identity between watch
 generations.
+
+### Build target placeholder
+
+A remote selector may contain `${target}`, which is replaced with the build target
+(`web`, `ios`, `android`, or `tap-app`) when the dependency is resolved. One selector
+then picks a per-target tag or environment, so a React Native host built for each
+platform consumes that platform's remote without editing `package.json`:
+
+```json
+{
+  "zephyr:dependencies": {
+    "remote": "zephyr:remote.project.org@dev-${target}"
+  }
+}
+```
+
+An iOS build resolves `dev-ios` and an Android build resolves `dev-android`. Those tags
+or environments must exist. In a JavaScript `zephyr.config.*` file, write the selector
+in plain quotes, not a template literal, so JavaScript does not interpolate it.
+
+### Environment switches
+
+| Variable        | Effect                                                                                 |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `ZE_FAIL_BUILD` | `true` makes a Zephyr failure fail the build. See below for the default.               |
+| `ZE_DISABLED`   | `true` skips Zephyr. The bundle is built and is not deployed. Zephyr is not contacted. |
+
+`ZE_FAIL_BUILD` applies on every path: a single or an array config (webpack, rspack,
+rsbuild), a coordinated build, a missing build ID, an upload, and an unreachable Zephyr
+during remote resolution. A remote that Zephyr answers about but cannot resolve (for
+example a 404 because the remote is not published yet) is skipped even when the build
+must fail, so a host can build before its remote. The `failBuild` option of `withZephyr`
+in `zephyr-webpack-plugin` and `zephyr-rspack-plugin` overrides the variable; the other
+integrations read the variable only.
+
+When neither is set, a failure fails the build in CI with a nonempty `ZE_CI_TOKEN` and is
+logged otherwise. A deploy that a permission profile denied (`ZE10038`) fails any CI run,
+whatever credential it uses. Any `ZE_FAIL_BUILD` value other than `true`, an empty one
+too, opts out.
+
+When the upload outcome says the deploy was denied, the uploaded version is kept: the
+`ZE10038` message prints its URL, and the error has it in `data.versionUrl`. A 403
+`ENVIRONMENT_DENIED` refusal carries no version URL. `onDeployComplete` is not called for
+a denied deploy, whether or not the build fails.
+
+### Error categories
+
+`getZephyrErrorCategory(error)` reports what an error means, from the code of its root
+cause:
+
+| Category                     | Meaning                                                                                                                             | Next step                 |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `unreachable`                | Zephyr cannot be reached, failed on its side, or is limiting requests: network, DNS, timeout, HTTP 5xx, 408, 425 or 429 (`ZE50001`) | Retry later               |
+| `auth`                       | Credentials are missing, invalid or expired                                                                                         | Refresh the credentials   |
+| `forbidden`                  | Credentials are valid but the account lacks access                                                                                  | Change access             |
+| `config`                     | The project or Zephyr configuration is wrong (other HTTP 4xx responses are `ZE40035`)                                               | Correct the configuration |
+| `build`, `deploy`, `browser` | A failure in that stage                                                                                                             | See the message           |
+| `unknown`                    | Not classified                                                                                                                      |                           |
+
+`isZephyrUnreachableError(error)` is the shortcut for `unreachable`. A wrapper error such
+as `ZE20014` keeps the code of its cause in `reason`, so an outage behind it is still
+`unreachable`. Existing error codes do not change.
+
+`ZE_DISABLED=true` is the supported way to build during an outage or without access to
+Zephyr, such as a fork build. Every Zephyr integration (webpack, rspack, rsbuild, Modern.js,
+Rspress, Vite and `withZephyrPartial`, Rollup, Rolldown, TanStack Start, Vinext, Parcel,
+Astro, Nuxt, Metro, Re.Pack) and `ze-cli` make no request, ask for no token, and read no
+git information. Each prints
+`The bundle is built. The bundle is not deployed. Zephyr is disabled (ZE_DISABLED).`
+Only the exact value `true` counts. It never turns on by itself. A new integration can use
+`isZephyrDisabled()`, `logZephyrDisabled()` and `createZephyrDisabledBuildHooks()`.
 
 ### Git Repository Requirements
 

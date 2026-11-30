@@ -1,6 +1,12 @@
 import { existsSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
-import { ZeErrors, ZephyrEngine, ZephyrError } from 'zephyr-agent';
+import {
+  isZephyrDisabled,
+  ZE_DISABLED_MESSAGE,
+  ZeErrors,
+  ZephyrEngine,
+  ZephyrError,
+} from 'zephyr-agent';
 import type { ZephyrBuildTarget } from 'zephyr-edge-contract';
 import { detectMultipleCommands } from '../lib/command-detector';
 import { extractAssetsFromDirectory } from '../lib/extract-assets';
@@ -38,6 +44,39 @@ export async function runCommand(options: RunOptions): Promise<void> {
 
   if (individualCommands.length > 1) {
     log('info', `Detected ${individualCommands.length} commands to execute`);
+  }
+
+  const executeBuildCommands = async (): Promise<void> => {
+    for (let i = 0; i < individualCommands.length; i++) {
+      const cmd = individualCommands[i];
+      log('info', `Executing command ${i + 1}/${individualCommands.length}: ${cmd}`);
+
+      try {
+        const parsed = parseShellCommand(cmd);
+        const result = await executeCommand(parsed, cwd);
+
+        if (result.exitCode !== 0) {
+          throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
+            message: `Build command failed with exit code ${result.exitCode}`,
+          });
+        }
+
+        log('info', `Command ${i + 1} completed successfully`);
+      } catch (error) {
+        throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
+          message: `Failed to execute command: ${cmd}\n${(error as Error).message}`,
+        });
+      }
+    }
+  };
+
+  // Skip mode: run the build as it is. No output detection, no Zephyr engine, no token,
+  // no git information and no network request.
+  if (isZephyrDisabled()) {
+    await executeBuildCommands();
+    log('info', 'All build commands completed successfully');
+    console.error(`[ze-cli] ${ZE_DISABLED_MESSAGE}`);
+    return;
   }
 
   // Detect multiple commands and their output directories
@@ -90,9 +129,9 @@ export async function runCommand(options: RunOptions): Promise<void> {
     console.error('[ze-cli] ');
     console.error('[ze-cli] Recommendations:');
     console.error('[ze-cli] 1. Use a Zephyr bundler plugin:');
-    console.error('[ze-cli]    - @zephyrcloud/webpack-plugin');
-    console.error('[ze-cli]    - @zephyrcloud/rollup-plugin');
-    console.error('[ze-cli]    - @zephyrcloud/vite-plugin');
+    console.error('[ze-cli]    - zephyr-webpack-plugin');
+    console.error('[ze-cli]    - rollup-plugin-zephyr');
+    console.error('[ze-cli]    - vite-plugin-zephyr');
     console.error('[ze-cli]    - etc.');
     console.error('[ze-cli] 2. Or use "ze-cli deploy <dir>" after building');
     console.error('[ze-cli] ');
@@ -109,28 +148,7 @@ export async function runCommand(options: RunOptions): Promise<void> {
     }
   }
 
-  // Execute all build commands sequentially
-  for (let i = 0; i < individualCommands.length; i++) {
-    const cmd = individualCommands[i];
-    log('info', `Executing command ${i + 1}/${individualCommands.length}: ${cmd}`);
-
-    try {
-      const parsed = parseShellCommand(cmd);
-      const result = await executeCommand(parsed, cwd);
-
-      if (result.exitCode !== 0) {
-        throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
-          message: `Build command failed with exit code ${result.exitCode}`,
-        });
-      }
-
-      log('info', `Command ${i + 1} completed successfully`);
-    } catch (error) {
-      throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
-        message: `Failed to execute command: ${cmd}\n${(error as Error).message}`,
-      });
-    }
-  }
+  await executeBuildCommands();
 
   log('info', 'All build commands completed successfully');
 
@@ -143,13 +161,12 @@ export async function runCommand(options: RunOptions): Promise<void> {
     outputDir = resolve(cwd, detectedCommands[0].outputDir);
   }
 
-  // If we couldn't detect the output directory, stop here
   if (!outputDir) {
-    console.error('[ze-cli] ');
-    console.error('[ze-cli] Could not detect output directory. Skipping upload.');
-    console.error('[ze-cli] Please use "ze-cli deploy <dir>" to upload manually.');
-    console.error('[ze-cli] ');
-    return;
+    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
+      message:
+        'Could not detect the output directory, so the build was not uploaded. ' +
+        'Run "ze-cli deploy <dir>" to upload it.',
+    });
   }
 
   log('info', `Using output directory: ${relative(cwd, outputDir) || '.'}`);
@@ -193,7 +210,7 @@ export async function runCommand(options: RunOptions): Promise<void> {
     assetsMap = await extractAssetsFromDirectory(outputDir, { target });
   } catch (error: unknown) {
     if (zephyr_engine.hasActiveBuild) {
-      zephyr_engine.build_failed();
+      await zephyr_engine.build_failed(error);
     }
     throw error;
   }

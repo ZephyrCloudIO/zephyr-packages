@@ -1,4 +1,6 @@
 name: Publish Packages
+# Release runs show the release tag; manual canary runs show the dispatched branch.
+run-name: ${{ github.event_name == 'release' && format('Release {0}', github.event.release.tag_name) || format('Canary from {0}', github.ref_name) }}
 
 # Release Please owns stable version bumps, tags, and GitHub Releases. This
 # workflow publishes those releases to npm and retains the manual canary/next
@@ -41,7 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
         with:
           cache-enabled: 'false'
@@ -97,7 +99,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
         with:
           cache-enabled: 'false'
@@ -169,7 +171,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
         with:
           cache-enabled: 'false'

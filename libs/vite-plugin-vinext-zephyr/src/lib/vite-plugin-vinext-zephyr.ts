@@ -4,14 +4,15 @@ import type { Plugin, ResolvedConfig } from 'vite' with {
 };
 import {
   ApplicationContext,
-  assertZephyrBuildTarget,
+  assertZephyrBundlerBuildTarget,
   buildAssetsMap,
   handleGlobalError,
+  isZephyrDisabled,
   zeBuildDashData,
   ZeErrors,
   ZephyrEngine,
   type ZephyrBuildHooks,
-  type ZephyrBuildTarget,
+  type ZephyrBundlerBuildTarget,
   type ZephyrLegacyModuleFederationConfig,
   type ZephyrModuleFederationBuildMetadata,
   type ZephyrModuleFederationConfig,
@@ -23,13 +24,15 @@ import {
   detectEntrypointFromAssets,
   injectRscAssetsManifest,
   resolveVinextEntrypoint,
+  resolveVinextOutputMounts,
   type RscPluginManagerLike,
   type VinextBuildAsset,
 } from './internal/vinext-output';
+import { zephyrDisabledPlugin } from './internal/zephyr-disabled-plugin';
 
 export interface VinextZephyrOptions {
   /** Zephyr artifact family, including `tap-app` for TAP packages. */
-  target?: ZephyrBuildTarget;
+  target?: ZephyrBundlerBuildTarget;
   /** Every independently published Module Federation container. */
   mfConfigs?: ZephyrModuleFederationConfig[];
   /** Build-stat metadata paired with `mfConfigs`. */
@@ -168,9 +171,14 @@ function getLegacyModuleFederationConfig(
 
 export function withZephyrVinext(options: VinextZephyrOptions = {}): Plugin {
   if (options.target !== undefined) {
-    assertZephyrBuildTarget(options.target, 'withZephyrVinext({ target })');
+    assertZephyrBundlerBuildTarget(options.target, 'withZephyrVinext({ target })');
   }
   assertTapFederationMetadata(options);
+
+  // Skip mode: Vinext builds as it is. No engine, token, git information or request.
+  if (isZephyrDisabled()) {
+    return zephyrDisabledPlugin('vite-plugin-vinext-zephyr');
+  }
 
   const { zephyr_engine_defer, zephyr_defer_create } = ZephyrEngine.defer_create();
   const snapshotType = resolveSnapshotType(options);
@@ -238,7 +246,15 @@ export function withZephyrVinext(options: VinextZephyrOptions = {}): Plugin {
           const zephyrEngine = await ensureEngine();
           const generation = buildGeneration++;
           const assets: Record<string, VinextBuildAsset> = {};
-          const outputCollectionOptions = { target: options.target };
+          const outputCollectionOptions = {
+            target: options.target,
+            mounts: resolveVinextOutputMounts(
+              outputDir,
+              Object.fromEntries(
+                environments.map(([name, environment]) => [name, environment.config])
+              )
+            ),
+          };
           await collectOutputDirectoryAssets(assets, outputDir, outputCollectionOptions);
           injectRscAssetsManifest(
             assets,
@@ -296,7 +312,7 @@ export function withZephyrVinext(options: VinextZephyrOptions = {}): Plugin {
               });
             },
             finish: () => zephyrEngine.build_finished(),
-            onFailure: () => zephyrEngine.build_failed(),
+            onFailure: (_identity, error) => void zephyrEngine.build_failed(error),
           });
 
           let outputParticipant = 'vinext-output';
@@ -337,7 +353,7 @@ export function withZephyrVinext(options: VinextZephyrOptions = {}): Plugin {
           if (engineCreated) {
             try {
               const zephyrEngine = await zephyr_engine_defer;
-              zephyrEngine.build_failed();
+              await zephyrEngine.build_failed(error);
             } catch {
               // Engine initialization failed before any reusable build state existed.
             }

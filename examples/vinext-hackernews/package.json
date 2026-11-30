@@ -11,10 +11,9 @@
   "dependencies": {
     "@cloudflare/vite-plugin": "catalog:cloudflare",
     "@vitejs/plugin-rsc": "catalog:",
-    "ms": "catalog:",
     "react": "catalog:react19",
     "react-dom": "catalog:react19",
-    "server-only": "catalog:",
+    "react-server-dom-webpack": "catalog:react19",
     "vinext": "catalog:",
     "vite": "catalog:vite8",
     "vite-plugin-vinext-zephyr": "workspace:*",

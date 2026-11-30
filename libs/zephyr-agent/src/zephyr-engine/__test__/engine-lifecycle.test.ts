@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, rs } from '@rstest/core';
 import type { ZeApplicationConfig } from '../../lib/node-persist/upload-provider-options';
-import { ApplicationContext, ZephyrEngine } from '../index';
+import { ZeErrors, ZephyrError } from '../../lib/errors';
+import { getRequestIdentity } from '../../lib/http/request-identity';
+import { ApplicationContext, ZephyrEngine } from '../../index';
 
 const mocks = rs.hoisted(() => ({
   getBuildId: rs.fn(),
@@ -111,7 +113,12 @@ describe('ZephyrEngine build lifecycle', () => {
     mocks.getPackageJson.mockResolvedValue({ name: 'package-app', version: '1.0.0' });
     mocks.getGitInfo.mockResolvedValue({
       app: { org: config.org, project: config.project },
-      git: { name: 'Developer', email: 'developer@example.com', branch: 'main' },
+      git: {
+        name: 'Developer',
+        email: 'developer@example.com',
+        branch: 'no-git-user-id-20260908',
+        commit: 'fallback-deployment-1788912000000',
+      },
     });
     mocks.getApplicationConfiguration.mockResolvedValue(appConfig());
     mocks.getBuildId.mockResolvedValue('configured-build-id');
@@ -137,6 +144,159 @@ describe('ZephyrEngine build lifecycle', () => {
       'configured-app.configured-project.configured-org'
     );
     value.build_failed();
+  });
+
+  it('identifies the builder and plugin on requests made before the build ID exists', async () => {
+    const identities: Record<string, ReturnType<typeof getRequestIdentity>> = {};
+    mocks.getZephyrConfig.mockReturnValue({});
+    mocks.getPackageJson.mockResolvedValue({
+      name: 'package-app',
+      version: '1.0.0',
+      devDependencies: { 'vite-plugin-zephyr': '^1.8.0' },
+    });
+    mocks.getGitInfo.mockResolvedValue({
+      app: { org: 'org', project: 'project' },
+      git: {
+        name: 'Developer',
+        email: 'dev@example.com',
+        branch: 'main',
+        commit: 'c0ffee',
+      },
+    });
+    mocks.checkAuth.mockImplementation(async () => {
+      identities['auth'] = getRequestIdentity();
+    });
+    mocks.getApplicationConfiguration.mockImplementation(async () => {
+      identities['config'] = getRequestIdentity();
+      return appConfig();
+    });
+    mocks.getBuildId.mockImplementation(async () => {
+      identities['buildId'] = getRequestIdentity();
+      return '11887';
+    });
+    mocks.getHashList.mockImplementation(async () => {
+      identities['hashList'] = getRequestIdentity();
+      return { hash_set: new Set<string>() };
+    });
+
+    const value = await ZephyrEngine.create({
+      builder: 'vite',
+      context: '/workspace/app',
+    });
+    await value.hash_list;
+
+    for (const step of ['auth', 'config', 'buildId', 'hashList']) {
+      const identity = identities[step];
+      expect({ step, builder: identity?.builder, plugin: identity?.plugin }).toEqual({
+        step,
+        builder: 'vite',
+        plugin: 'vite-plugin-zephyr',
+      });
+      expect({ step, buildId: identity?.buildId }).toEqual({ step, buildId: undefined });
+    }
+    value.build_failed();
+  });
+
+  it('never sends the previous build ID while fetching the next one', async () => {
+    const value = engine();
+    value.plugin_identity = { name: 'vite-plugin-zephyr', version: '1.8.0' };
+    value.build_id = Promise.resolve('11887');
+    let identity: ReturnType<typeof getRequestIdentity>;
+    mocks.getBuildId.mockImplementation(async () => {
+      identity = getRequestIdentity();
+      return '11888';
+    });
+
+    await value.start_new_build();
+
+    await expect(value.build_id).resolves.toBe('11888');
+    expect(identity!).toMatchObject({ builder: 'vite', plugin: 'vite-plugin-zephyr' });
+    expect(identity!.buildId).toBeUndefined();
+  });
+
+  it('preserves each stable reason through the public engine entry', async () => {
+    const failures = [
+      new ZephyrError(ZeErrors.ERR_NO_GIT_INFO, {
+        message: 'Stable Git metadata is required',
+        operation: 'resolve-git-metadata',
+      }),
+      new ZephyrError(ZeErrors.ERR_AUTH_ERROR, {
+        message: 'Browser authentication timed out',
+        operation: 'get-user-info',
+      }),
+      new ZephyrError(ZeErrors.ERR_AUTH_FORBIDDEN_ERROR, {
+        message: 'Target access denied',
+        operation: 'get-user-info',
+      }),
+      new ZephyrError(ZeErrors.ERR_HTTP_ERROR, {
+        method: 'GET',
+        url: 'https://api.zephyr-cloud.io/v2/user/me',
+        status: 503,
+        content: 'Service unavailable',
+        operation: 'get-user-info',
+      }),
+    ];
+    mocks.getZephyrConfig.mockReturnValue({});
+    mocks.getPackageJson.mockResolvedValue({ name: 'package-app', version: '1.0.0' });
+
+    for (const failure of failures) {
+      mocks.getGitInfo.mockRejectedValueOnce(failure);
+      await expect(
+        ZephyrEngine.create({ builder: 'vite', context: '/workspace/no-git-app' })
+      ).rejects.toBe(failure);
+      expect(failure.reason).toBe(failure.code);
+    }
+  });
+
+  it('preserves configuration and Build-ID reasons through the public engine entry', async () => {
+    const forbidden = new ZephyrError(ZeErrors.ERR_AUTH_FORBIDDEN_ERROR, {
+      message: 'Target access denied',
+    });
+    const configFailure = new ZephyrError(ZeErrors.ERR_LOAD_APP_CONFIG, {
+      application_uid: 'app.project.org',
+      operation: 'get-application-config',
+      cause: forbidden,
+    });
+    const unavailable = new ZephyrError(ZeErrors.ERR_HTTP_ERROR, {
+      method: 'GET',
+      url: 'https://build-id.example/',
+      status: 503,
+      content: 'Service unavailable',
+    });
+    const buildIdFailure = new ZephyrError(ZeErrors.ERR_GET_BUILD_ID, {
+      application_uid: 'app.project.org',
+      username: 'developer',
+      operation: 'create-build-id',
+      cause: unavailable,
+    });
+    mocks.getZephyrConfig.mockReturnValue({});
+    mocks.getPackageJson.mockResolvedValue({ name: 'app', version: '1.0.0' });
+    mocks.getGitInfo.mockResolvedValue({
+      app: { org: 'org', project: 'project' },
+      git: { name: 'Developer', email: 'developer@example.com', branch: 'main' },
+    });
+
+    mocks.getApplicationConfiguration.mockRejectedValueOnce(configFailure);
+    mocks.getBuildId.mockResolvedValueOnce('unused-build-id');
+    await expect(
+      ZephyrEngine.create({ builder: 'vite', context: '/workspace/app' })
+    ).rejects.toBe(configFailure);
+    expect(configFailure).toMatchObject({
+      code: 'ZE20014',
+      operation: 'get-application-config',
+      reason: 'ZE10022',
+    });
+
+    mocks.getApplicationConfiguration.mockResolvedValueOnce(appConfig());
+    mocks.getBuildId.mockRejectedValueOnce(buildIdFailure);
+    await expect(
+      ZephyrEngine.create({ builder: 'vite', context: '/workspace/app' })
+    ).rejects.toBe(buildIdFailure);
+    expect(buildIdFailure).toMatchObject({
+      code: 'ZE10019',
+      operation: 'create-build-id',
+      reason: 'ZE40035',
+    });
   });
 
   it('reports active ownership until the generation is rolled back', () => {

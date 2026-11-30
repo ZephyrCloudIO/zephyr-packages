@@ -4,11 +4,13 @@ import {
   ZE_IS_PREVIEW,
   ZEPHYR_API_ENDPOINT,
 } from 'zephyr-edge-contract';
+import { environmentDeniedError } from '../deployment/deploy-denied';
 import { ZeErrors, ZephyrError } from '../errors';
 import { ze_log } from '../logging/debug';
 import { cleanTokens } from '../node-persist/token';
 import { redactString, redactUrl, safeStringifyForLogging } from '../security/redaction';
 import { fetchWithRetries } from './fetch-with-retries';
+import { createHttpResponseError } from './http-failure';
 
 /** Http request wrapper that returns a tuple with the response data or an error. */
 export type HttpResponse<T> =
@@ -92,24 +94,42 @@ export async function makeHttpRequest<T = void>(
   const { credentialToken, skipTokenCleanup = false, ...requestOptions } = options;
 
   try {
+    // TODO(ZephyrCloudIO/zephyr-cloud-io#4595): propagate trace context (ST-16 OpenTelemetry).
     const response = await fetchWithRetries(url, {
       ...requestOptions,
+      // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): a typed body instead of a cast.
       body: data as BodyInit | null | undefined,
     });
 
     const resText = await response.text();
 
-    if (response.status === 401 && !skipTokenCleanup) {
-      // Clean the tokens and throw an error
-      await cleanTokens(credentialToken);
-      throw new ZephyrError(ZeErrors.ERR_AUTH_ERROR, {
-        message: 'Unauthenticated request',
+    if (response.status === 401) {
+      const authenticationError = new ZephyrError(ZeErrors.ERR_AUTH_ERROR, {
+        message: 'The request authentication is invalid or expired.',
       });
+
+      if (!skipTokenCleanup) {
+        try {
+          await cleanTokens(credentialToken);
+        } catch (error) {
+          ze_log.error('Failed to remove rejected authentication credentials:', error);
+        }
+      }
+
+      throw authenticationError;
     }
 
     if (response.status === 403) {
+      // A permission profile refused the write: report the denied environments, not a
+      // generic access error (ZephyrCloudIO/zephyr-cloud-io#4005).
+      const denied = environmentDeniedError(safe_json_parse<unknown>(resText));
+      if (denied) {
+        throw denied;
+      }
+
+      // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): read the Problem Details of other 403s.
       throw new ZephyrError(ZeErrors.ERR_AUTH_FORBIDDEN_ERROR, {
-        message: 'Unauthorized request',
+        message: 'The authenticated account does not have access to this target.',
       });
     }
 
@@ -129,7 +149,7 @@ export async function makeHttpRequest<T = void>(
     const resData = safe_json_parse<unknown>(resText) ?? resText;
 
     if (!response.status || response.status >= 300) {
-      throw new ZephyrError(ZeErrors.ERR_HTTP_ERROR, {
+      throw createHttpResponseError({
         status: response.status,
         url: redactUrl(url),
         content:
@@ -140,6 +160,8 @@ export async function makeHttpRequest<T = void>(
       });
     }
 
+    // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): parse with the caller's parser, not a
+    // cast; wrap a thrown non-Error value.
     return [true, null, resData as T];
   } catch (error) {
     return [false, error as Error];

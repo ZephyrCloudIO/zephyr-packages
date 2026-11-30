@@ -20,19 +20,38 @@ Installing the `zephyr-metro-plugin` for your React Native application:
 
 ```bash
 # npm
-npm install --save-dev zephyr-metro-plugin
+npm install --save-dev zephyr-metro-plugin @module-federation/metro
 
 # yarn
-yarn add --dev zephyr-metro-plugin
+yarn add --dev zephyr-metro-plugin @module-federation/metro
 
 # pnpm
-pnpm add --dev zephyr-metro-plugin
+pnpm add --dev zephyr-metro-plugin @module-federation/metro
 
 # bun
-bun add --dev zephyr-metro-plugin
+bun add --dev zephyr-metro-plugin @module-federation/metro
 ```
 
+## AI Agent Skills (Optional)
+
+The `zephyr-core` Agent Skill teaches AI coding agents how to set up and debug
+this package, with a dedicated
+[Metro guide](https://github.com/ZephyrCloudIO/skills/blob/main/skills/zephyr-core/references/integrations/metro.md).
+Zephyr does not need it at runtime. Add it to your project with the
+[`skills` CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add ZephyrCloudIO/skills --skill zephyr-core
+```
+
+Add `--skill zephyr-module-federation` if the application uses Module Federation.
+
 ## Usage
+
+Publication commands using `@module-federation/metro@2.9.0` require React 19,
+React Native 0.79 or newer, `@babel/types` at `>=7.25.0 <8.0.0`, and `metro`,
+`metro-config`, `metro-file-map`, `metro-resolver`, and `metro-source-map`
+versions `>=0.82.1 <0.83.0`.
 
 ### Basic Configuration
 
@@ -42,27 +61,50 @@ The Metro plugin provides two main integration points depending on your setup:
 
 For Metro configuration file integration:
 
+`withZephyr` is configuration-only. It does not register a CLI command or upload
+artifacts by itself. Register one of the command integrations below to publish.
+
 ```javascript
 // metro.config.js
-const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');
+const { getDefaultConfig } = require('@react-native/metro-config');
+const { withModuleFederation } = require('@module-federation/metro');
 const { withZephyr } = require('zephyr-metro-plugin');
 
 const baseConfig = getDefaultConfig(__dirname);
 
-module.exports = (async () => {
-  const zephyrConfig = await withZephyr({
+module.exports = withZephyr({
+  target: 'ios', // or 'android'
+  remotes: {
+    SharedComponents: 'SharedComponents@http://localhost:9000/remoteEntry.js',
+  },
+})(
+  withModuleFederation(baseConfig, {
     name: 'MyApp',
-    target: 'ios', // or 'android'
-    remotes: {
-      SharedComponents: 'SharedComponents@http://localhost:9000/remoteEntry.js',
-    },
-  })(baseConfig);
-
-  return mergeConfig(baseConfig, zephyrConfig);
-})();
+  })
+);
 ```
 
-#### 2. Using Command Wrapper
+#### 2. React Native CLI commands
+
+Register `bundle-mf-host` and `bundle-mf-remote` while preserving existing CLI
+configuration:
+
+```javascript
+// react-native.config.js
+const { zephyrMetroReactNativeCli } = require('zephyr-metro-plugin');
+
+module.exports = {
+  commands: [...zephyrMetroReactNativeCli().commands],
+};
+```
+
+Run a publication command with the target platform, for example:
+
+```bash
+npx react-native bundle-mf-remote --platform <platform>
+```
+
+#### 3. Using Command Wrapper
 
 For CLI-level integration with custom bundling commands:
 
@@ -75,6 +117,25 @@ const wrappedBundleCommand = zephyrCommandWrapper(
   loadMetroConfig,
   updateManifest
 );
+```
+
+### RNEF command integration
+
+`zephyrMetroRNEFPlugin` loads `@module-federation/metro` from the consuming
+project. Install the matching release in that project before registering the
+RNEF plugin:
+
+```bash
+pnpm add --save-dev @module-federation/metro@2.9.0
+```
+
+```javascript
+// rnef.config.mjs
+import { zephyrMetroRNEFPlugin } from 'zephyr-metro-plugin';
+
+export default {
+  plugins: [zephyrMetroRNEFPlugin()],
+};
 ```
 
 ### Module Federation Configuration
@@ -152,6 +213,11 @@ module.exports = (async () => {
 })();
 ```
 
+Hosts that consume per-platform remote environments can use the `${target}` selector
+placeholder, for example `"remote": "zephyr:remote.project.org@dev-${target}"` in
+`zephyr:dependencies`. An iOS build resolves `dev-ios` and an Android build resolves
+`dev-android`.
+
 ### Build Scripts
 
 Add these scripts to your `package.json`:
@@ -190,6 +256,30 @@ Key OTA features:
 - Version management
 - Platform-specific updates
 
+## Environment Variables
+
+With `withZephyr` in `metro.config.js`, Zephyr rewrites `process.env.ZE_PUBLIC_*` and `import.meta.env.ZE_PUBLIC_*` reads in your app sources (not `node_modules`) into runtime lookups that fall back to the build-time value. `bundle-mf-host`/`bundle-mf-remote` inject a Module Federation runtime plugin that loads the `zephyr-manifest.json` next to each resolved remote and applies its environment values before the remote's code runs; no setup is needed. With `zephyr-native-cache` registered, the last loaded values are kept for offline starts.
+
+### Runtime manifest
+
+A shell app whose bundle ships inside the native binary can follow a Zephyr tag or environment instead of its build-time remotes. Set `runtimeManifest` to a selector in `zephyr:dependencies` syntax: `@label` for this app's own tag or environment, `app@label` for another app's, with `${target}` replaced by the build platform:
+
+```js
+withZephyr({ target: 'ios', runtimeManifest: '@production-${target}' });
+```
+
+It can also live in `zephyr.config.*` next to `appName` and `remoteDependencies`. Write the selector in plain quotes, not a template literal, so JavaScript does not interpolate `${target}`. The `withZephyr` option wins when both set it:
+
+```js
+// zephyr.config.cjs
+module.exports = {
+  appName: 'mobile-shell',
+  runtimeManifest: '@production-${target}',
+};
+```
+
+`bundle-mf-host`/`bundle-mf-remote` resolve the label's alias URL (never a version URL) and fail when the label does not exist for that platform. At runtime, the app's first remote request applies the `zephyr-manifest.json` persisted by the previous launch (its remote overrides and `ZE_PUBLIC_*` values), then refreshes the stored copy in the background; changes made in the dashboard apply on the next launch or `ZephyrNativeCache.reloadApp()`. The first launch, and apps without `zephyr-native-cache` registered, keep the build-time remotes and values. Use separate iOS and Android labels.
+
 ## Project Structure
 
 Your React Native Metro project should follow this structure:
@@ -213,6 +303,11 @@ my-react-native-app/
 - **Metro**: 0.80 or higher
 - **Node.js**: 18 or higher
 - **Zephyr Cloud account**: Sign up at [zephyr-cloud.io](https://zephyr-cloud.io)
+
+The `bundle-mf-host` and `bundle-mf-remote` publication commands additionally
+require React Native 0.79 or higher, Metro `>=0.82.1 <0.83.0`, and
+`@module-federation/metro@^2.9.0`. The configuration-only `withZephyr` wrapper
+does not require those command-integration minimums.
 
 ## Advanced Configuration
 
@@ -296,6 +391,7 @@ Main configuration wrapper for Metro config.
 | `manifestPath`        | `string`                 | Custom manifest endpoint path (default: `/zephyr-manifest.json`) |
 | `entryFiles`          | `string[]`               | Custom entry file patterns for runtime injection (optional)      |
 | `failOnManifestError` | `boolean`                | Throw error if manifest generation fails (default: `false`)      |
+| `runtimeManifest`     | `string`                 | Tag or environment whose manifest the app follows at runtime     |
 
 **Returns:** Async function that takes Metro `ConfigT` and returns enhanced config
 

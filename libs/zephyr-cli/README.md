@@ -76,6 +76,9 @@ ze-cli deploy ./dist
 # Upload with specific target
 ze-cli deploy ./dist --target ios
 
+# Publish a worker build (worker builds are published with ze-cli only)
+ze-cli deploy ./dist --target worker
+
 # Publish a TAP mini-app artifact
 ze-cli deploy ./dist --target tap-app --metadata ./dist/zephyr-publication.json
 
@@ -97,7 +100,7 @@ the logs stay on stderr, and the exit code is 1:
 
 ```json
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "ok": false,
   "error": { "code": "ZE20014", "reason": "ZE50001", "kind": "unreachable", "message": "…" }
 }
@@ -106,7 +109,9 @@ the logs stay on stderr, and the exit code is 1:
 `code` is the Zephyr error code. `reason` is the code of the root cause when a wrapper
 error hides it, and is absent otherwise. `kind` is the category of the root cause:
 `unreachable` (Zephyr cannot be reached, or failed on its side), `auth`, `forbidden`,
-`config`, `build`, `deploy`, `browser` or `unknown`. The message has no colors and no
+`config`, `build`, `deploy`, `browser` or `unknown`. `versionUrl` (added in schema
+`1.1.0`) is the URL of the version Zephyr kept when a permission profile denied the
+deploy (`ZE10038`), and is absent otherwise. The message has no colors and no
 secrets. A successful result has no `ok` field, so use the exit code to tell a failure
 from a success.
 
@@ -281,7 +286,7 @@ the wrapped build already runs a Zephyr plugin, both print the line.
 ## Options
 
 - `--ssr` - Mark this snapshot as server-side rendered
-- `--target, -t <target>` - Build target: `web`, `ios`, `android`, or `tap-app` (default: `web`)
+- `--target, -t <target>` - Build target: `web`, `ios`, `android`, `tap-app`, or `worker` (default: `web`)
 - `--metadata <path>` - JSON Module Federation sidecar. Required with `--target tap-app`.
 - `--debounce <milliseconds>` - Delay a `watch` publication until output changes settle (default: `250`)
 - `--format <json|text>` - Doctor report format, or deploy result format (default: `text`)

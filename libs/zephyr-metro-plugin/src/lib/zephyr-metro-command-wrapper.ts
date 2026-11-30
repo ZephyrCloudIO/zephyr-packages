@@ -160,7 +160,7 @@ export async function zephyrCommandWrapper(
         wrapperOwnsRollback &&
         zephyrMetroPlugin?.zephyr_engine.hasActiveBuild !== false
       ) {
-        zephyrMetroPlugin?.zephyr_engine.build_failed();
+        await zephyrMetroPlugin?.zephyr_engine.build_failed(error);
       }
       // Keep the code: the message names the remote that cannot be embedded.
       if (ZephyrError.is(error, ZeErrors.ERR_EMBED_REMOTES)) throw error;

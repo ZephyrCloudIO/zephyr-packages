@@ -1,9 +1,13 @@
-import type { ZephyrBuildHooks, ZephyrBuildTarget, ZephyrEngine } from 'zephyr-agent';
+import type {
+  ZephyrBuildHooks,
+  ZephyrBundlerBuildTarget,
+  ZephyrEngine,
+} from 'zephyr-agent';
 import type { XPackBuildCoordinator } from 'zephyr-xpack-internal';
 
 export interface ZephyrWebpackPluginOptions {
   /** Zephyr build target, including the `tap-app` mini-app artifact family. */
-  target?: ZephyrBuildTarget;
+  target?: ZephyrBundlerBuildTarget;
   /** Wait for HTML processing before deployment when the framework emits HTML late. */
   wait_for_index_html?: boolean;
   hooks?: ZephyrBuildHooks;
@@ -11,7 +15,9 @@ export interface ZephyrWebpackPluginOptions {
    * Rethrow Zephyr errors routed through `handleGlobalError`, including single-compiler
    * configuration and upload failures. `false` does not suppress compilation errors or
    * coordinated-build failures. Takes precedence over `ZE_FAIL_BUILD`. When neither is
-   * set, defaults to true in CI with a nonempty `ZE_CI_TOKEN` and false otherwise.
+   * set, defaults to true in CI with a nonempty `ZE_CI_TOKEN` and false otherwise. A
+   * deploy that a permission profile denied (`ZE10038`) fails any CI run, whatever
+   * credential it uses, unless this option or `ZE_FAIL_BUILD` says otherwise.
    */
   failBuild?: boolean;
   /** Override automatic CSR/SSR detection for coordinated compiler arrays. */

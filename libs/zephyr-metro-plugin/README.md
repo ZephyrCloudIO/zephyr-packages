@@ -301,7 +301,7 @@ export default { embedRemotes: true };
 
 - **Production bundles only.** `bundle-mf-host` in development mode skips it.
 - **Same version as the build.** Each remote is downloaded as the build resolved it for the target platform (the `${target}` selector included): its `mf-manifest.json`, container, exposed modules, and shared bundles. The files are written next to `--bundle-output` (iOS: `--assets-dest` when set), where the Xcode and Gradle bundle steps package them.
-- **The build fails** with `ZE10038` naming the remote when a remote did not resolve or one of its files cannot be downloaded. Fix it, or add the remote to `exclude`.
+- **The build fails** with `ZE10039` naming the remote when a remote did not resolve or one of its files cannot be downloaded. Fix it, or add the remote to `exclude`.
 - **Requires `zephyr-native-cache`.** The embedded files are app resources, and only `zephyr-native-cache`'s native module can read them. The build warns when `zephyr-native-cache` is not installed; at runtime, an app that does not call `ZephyrNativeCache.register()` logs `[zephyr-embed] <remote>: zephyr-native-cache is not registered…` and behaves as if the option were off.
 
 At runtime the embedded copy is the last resort, decided per remote when its manifest loads:

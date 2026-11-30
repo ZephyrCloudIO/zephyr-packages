@@ -210,7 +210,7 @@ async function _zephyr_configuration(
     );
   } catch (error) {
     if (zephyr_engine?.hasActiveBuild !== false) {
-      zephyr_engine?.build_failed();
+      await zephyr_engine?.build_failed(error);
     }
     // handleGlobalError only logs outside CI; an app without its embedded remotes must not build.
     if (ZephyrError.is(error, ZeErrors.ERR_EMBED_REMOTES)) throw error;

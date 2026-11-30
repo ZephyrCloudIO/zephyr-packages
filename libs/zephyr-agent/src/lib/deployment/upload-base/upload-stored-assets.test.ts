@@ -3,12 +3,13 @@ import { gunzipSync, gzip } from 'node:zlib';
 import { beforeEach, describe, expect, it, rs } from '@rstest/core';
 import type { Snapshot, ZeBuildAsset, ZeBuildAssetsMap } from 'zephyr-edge-contract';
 
-const mocks = rs.hoisted(() => ({ fetchWithRetries: rs.fn() }));
+const mocks = rs.hoisted(() => ({ fetchWithRetries: rs.fn(), cleanTokens: rs.fn() }));
 
 // The real `makeRequest` runs, so the edge's answers reach the code as the real errors.
 rs.mock('../../http/fetch-with-retries', () => ({
   fetchWithRetries: mocks.fetchWithRetries,
 }));
+rs.mock('../../node-persist/token', () => ({ cleanTokens: mocks.cleanTokens }));
 rs.mock('../../logging', () => ({ ze_log: { upload: rs.fn() } }));
 rs.mock('node:zlib', { spy: true });
 
@@ -91,6 +92,7 @@ describe('uploadStoredAssets', () => {
 
   beforeEach(() => {
     mocks.fetchWithRetries.mockReset();
+    mocks.cleanTokens.mockReset();
     rs.mocked(gzip).mockClear();
     edge(() => reply(200, PRESIGNED));
   });
@@ -209,6 +211,24 @@ describe('uploadStoredAssets', () => {
     ).rejects.toThrow();
     expect(snapshot.assets['main.bundle']?.store).toBeUndefined();
   });
+
+  it.each([401, 403])(
+    'reports a %i from the bucket as a refused upload and keeps Zephyr credentials',
+    async (status) => {
+      mocks.fetchWithRetries
+        .mockResolvedValueOnce(reply(200, PRESIGNED))
+        .mockResolvedValueOnce(reply(status, '<Error>SignatureDoesNotMatch</Error>'));
+      const { snapshot, assetsMap, engine } = setup([big]);
+
+      const error = await uploadStoredAssets(engine, snapshot, assetsMap, [big]).catch(
+        (e: unknown) => e
+      );
+      expect(String((error as Error).cause)).toContain(
+        `The storage bucket refused the upload of main.bundle (HTTP ${status})`
+      );
+      expect(mocks.cleanTokens).not.toHaveBeenCalled();
+    }
+  );
 
   it('does nothing on other platforms', async () => {
     const { snapshot, assetsMap, engine } = setup([big], 'cloudflare');

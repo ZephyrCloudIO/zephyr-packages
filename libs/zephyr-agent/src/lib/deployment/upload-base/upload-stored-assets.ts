@@ -163,9 +163,27 @@ async function putObject(
   const start = Date.now();
   const headers: Record<string, string> = { ...signed, 'Content-Type': contentType };
   if (store.encoding) headers['Content-Encoding'] = store.encoding;
-  const [ok, cause] = await makeRequest(url, { method: 'PUT', headers }, bytes);
+  // Third-party bucket URL: its 401/403 is a signature refusal, not Zephyr auth, so keep
+  // the stored Zephyr credentials.
+  const [ok, cause] = await makeRequest(
+    url,
+    { method: 'PUT', headers, skipTokenCleanup: true },
+    bytes
+  );
   if (!ok) {
-    throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, { type: 'file', cause });
+    const status = ZephyrError.is(cause, ZeErrors.ERR_AUTH_ERROR)
+      ? 401
+      : ZephyrError.is(cause, ZeErrors.ERR_AUTH_FORBIDDEN_ERROR)
+        ? 403
+        : undefined;
+    throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
+      type: 'file',
+      cause: status
+        ? new Error(
+            `The storage bucket refused the upload of ${asset.path} (HTTP ${status}): the upload URL signature is expired or does not match. Run the deploy again.`
+          )
+        : cause,
+    });
   }
   ze_log.upload(
     `stored ${asset.path} (${bytes.length}B ${store.encoding ?? 'raw'}) in ${Date.now() - start}ms`

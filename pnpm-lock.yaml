@@ -483,7 +483,7 @@ overrides:
   tar@<=7.5.20: 7.5.22
   ts-deepmerge@<8.0.0: 8.0.0
   '@xhmikosr/decompress@>=11.0.0 <=11.1.3': 11.1.4
-  engine.io@>=6.6.0 <6.6.10: 6.6.10
+  engine.io@>=6.6.0 <6.6.10: 6.6.12
   fast-uri@>=3.0.0 <3.1.8: 3.1.9
   piscina@>=4.0.0 <4.9.4: 4.9.4
   undici@>=7.24.1 <7.29.1: 8.12.2
@@ -10838,8 +10838,8 @@ packages:
     resolution: {integrity: sha512-HqD3yTBfnBxIrbnM1DoD6Pcq8NECnh8d4As1Qgh0z5Gg3jRRIqijury0CL3ghu/edArpUYiYqQiDUQBIs4np3Q==}
     engines: {node: '>=10.0.0'}
 
-  engine.io@6.6.10:
-    resolution: {integrity: sha512-9/lX2bdlizlCXMHRMOIm03VBQHQYC7VvydcxtTAUJRxNW1QzM/2PMFSmr6h/lCiMHcyCP6abK+t9Q+j4vekk8Q==}
+  engine.io@6.6.12:
+    resolution: {integrity: sha512-o6WqrYV9WuxuGxpaPLibbqnvgO7YUpVf2Z6hYJNpizzNYCxQbAEu5w9Cm0aW8u4FIefnWCdGM1uZwor6iDRERg==}
     engines: {node: '>=10.2.0'}
 
   enhanced-resolve@5.18.0:
@@ -27017,7 +27017,7 @@ snapshots:
 
   engine.io-parser@5.2.3: {}
 
-  engine.io@6.6.10(supports-color@10.2.2):
+  engine.io@6.6.12(supports-color@10.2.2):
     dependencies:
       '@types/cors': 2.8.19
       '@types/node': 26.4.1
@@ -33435,7 +33435,7 @@ snapshots:
       base64id: 2.0.0
       cors: 2.8.5
       debug: 4.3.7(supports-color@10.2.2)
-      engine.io: 6.6.10(supports-color@10.2.2)
+      engine.io: 6.6.12(supports-color@10.2.2)
       socket.io-adapter: 2.5.8(supports-color@10.2.2)
       socket.io-parser: 4.2.7(supports-color@10.2.2)
     transitivePeerDependencies:

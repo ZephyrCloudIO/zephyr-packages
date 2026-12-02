@@ -480,7 +480,7 @@ overrides:
   svgo@>=4.0.0 <4.1.0: 4.1.0
   shell-quote@<=1.8.4: 1.11.0
   socket.io-parser@>=4.0.0 <4.2.7: 4.2.7
-  tar@<=7.5.20: 8.0.0
+  tar@<=7.5.20: 8.0.2
   ts-deepmerge@<8.0.0: 8.0.0
   '@xhmikosr/decompress@>=11.0.0 <=11.1.3': 11.1.4
   engine.io@>=6.6.0 <6.6.10: 6.6.12
@@ -15562,8 +15562,8 @@ packages:
   tar-stream@3.1.8:
     resolution: {integrity: sha512-U6QpVRyCGHva435KoNWy9PRoi2IFYCgtEhq9nmrPPpbRacPs9IH4aJ3gbrFC8dPcXvdSZ4XXfXT5Fshbp2MtlQ==}
 
-  tar@8.0.0:
-    resolution: {integrity: sha512-tpXKQS/jFJRDHsrSWBJf4SFCS7R2L/l7yDlujqDVMtb/Vafxcix6pbpHRjAsWUC0MwUfgjo+LYcYwQEpxbGV5Q==}
+  tar@8.0.2:
+    resolution: {integrity: sha512-1keL/dBVXwzliTinVjILeV/qZ2K3NNVFpg4JM1h3REOUJFamSLZmzVbCJXS6mF91//NwSaCbQ0gqmNwzE+ExCA==}
     engines: {node: '>=22'}
 
   teex@1.0.1:
@@ -19098,7 +19098,7 @@ snapshots:
       node-fetch: 2.7.0(encoding@0.1.13)
       nopt: 8.1.0
       semver: 7.8.5
-      tar: 8.0.0
+      tar: 8.0.2
     transitivePeerDependencies:
       - encoding
       - supports-color
@@ -33712,7 +33712,7 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
-  tar@8.0.0: {}
+  tar@8.0.2: {}
 
   teex@1.0.1:
     dependencies:

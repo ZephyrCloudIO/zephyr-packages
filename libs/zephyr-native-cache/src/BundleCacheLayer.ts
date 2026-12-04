@@ -11,14 +11,24 @@ import type {
   UpdatePolicy,
   ZephyrVersionInfo,
 } from './types';
-import { ensureZephyrNativeCacheRefs } from './zephyr-global';
+import {
+  ensureZephyrNativeCacheRefs,
+  ensureZephyrRuntimeManifests,
+} from './zephyr-global';
 import { getBundleCacheKey } from './cache-key';
 import { COLD_LOAD_VERSION_INFO_TIMEOUT_MS } from './version-info';
+import type { ZephyrManifest, ZephyrRuntimeManifestEntry } from 'zephyr-edge-contract';
 
 const LOG_PREFIX = '[MFE-Cache]';
 
 interface ManifestSource {
+  bundleManifestUrl: string;
+  zephyrManifestUrl: string;
   extractHashes: (manifest: any, manifestUrl: string) => Map<string, string>;
+  initialManifestPromise?: Promise<void>;
+  // Bundle URL → hash from the last bundle manifest fully checked; reused while the
+  // remote's zephyr-manifest.json ETag stays the same.
+  lastHashes?: Map<string, string>;
 }
 
 export class BundleCacheLayer {
@@ -33,6 +43,9 @@ export class BundleCacheLayer {
 
   // Manifest sources for polling: manifestUrl → ManifestSource
   private manifestSources = new Map<string, ManifestSource>();
+
+  // Runtime manifests shared via globalThis.__ZEPHYR__.runtime.manifests.
+  private runtimeManifests: Record<string, ZephyrRuntimeManifestEntry>;
 
   // Inflight dedup: prevents concurrent downloads of the same bundle URL
   private inflightLoads = new Map<
@@ -65,6 +78,7 @@ export class BundleCacheLayer {
     const nativeCacheRefs = ensureZephyrNativeCacheRefs();
     nativeCacheRefs.bundleHashes ??= {};
     this.bundleHashMap = nativeCacheRefs.bundleHashes;
+    this.runtimeManifests = ensureZephyrRuntimeManifests();
 
     this.status = {
       remotes: {},
@@ -88,8 +102,16 @@ export class BundleCacheLayer {
     manifestUrl: string,
     extractHashes: (manifest: any, manifestUrl: string) => Map<string, string>
   ): void {
+    const existing = this.manifestSources.get(manifestUrl);
+    const zephyrManifestUrl = this.toZephyrManifestUrl(manifestUrl);
     this.manifestSources.set(manifestUrl, {
+      bundleManifestUrl: manifestUrl,
+      zephyrManifestUrl,
       extractHashes,
+      initialManifestPromise:
+        existing?.initialManifestPromise ??
+        this.initializeRuntimeManifest(zephyrManifestUrl),
+      lastHashes: existing?.lastHashes,
     });
   }
 
@@ -188,77 +210,16 @@ export class BundleCacheLayer {
         return { updated: 0, checked: 0, applied: false };
       }
 
-      for (const [manifestUrl, source] of this.manifestSources) {
+      for (const source of this.manifestSources.values()) {
         try {
-          const controller = new AbortController();
-          const timeout = setTimeout(
-            () => controller.abort(),
-            BundleCacheLayer.MANIFEST_FETCH_TIMEOUT_MS
-          );
-          let resp: Response;
-          try {
-            resp = await fetch(manifestUrl, { signal: controller.signal });
-          } finally {
-            clearTimeout(timeout);
-          }
-          if (!resp.ok) {
-            console.warn(
-              `${LOG_PREFIX} manifest fetch failed: ${manifestUrl} → HTTP ${resp.status}`
-            );
-            continue;
-          }
-          const manifest = await resp.json();
-
-          // Extract all bundle URLs (container + exposed + shared) from manifest
-          const newHashes = source.extractHashes(manifest, manifestUrl);
-
-          for (const [bundleUrl, newHash] of newHashes) {
-            checked++;
-
-            // Update hash map so subsequent loadBundle() calls use the latest hash.
-            // loadBundle() uses the same canonical content-sensitive key.
-            const key = getBundleCacheKey(bundleUrl);
-            this.bundleHashMap[key] = newHash;
-
-            // A fallback-loaded bundle takes the first manifest hash seen as its
-            // baseline, so only later changes count as updates.
-            if (this.loadedHashes.has(key) && this.loadedHashes.get(key) === undefined) {
-              this.loadedHashes.set(key, newHash);
-            }
-
-            const remoteName = this.inferRemoteName(bundleUrl);
-            const didDownload = await this.cacheManager!.preDownloadBundle(
-              bundleUrl,
-              newHash
-            );
-            if (!didDownload) continue;
-
-            const loadedHash = this.loadedHashes.get(key);
-            if (loadedHash === undefined || loadedHash === newHash) {
-              console.info(`${LOG_PREFIX} prefetched bundle: ${bundleUrl}`);
-              continue;
-            }
-
-            updated++;
-            console.info(`${LOG_PREFIX} update available: ${bundleUrl}`);
-            this.events.emitUpdateAvailable(bundleUrl, remoteName, loadedHash, newHash);
-            if (!this.status.pendingUpdates.includes(remoteName)) {
-              this.status.pendingUpdates = [...this.status.pendingUpdates, remoteName];
-              this.notifyStatusChange();
-            }
-            this.events.emitUpdateDownloaded(bundleUrl, remoteName, newHash);
-          }
-
-          // Bundles whose bytes didn't change may now belong to a newer version.
-          this.applyRefreshedVersions(
-            await this.cacheManager!.refreshVersions(
-              manifestUrl,
-              newHashes,
-              source.extractHashes
-            )
-          );
+          const result = await this.checkManifestSource(source);
+          checked += result.checked;
+          updated += result.updated;
         } catch (manifestError) {
-          console.warn(`${LOG_PREFIX} manifest error for ${manifestUrl}`, manifestError);
+          console.warn(
+            `${LOG_PREFIX} manifest error for ${source.bundleManifestUrl}`,
+            manifestError
+          );
           // Non-critical: network error for this manifest, continue with others
         }
       }
@@ -282,6 +243,137 @@ export class BundleCacheLayer {
     }
 
     return { updated, checked, applied };
+  }
+
+  /**
+   * Revalidate a remote's zephyr-manifest.json with `If-None-Match`. While its ETag is
+   * unchanged the last checked bundle hashes still hold, so the bundle manifest is not
+   * fetched again. The first check of a source, a changed ETag, or a missing validator
+   * (no zephyr-manifest.json, no ETag) runs the full bundle manifest check.
+   */
+  private async checkManifestSource(
+    source: ManifestSource
+  ): Promise<{ checked: number; updated: number }> {
+    await source.initialManifestPromise;
+
+    const previous = this.runtimeManifests[source.zephyrManifestUrl];
+    const resp = await this.fetchManifest(
+      source.zephyrManifestUrl,
+      previous ? { 'If-None-Match': previous.etag } : undefined
+    );
+    let next: ZephyrRuntimeManifestEntry | undefined;
+    if (resp.status === 304) {
+      next = previous;
+    } else if (resp.ok) {
+      const etag = this.getEtag(resp);
+      next = etag ? await this.readRuntimeManifest(resp, etag) : undefined;
+    } else {
+      console.warn(
+        `${LOG_PREFIX} runtime manifest fetch failed: ${source.zephyrManifestUrl} → HTTP ${resp.status}`
+      );
+    }
+
+    if (source.lastHashes && next && next.etag === previous?.etag) {
+      for (const [bundleUrl, hash] of source.lastHashes) {
+        this.adoptFallbackBaseline(getBundleCacheKey(bundleUrl), hash);
+      }
+      return { checked: source.lastHashes.size, updated: 0 };
+    }
+
+    const result = await this.checkBundleManifest(source);
+    if (!result) return { checked: 0, updated: 0 };
+    if (next) this.runtimeManifests[source.zephyrManifestUrl] = next;
+    return result;
+  }
+
+  /**
+   * Fetch a remote's bundle manifest and pre-download every bundle whose hash changed.
+   * Returns undefined when the manifest could not be fetched.
+   */
+  private async checkBundleManifest(
+    source: ManifestSource
+  ): Promise<{ checked: number; updated: number } | undefined> {
+    const manifestUrl = source.bundleManifestUrl;
+    const resp = await this.fetchManifest(manifestUrl);
+    if (!resp.ok) {
+      console.warn(
+        `${LOG_PREFIX} manifest fetch failed: ${manifestUrl} → HTTP ${resp.status}`
+      );
+      return undefined;
+    }
+    const manifest = await resp.json();
+
+    // Extract all bundle URLs (container + exposed + shared) from manifest
+    const newHashes = source.extractHashes(manifest, manifestUrl);
+
+    let checked = 0;
+    let updated = 0;
+    for (const [bundleUrl, newHash] of newHashes) {
+      checked++;
+
+      // Update hash map so subsequent loadBundle() calls use the latest hash.
+      // loadBundle() uses the same canonical content-sensitive key.
+      const key = getBundleCacheKey(bundleUrl);
+      this.bundleHashMap[key] = newHash;
+      this.adoptFallbackBaseline(key, newHash);
+
+      const remoteName = this.inferRemoteName(bundleUrl);
+      const didDownload = await this.cacheManager!.preDownloadBundle(bundleUrl, newHash);
+      if (!didDownload) continue;
+
+      const loadedHash = this.loadedHashes.get(key);
+      if (loadedHash === undefined || loadedHash === newHash) {
+        console.info(`${LOG_PREFIX} prefetched bundle: ${bundleUrl}`);
+        continue;
+      }
+
+      updated++;
+      console.info(`${LOG_PREFIX} update available: ${bundleUrl}`);
+      this.events.emitUpdateAvailable(bundleUrl, remoteName, loadedHash, newHash);
+      if (!this.status.pendingUpdates.includes(remoteName)) {
+        this.status.pendingUpdates = [...this.status.pendingUpdates, remoteName];
+        this.notifyStatusChange();
+      }
+      this.events.emitUpdateDownloaded(bundleUrl, remoteName, newHash);
+    }
+
+    // Bundles whose bytes didn't change may now belong to a newer version.
+    this.applyRefreshedVersions(
+      await this.cacheManager!.refreshVersions(
+        manifestUrl,
+        newHashes,
+        source.extractHashes
+      )
+    );
+
+    source.lastHashes = newHashes;
+    return { checked, updated };
+  }
+
+  /**
+   * A fallback-loaded bundle takes the first manifest hash seen as its baseline, so only
+   * later changes count as updates.
+   */
+  private adoptFallbackBaseline(key: string, hash: string): void {
+    if (this.loadedHashes.has(key) && this.loadedHashes.get(key) === undefined) {
+      this.loadedHashes.set(key, hash);
+    }
+  }
+
+  private async fetchManifest(
+    url: string,
+    headers?: Record<string, string>
+  ): Promise<Response> {
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      BundleCacheLayer.MANIFEST_FETCH_TIMEOUT_MS
+    );
+    try {
+      return await fetch(url, { headers, signal: controller.signal });
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   startPolling(intervalMs?: number): void {
@@ -364,6 +456,45 @@ export class BundleCacheLayer {
         console.warn(`${LOG_PREFIX} status listener failed`, error);
       }
     }
+  }
+
+  private async initializeRuntimeManifest(zephyrManifestUrl: string): Promise<void> {
+    if (this.runtimeManifests[zephyrManifestUrl]) return;
+
+    try {
+      const resp = await this.fetchManifest(zephyrManifestUrl);
+      if (!resp.ok) return;
+      const etag = this.getEtag(resp);
+      if (etag) {
+        const manifest = await this.readRuntimeManifest(resp, etag);
+        if (manifest) {
+          this.runtimeManifests[zephyrManifestUrl] = manifest;
+        }
+      }
+    } catch {
+      // Best-effort baseline. Polling will retry later without invalidating caches.
+    }
+  }
+
+  private async readRuntimeManifest(
+    resp: Response,
+    etag: string
+  ): Promise<ZephyrRuntimeManifestEntry | undefined> {
+    try {
+      const manifest = (await resp.json()) as ZephyrManifest;
+      return { etag, manifest };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private getEtag(resp: Response): string | undefined {
+    return resp.headers.get('ETag') ?? resp.headers.get('etag') ?? undefined;
+  }
+
+  // Parsed by hand: React Native's URL polyfill doesn't implement the setters.
+  private toZephyrManifestUrl(manifestUrl: string): string {
+    return manifestUrl.replace(/\/[^/?#]*(?:[?#].*)?$/, '/zephyr-manifest.json');
   }
 
   private recordBundleLoad(

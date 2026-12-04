@@ -72,6 +72,7 @@ export type {
   ZephyrNativeCacheRefs,
   ZephyrNativeCacheState,
   ZephyrNativeEnvStorage,
+  ZephyrRuntimeManifestEntry,
   ZephyrRuntimeNamespace,
 } from './lib/zephyr-global';
 export {

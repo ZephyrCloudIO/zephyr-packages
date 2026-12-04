@@ -14,23 +14,43 @@ const nativeCache = rs.hoisted(() => ({
 rs.mock('../src/NativeMFECache', () => ({ default: nativeCache }));
 
 import { BundleCacheLayer } from '../src/BundleCacheLayer';
+import { ensureZephyrRuntimeManifests } from '../src/zephyr-global';
 
 const MANIFEST_URL = 'https://edge.example/mf-manifest.json';
+const ZEPHYR_MANIFEST_URL = 'https://edge.example/zephyr-manifest.json';
 const CONTAINER_URL = 'https://edge.example/remote.container.bundle?platform=ios';
 const LAZY_URL = 'https://edge.example/exposed/HydrationCard.bundle?platform=ios';
 
 describe('BundleCacheLayer.checkForUpdates', () => {
   const originalFetch = globalThis.fetch;
   let manifestHashes: Map<string, string>;
+  // ETag served for zephyr-manifest.json; undefined answers 404 (no validator).
+  let zephyrManifestEtag: string | undefined;
+
+  function fetchCalls(url: string): number {
+    return rs
+      .mocked(globalThis.fetch)
+      .mock.calls.filter(([input]) => String(input) === url).length;
+  }
 
   beforeEach(() => {
     rs.clearAllMocks();
     nativeCache.fileExists.mockResolvedValue(false);
     (globalThis as { __ZEPHYR__?: unknown }).__ZEPHYR__ = undefined;
-    globalThis.fetch = rs.fn(async () => ({
-      ok: true,
-      json: async () => ({}),
-    })) as unknown as typeof fetch;
+    zephyrManifestEtag = undefined;
+    globalThis.fetch = rs.fn(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input) !== ZEPHYR_MANIFEST_URL) return Response.json({});
+        if (!zephyrManifestEtag) return new Response('not found', { status: 404 });
+        if (new Headers(init?.headers).get('If-None-Match') === zephyrManifestEtag) {
+          return new Response(null, { status: 304 });
+        }
+        return Response.json(
+          { version: zephyrManifestEtag },
+          { headers: { ETag: zephyrManifestEtag } }
+        );
+      }
+    ) as unknown as typeof fetch;
     // downloadFile reports the hash the manifest currently advertises for that URL
     nativeCache.downloadFile.mockImplementation(async (url: string) => ({
       sha256: manifestHashes.get(url),
@@ -104,5 +124,39 @@ describe('BundleCacheLayer.checkForUpdates', () => {
       expect.objectContaining({ oldHash: 'container-v1', newHash: 'container-v2' })
     );
     expect(layer.getStatus().pendingUpdates).toEqual(['remote']);
+  });
+
+  it('skips the bundle manifest while zephyr-manifest.json keeps its ETag', async () => {
+    zephyrManifestEtag = 'W/"v1"';
+    const layer = await coldStart();
+    const onUpdate = rs.fn();
+    layer.events.on('update:available', onUpdate);
+
+    // The first poll checks the bundle manifest and prefetches never-loaded bundles.
+    expect((await layer.checkForUpdates()).checked).toBe(2);
+    expect(fetchCalls(MANIFEST_URL)).toBe(1);
+    expect(nativeCache.downloadFile).toHaveBeenCalledWith(LAZY_URL, expect.any(String));
+
+    // Unchanged ETag: 304, no bundle manifest request, no downloads.
+    nativeCache.downloadFile.mockClear();
+    const unchanged = await layer.checkForUpdates();
+    expect(unchanged).toEqual({ updated: 0, checked: 2, applied: false });
+    expect(fetchCalls(MANIFEST_URL)).toBe(1);
+    expect(nativeCache.downloadFile).not.toHaveBeenCalled();
+
+    // Changed ETag: the bundle manifest is checked and the update reported.
+    zephyrManifestEtag = 'W/"v2"';
+    manifestHashes.set(CONTAINER_URL, 'container-v2');
+    const result = await layer.checkForUpdates();
+
+    expect(result.updated).toBe(1);
+    expect(fetchCalls(MANIFEST_URL)).toBe(2);
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ oldHash: 'container-v1', newHash: 'container-v2' })
+    );
+    expect(ensureZephyrRuntimeManifests()[ZEPHYR_MANIFEST_URL]).toEqual({
+      etag: 'W/"v2"',
+      manifest: { version: 'W/"v2"' },
+    });
   });
 });

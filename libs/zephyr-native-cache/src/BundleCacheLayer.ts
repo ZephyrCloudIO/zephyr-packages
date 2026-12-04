@@ -1,6 +1,7 @@
 import { CacheManager } from './CacheManager';
 import { CacheEvents } from './events';
 import NativeMFECache from './NativeMFECache';
+import type { BundleLoadEvent } from './events/types';
 import type {
   BundleMetadata,
   CacheStatusListener,
@@ -156,6 +157,35 @@ export class BundleCacheLayer {
         undefined
       );
       return { status: 'skipped' };
+    }
+  }
+
+  /**
+   * Reports a bundle loaded from the copy embedded in the app (`embedRemotes`), keyed
+   * like the other statuses by the bundle URL path.
+   */
+  recordEmbeddedLoad(bundleUrl: string): void {
+    this.recordBundleLoad(
+      bundleUrl,
+      this.inferRemoteName(bundleUrl),
+      'embedded',
+      undefined,
+      undefined
+    );
+  }
+
+  /** True when the bundle is cached, and its hash matches `expectedHash` when given. */
+  async hasCachedBundle(bundleUrl: string, expectedHash?: string): Promise<boolean> {
+    if (!NativeMFECache) return false;
+    try {
+      await this.ensureInitialized();
+      const cached = await this.cacheManager!.getCachedBundle(bundleUrl);
+      return (
+        !!cached &&
+        (expectedHash === undefined || cached.metadata.bundleHash === expectedHash)
+      );
+    } catch {
+      return false;
     }
   }
 
@@ -369,7 +399,7 @@ export class BundleCacheLayer {
   private recordBundleLoad(
     bundleUrl: string,
     remoteName: string,
-    status: 'cache-hit' | 'downloaded' | 'skipped',
+    status: BundleLoadEvent['status'],
     hash: string | undefined,
     version: ZephyrVersionInfo | undefined
   ): void {
@@ -381,8 +411,9 @@ export class BundleCacheLayer {
       version,
       loadedAt: Date.now(),
     };
-    // 'skipped' bundles are still evaluated, through the network fallback in register.ts.
-    if (status === 'skipped') {
+    // 'skipped' bundles are still evaluated, through the network fallback in register.ts,
+    // and 'embedded' ones from the copy in the app; neither hash is known yet.
+    if (status === 'skipped' || status === 'embedded') {
       this.loadedHashes.set(getBundleCacheKey(bundleUrl), undefined);
     } else if (hash) {
       this.loadedHashes.set(getBundleCacheKey(bundleUrl), hash);

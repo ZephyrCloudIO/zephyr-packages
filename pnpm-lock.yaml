@@ -491,7 +491,7 @@ overrides:
   webpack-dev-middleware@>=8.0.0 <8.3.0: 8.3.0
   axios@>=1.13.0 <1.20.0: 1.20.0
   compression@<1.8.2: 1.8.2
-  dompurify@<3.4.17: 3.4.18
+  dompurify@<3.4.17: 3.5.0
   follow-redirects@>=1.16.0 <1.16.1: 1.16.2
   http-cache-semantics@<=4.2.0: 4.3.0
   launch-editor@<2.14.2: 2.14.2
@@ -10711,8 +10711,8 @@ packages:
     resolution: {integrity: sha512-gYzvtM72ZtxQO0T048kd6HWSbbGCNOUwcnfQ01cqIJ4X2IYKFFHZ5mKvrQETcFXxsRObZulDaKmy//R7TPtsBg==}
     engines: {node: '>=20.19.0'}
 
-  dompurify@3.4.18:
-    resolution: {integrity: sha512-ofe3wI/uNm68HInABYFJYqQxRw1EaKAjNdrFVKqjUY+UZurvNd2L/HuQe097s/4RivWiZyP6tT7aoT8atjfhwg==}
+  dompurify@3.5.0:
+    resolution: {integrity: sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==}
 
   domutils@2.8.0:
     resolution: {integrity: sha512-w96Cjofp72M5IIhpjgobBimYEfoPjx1Vx0BSX9P30WBdZW2WIKU0T1Bd0kz2eNZ9ikjKgHbEyKx8BB6H1L3h3A==}
@@ -19074,13 +19074,13 @@ snapshots:
 
   '@lynx-js/web-elements@0.12.10(tslib@2.8.1)':
     dependencies:
-      dompurify: 3.4.18
+      dompurify: 3.5.0
       markdown-it: 15.0.3
       tslib: 2.8.1
 
   '@lynx-js/web-elements@0.12.9(tslib@2.8.1)':
     dependencies:
-      dompurify: 3.4.18
+      dompurify: 3.5.0
       markdown-it: 15.0.3
       tslib: 2.8.1
 
@@ -26905,7 +26905,7 @@ snapshots:
     dependencies:
       domelementtype: 3.0.0
 
-  dompurify@3.4.18:
+  dompurify@3.5.0:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 

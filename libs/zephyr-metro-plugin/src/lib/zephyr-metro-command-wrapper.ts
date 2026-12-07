@@ -111,7 +111,8 @@ export async function zephyrCommandWrapper(
 
     // withZephyr reads it while loadMetroConfig and MF's bundle command evaluate the
     // Metro config.
-    global.__ZEPHYR_METRO_BUNDLE_PLATFORM__ = platform;
+    const outerCommand = global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
+    global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = { platform };
     let zephyrMetroPlugin: ZephyrMetroPlugin | undefined;
     let wrapperOwnsRollback = false;
     try {
@@ -193,7 +194,7 @@ export async function zephyrCommandWrapper(
         message: detail,
       });
     } finally {
-      global.__ZEPHYR_METRO_BUNDLE_PLATFORM__ = undefined;
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = outerCommand;
     }
   };
 }

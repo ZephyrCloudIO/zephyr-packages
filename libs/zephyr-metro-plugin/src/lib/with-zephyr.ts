@@ -8,6 +8,7 @@ import {
   createManifestContent,
   handleGlobalError,
   isZephyrDisabled,
+  logFn,
   ze_log,
   ZeErrors,
   ZephyrEngine,
@@ -22,9 +23,9 @@ export interface ZephyrMetroOptions {
   /** Remote dependencies configuration */
   remotes?: Record<string, string>;
   /**
-   * Target platform. Defaults to the `--platform` of the running `bundle-mf-host`/
-   * `bundle-mf-remote` command; outside one, `withZephyr` leaves Metro untouched unless
-   * this is set. Inside one, it must match `--platform`.
+   * Target platform outside a Zephyr bundle command. Inside `bundle-mf-host`/
+   * `bundle-mf-remote` the command's `--platform` is used; a different value here is
+   * reported and ignored. Outside one, Zephyr is configured only when this is set.
    */
   target?: NativeBuildTarget;
   /** Custom manifest endpoint path (default: /zephyr-manifest.json) */
@@ -52,7 +53,8 @@ export interface ZephyrModuleFederationConfig {
  *
  * Inside a Zephyr bundle command (`bundle-mf-host`/`bundle-mf-remote`) it targets that
  * command's `--platform`. Outside one (dev server, Expo CLI, plain `react-native bundle`)
- * it returns the Metro config untouched, unless `target` is set.
+ * and without `target`, it only compiles `ZE_PUBLIC_*` reads to their build-time values:
+ * no engine, login, network or manifest.
  */
 export function withZephyr(zephyrOptions: ZephyrMetroOptions = {}) {
   assertConfiguredMetroTarget(zephyrOptions.target);
@@ -73,7 +75,10 @@ export function withZephyr(zephyrOptions: ZephyrMetroOptions = {}) {
     const target = resolveMetroTarget(zephyrOptions.target);
     global.__ZEPHYR_METRO_CONFIGURED_TARGET__ = target ?? null;
     if (!target) {
-      return metroConfig;
+      ze_log.config(
+        'withZephyr: no Zephyr bundle command (bundle-mf-host/bundle-mf-remote) is running and no target is set; Zephyr is not configured. ZE_PUBLIC_* reads compile to their build-time values.'
+      );
+      return withBuildTimeEnv(metroConfig);
     }
 
     // The publication command wrapper resolves it when it bundles with this config.
@@ -95,21 +100,52 @@ function assertConfiguredMetroTarget(target: unknown): void {
 }
 
 /**
- * The running Zephyr bundle command's platform, which an explicit `target` must match, or
- * the explicit `target` outside a command. Undefined when neither is set.
+ * The running Zephyr bundle command's platform, or the explicit `target` outside a
+ * command. Undefined when neither is set.
+ *
+ * Inside a command `--platform` wins: configuring for a different `target` would publish
+ * a bundle for one platform with the other platform's remotes. The mismatch is reported
+ * once per command, since Metro may evaluate the config more than once.
  */
 function resolveMetroTarget(
   target: NativeBuildTarget | undefined
 ): NativeBuildTarget | undefined {
-  const commandPlatform = global.__ZEPHYR_METRO_BUNDLE_PLATFORM__;
-  if (target && commandPlatform && target !== commandPlatform) {
-    // Configuring for `target` would publish a `commandPlatform` bundle that loads
-    // `target` remotes. The command wrapper reports this as a ZephyrError.
-    throw new Error(
-      `withZephyr({ target: ${JSON.stringify(target)} }) does not match the Zephyr bundle command's --platform ${JSON.stringify(commandPlatform)}. Remove \`target\` to follow --platform, or run the command with --platform ${JSON.stringify(target)}.`
+  const command = global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
+  if (!command) {
+    return target;
+  }
+  if (target && target !== command.platform && !command.targetMismatchReported) {
+    command.targetMismatchReported = true;
+    logFn(
+      'warn',
+      `withZephyr({ target: ${JSON.stringify(target)} }) differs from the Zephyr bundle command's --platform ${JSON.stringify(command.platform)}; configuring Metro for ${JSON.stringify(command.platform)}. Remove \`target\` from withZephyr(): it follows --platform.`
     );
   }
-  return commandPlatform ?? target;
+  return command.platform;
+}
+
+/**
+ * Outside Zephyr, keeps `ZE_PUBLIC_*` reads working: they compile to their build-time
+ * values, as they would in a published bundle that no environment overrides. Needs no
+ * engine, login or network; only the transformer module is written.
+ */
+function withBuildTimeEnv(metroConfig: ConfigT): ConfigT {
+  try {
+    return {
+      ...metroConfig,
+      transformer: {
+        ...metroConfig.transformer,
+        babelTransformerPath: installEnvTransformer(
+          metroConfig.projectRoot || process.cwd(),
+          metroConfig.transformer?.babelTransformerPath,
+          undefined
+        ),
+      },
+    };
+  } catch (error) {
+    handleGlobalError(error);
+    return metroConfig;
+  }
 }
 
 async function applyZephyrToMetroConfig(
@@ -240,14 +276,15 @@ async function applyZephyrToMetroConfig(
  *
  * The file lives outside Module Federation's tmp dir (deleted on every config load) and
  * its name embeds the cache key, so env or UID changes produce a new transformer and
- * Metro never serves stale transforms.
+ * Metro never serves stale transforms. Without `applicationUid`, reads compile to their
+ * build-time values instead of runtime lookups.
  *
  * @internal Exported for tests.
  */
 export function installEnvTransformer(
   projectRoot: string,
   configuredTransformerPath: string | undefined,
-  applicationUid: string
+  applicationUid: string | undefined
 ): string {
   const projectRequire = createRequire(path.resolve(projectRoot, 'package.json'));
   const originalTransformerPath = projectRequire.resolve(

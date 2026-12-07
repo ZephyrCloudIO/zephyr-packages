@@ -79,7 +79,7 @@ describe('zephyrCommandWrapper', () => {
 
   afterEach(() => {
     delete (global as any).__METRO_FEDERATION_CONFIG;
-    delete global.__ZEPHYR_METRO_BUNDLE_PLATFORM__;
+    delete global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
     delete global.__ZEPHYR_METRO_CONFIGURED_TARGET__;
   });
   it('applies Zephyr overrides to federation options MF rebuilds during bundling', async () => {
@@ -262,12 +262,12 @@ describe('zephyrCommandWrapper', () => {
     it('publishes the platform while the Metro config loads and bundles, then clears it', async () => {
       const seen: unknown[] = [];
       mockLoadMetroConfig.mockImplementationOnce(async () => {
-        seen.push(global.__ZEPHYR_METRO_BUNDLE_PLATFORM__);
+        seen.push(global.__ZEPHYR_METRO_BUNDLE_COMMAND__?.platform);
         return {};
       });
       mockBundleFederatedRemote.mockImplementationOnce(async () => {
         // MF's bundle command loads the config again.
-        seen.push(global.__ZEPHYR_METRO_BUNDLE_PLATFORM__);
+        seen.push(global.__ZEPHYR_METRO_BUNDLE_COMMAND__?.platform);
         return { success: true };
       });
       const wrapper = await zephyrCommandWrapper(
@@ -279,10 +279,12 @@ describe('zephyrCommandWrapper', () => {
       await wrapper(...createMockArgs({ platform: 'android' }));
 
       expect(seen).toEqual(['android', 'android']);
-      expect(global.__ZEPHYR_METRO_BUNDLE_PLATFORM__).toBeUndefined();
+      expect(global.__ZEPHYR_METRO_BUNDLE_COMMAND__).toBeUndefined();
     });
 
-    it('clears the platform when the command fails', async () => {
+    it('restores the outer value when the command fails', async () => {
+      const outer = { platform: 'android' as const };
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = outer;
       mockLoadMetroConfig.mockRejectedValueOnce(new Error('config failed'));
       const wrapper = await zephyrCommandWrapper(
         mockBundleFederatedRemote,
@@ -293,7 +295,7 @@ describe('zephyrCommandWrapper', () => {
       await expect(wrapper(...createMockArgs({ platform: 'ios' }))).rejects.toThrow(
         'config failed'
       );
-      expect(global.__ZEPHYR_METRO_BUNDLE_PLATFORM__).toBeUndefined();
+      expect(global.__ZEPHYR_METRO_BUNDLE_COMMAND__).toBe(outer);
     });
 
     it('bundles with a config withZephyr configured for the same platform', async () => {

@@ -278,7 +278,7 @@ module.exports = {
 };
 ```
 
-`bundle-mf-host`/`bundle-mf-remote` resolve the label's alias URL (never a version URL) and fail when the label does not exist for that platform. At runtime, the app's first remote request applies the `zephyr-manifest.json` persisted by the previous launch (its remote overrides and `ZE_PUBLIC_*` values), then refreshes the stored copy in the background; changes made in the dashboard apply on the next launch or `ZephyrNativeCache.reloadApp()`. The first launch, and apps without `zephyr-native-cache` registered, keep the build-time remotes and values. Use separate iOS and Android labels.
+`bundle-mf-host`/`bundle-mf-remote` resolve the label's alias URL (never a version URL). The label must exist, but it needs no version yet: the build that uploads its first version for the platform binds it and warns that the label has no version yet. The build fails when the label does not exist or points at a version of another platform. Tags and environments belong to an application, which Zephyr creates on its first upload, so build a new application once without `runtimeManifest` and create the label before adding it. At runtime, the app's first remote request applies the `zephyr-manifest.json` persisted by the previous launch (its remote overrides and `ZE_PUBLIC_*` values), then refreshes the stored copy in the background; changes made in the dashboard apply on the next launch or `ZephyrNativeCache.reloadApp()`. The first launch, and apps without `zephyr-native-cache` registered, keep the build-time remotes and values. Use separate iOS and Android labels.
 
 ## Project Structure
 

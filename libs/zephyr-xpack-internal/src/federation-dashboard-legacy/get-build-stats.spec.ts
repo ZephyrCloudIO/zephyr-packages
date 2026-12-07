@@ -88,6 +88,39 @@ describe('getModuleFederationBuildMetadata', () => {
     expect(result.modules).toEqual([]);
   });
 
+  it('labels webpack and rspack build stats with the engine environment', async () => {
+    const engine = {
+      application_uid: 'web.project.org',
+      applicationProperties: {
+        org: 'org',
+        project: 'project',
+        name: 'web',
+        version: '1.0.0',
+      },
+      gitProperties: {
+        git: { name: 'Dev', email: 'dev@example.test', branch: 'main', commit: 'abc123' },
+      },
+      env: { isCI: false, target: 'web', env: 'production-web' },
+      snapshotId: Promise.resolve('snapshot-1'),
+      build_id: Promise.resolve('build-1'),
+      federated_dependencies: null,
+      zephyr_dependencies: {},
+    };
+    const stats = {
+      compilation: { name: 'web', options: { context: undefined }, chunks: new Set() },
+    };
+
+    const result = await getBuildStats({
+      stats: stats as never,
+      stats_json: { modules: [], chunks: [], hash: 'hash', publicPath: '/' } as never,
+      pluginOptions: { zephyr_engine: engine as never, mfConfig: undefined },
+      EDGE_URL: 'https://edge.example.test',
+    });
+
+    expect(result.environment).toBe('production-web');
+    expect(result.context).toMatchObject({ env: 'production-web' });
+  });
+
   it('keeps every container in multi-config graph processing without selecting the first', () => {
     const graph = resolveFederationGraphConfiguration(
       [

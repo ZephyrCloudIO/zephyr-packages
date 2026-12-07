@@ -6,7 +6,6 @@ import {
   assertZephyrBuildTarget,
   type Snapshot,
   ZEPHYR_MANIFEST_FILENAME,
-  ZE_ENV,
   type ZeBuildAsset,
   type ZeBuildAssetsMap,
   type ZephyrBuildTarget,
@@ -18,6 +17,7 @@ import {
 } from 'zephyr-edge-contract';
 import { checkAuth } from '../lib/auth/login';
 import type { ZePackageJson } from '../lib/build-context/ze-package-json.type';
+import { resolveBuildEnvironment } from '../lib/build-context/build-environment';
 import { applyTargetPlaceholder } from '../lib/build-context/ze-util-parse-ze-dependencies';
 import { type ZeGitInfo, getGitInfo } from '../lib/build-context/ze-util-get-git-info';
 import { getPackageJson } from '../lib/build-context/ze-util-read-package-json';
@@ -188,9 +188,14 @@ export class ZephyrEngine {
   env: {
     isCI: boolean;
     target: Platform;
-    env?: string | undefined;
+    /**
+     * Environment this build is labeled for (`ZE_ENV`, else the config `environment` for
+     * the current `target`). Resolved on every read, so it follows a target set after
+     * `create`.
+     */
+    readonly env?: string | undefined;
     ssr?: boolean;
-  } = { isCI, target: 'web', env: ZE_ENV(), ssr: false };
+  } = createEngineEnv(this);
   buildProperties: BuildProperties = { output: './dist' };
   builder: ZephyrEngineBuilderTypes;
   /** Plugin package and version, for log context and the User-Agent. */
@@ -596,15 +601,17 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
       const if_target_is_react_native =
         zephyr_engine.env.target === 'ios' || zephyr_engine.env.target === 'android';
 
-      const ze_env = ZE_ENV();
-      if (ze_env) {
+      const environment = resolveBuildEnvironment(
+        zephyr_engine.zephyrConfig,
+        zephyr_engine.env.target ?? 'web'
+      );
+      if (environment) {
         logger({
           level: 'info',
           action: 'build:info:env',
           ignore: true,
-          message: `Using environment: ${cyanBright(ze_env)}`,
+          message: `Using environment: ${cyanBright(environment.name)} (from ${environment.source})`,
         });
-        zephyr_engine.env.env = ze_env;
       }
 
       if (zeStart && versionUrl) {
@@ -882,6 +889,19 @@ function resetBuildState(zephyr_engine: ZephyrEngine): void {
   zephyr_engine.ze_env_vars = null;
   zephyr_engine.ze_env_vars_hash = null;
   zephyr_engine.worker_version = null;
+}
+
+function createEngineEnv(ze: ZephyrEngine): ZephyrEngine['env'] {
+  return {
+    isCI,
+    target: 'web',
+    ssr: false,
+    // Adapters assign `target` after `create`; resolving on read labels the build for
+    // the target it is actually built for, in build stats, the resolver and logs alike.
+    get env() {
+      return resolveBuildEnvironment(ze.zephyrConfig, this.target ?? 'web')?.name;
+    },
+  };
 }
 
 function mut_zephyr_app_uid(ze: ZephyrEngine): void {

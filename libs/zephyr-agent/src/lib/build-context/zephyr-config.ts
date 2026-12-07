@@ -26,6 +26,13 @@ export interface ZephyrConfig {
    * and Re.Pack plugins act on it. Their `withZephyr({ runtimeManifest })` option wins.
    */
   runtimeManifest?: string;
+  /**
+   * Environment this build is labeled for: the value a tag's "Environment is ..."
+   * condition matches, the same as `ZE_ENV`. `${target}` is replaced with the build
+   * target, so `production-${target}` labels an iOS build `production-ios`. A non-empty
+   * `ZE_ENV` wins over this field.
+   */
+  environment?: string;
 }
 
 export type ResolvedZephyrConfig = Readonly<
@@ -50,6 +57,7 @@ const CONFIG_FIELDS = new Set<keyof ZephyrConfig>([
   'remoteDependencies',
   'dependencyUrlMode',
   'runtimeManifest',
+  'environment',
 ]);
 
 const CONFIG_ERROR_MAX_LENGTH = 1_000;
@@ -241,6 +249,7 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     'runtimeManifest',
     configPath
   );
+  const environment = readOptionalString(value['environment'], 'environment', configPath);
 
   return Object.freeze({
     ...(org ? { org } : {}),
@@ -249,6 +258,7 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     ...(remoteDependencies ? { remoteDependencies } : {}),
     ...(dependencyUrlMode ? { dependencyUrlMode } : {}),
     ...(runtimeManifest ? { runtimeManifest } : {}),
+    ...(environment ? { environment } : {}),
   });
 }
 
@@ -270,7 +280,7 @@ function readDependencyUrlMode(
 
 function readOptionalString(
   value: unknown,
-  field: 'org' | 'project' | 'appName' | 'runtimeManifest',
+  field: 'org' | 'project' | 'appName' | 'runtimeManifest' | 'environment',
   configPath: string
 ): string | undefined {
   if (value === undefined) {

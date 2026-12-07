@@ -280,6 +280,19 @@ module.exports = {
 
 `bundle-mf-host`/`bundle-mf-remote` resolve the label's alias URL (never a version URL) and fail when the label does not exist for that platform. At runtime, the app's first remote request applies the `zephyr-manifest.json` persisted by the previous launch (its remote overrides and `ZE_PUBLIC_*` values), then refreshes the stored copy in the background; changes made in the dashboard apply on the next launch or `ZephyrNativeCache.reloadApp()`. The first launch, and apps without `zephyr-native-cache` registered, keep the build-time remotes and values. Use separate iOS and Android labels.
 
+### Build environment
+
+Tags with an "Environment is ..." condition pick up builds labeled for that environment. Xcode, Gradle and EAS Build run the bundle command without your shell's variables, so set the label in `zephyr.config.*` instead of prefixing commands with `ZE_ENV`. `${target}` is replaced with the build platform:
+
+```js
+// zephyr.config.cjs
+module.exports = {
+  environment: 'production-${target}', // production-ios, production-android
+};
+```
+
+A non-empty `ZE_ENV` wins over the file, so CI can still pick the environment for a single run. The build log names the source: `Using environment: production-ios (from zephyr.config)`.
+
 ## Project Structure
 
 Your React Native Metro project should follow this structure:

@@ -52,6 +52,7 @@ describe('zephyr config', () => {
         },
         dependencyUrlMode: 'version',
         runtimeManifest: ' @dev-\${target} ',
+        environment: ' production-\${target} ',
       } satisfies Record<string, unknown>;`
     );
 
@@ -66,6 +67,7 @@ describe('zephyr config', () => {
       },
       dependencyUrlMode: 'version',
       runtimeManifest: '@dev-${target}',
+      environment: 'production-${target}',
     });
     expect(Object.isFrozen(config)).toBe(true);
     expect(Object.isFrozen(config.remoteDependencies)).toBe(true);
@@ -157,6 +159,8 @@ describe('zephyr config', () => {
       ],
       ["export default { runtimeManifest: '' }", /runtimeManifest must not be empty/],
       ['export default { runtimeManifest: 42 }', /runtimeManifest must be a string/],
+      ["export default { environment: '  ' }", /environment must not be empty/],
+      ['export default { environment: 42 }', /environment must be a string/],
     ] as const;
 
     for (const [source, expected] of cases) {

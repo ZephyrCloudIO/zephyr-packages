@@ -417,15 +417,23 @@ describe('withZephyr integration', () => {
   });
 
   describe('error handling', () => {
-    it('should return original config on ZephyrEngine.create error', async () => {
+    it('keeps ZE_PUBLIC_* reads at build-time values when Zephyr cannot be configured', async () => {
       const { ZephyrEngine, ze_log } = await import('zephyr-agent');
       ZephyrEngine.create.mockRejectedValueOnce(new Error('Engine init failed'));
 
       const enhancer = withZephyr({ name: 'TestApp' });
       const result = await enhancer(baseMetroConfig);
 
-      expect(result).toEqual(baseMetroConfig);
       expect(ze_log.error).toHaveBeenCalled();
+      // Only the build-time env rewrite: no resolver or middleware changes, no UID.
+      expect(result).toEqual({
+        ...baseMetroConfig,
+        transformer: { babelTransformerPath: expect.any(String) },
+      });
+      const source = String(rs.mocked(fs.writeFileSync).mock.calls[0]?.[1]);
+      expect(source).toContain('"buildEnv":{"ZE_PUBLIC_DEMO":"build"}');
+      expect(source).not.toContain('applicationUid');
+      expect(fs.promises.writeFile).not.toHaveBeenCalled();
     });
   });
 

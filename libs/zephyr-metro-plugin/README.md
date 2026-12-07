@@ -271,7 +271,7 @@ Key OTA features:
 
 ## Environment Variables
 
-With `withZephyr` in `metro.config.js`, Zephyr rewrites `process.env.ZE_PUBLIC_*` and `import.meta.env.ZE_PUBLIC_*` reads in your app sources (not `node_modules`). Inside `bundle-mf-host`/`bundle-mf-remote` (or with `target` set) they become runtime lookups that fall back to the build-time value; `bundle-mf-host`/`bundle-mf-remote` inject a Module Federation runtime plugin that loads the `zephyr-manifest.json` next to each resolved remote and applies its environment values before the remote's code runs; no setup is needed. With `zephyr-native-cache` registered, the last loaded values are kept for offline starts. Elsewhere (dev server, debug builds, plain `react-native bundle`) reads compile to their build-time values, since no environment can override them there.
+With `withZephyr` in `metro.config.js`, Zephyr rewrites `process.env.ZE_PUBLIC_*` and `import.meta.env.ZE_PUBLIC_*` reads in your app sources (not `node_modules`). Inside `bundle-mf-host`/`bundle-mf-remote` (or with `target` set) they become runtime lookups that fall back to the build-time value; `bundle-mf-host`/`bundle-mf-remote` inject a Module Federation runtime plugin that loads the `zephyr-manifest.json` next to each resolved remote and applies its environment values before the remote's code runs; no setup is needed. With `zephyr-native-cache` registered, the last loaded values are kept for offline starts. Elsewhere (dev server, debug builds, plain `react-native bundle`), and when Zephyr cannot be configured (the error is logged), reads compile to their build-time values, since no environment can override them there.
 
 ### Runtime manifest
 

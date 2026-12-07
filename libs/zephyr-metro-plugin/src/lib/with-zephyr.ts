@@ -88,7 +88,8 @@ export function withZephyr(zephyrOptions: ZephyrMetroOptions = {}) {
       return await applyZephyrToMetroConfig(metroConfig, zephyrOptions, target);
     } catch (error) {
       handleGlobalError(error);
-      return metroConfig; // Return original config on error
+      // Zephyr is not configured; reads still get their build-time values.
+      return withBuildTimeEnv(metroConfig);
     }
   };
 }
@@ -125,9 +126,10 @@ function resolveMetroTarget(
 }
 
 /**
- * Outside Zephyr, keeps `ZE_PUBLIC_*` reads working: they compile to their build-time
- * values, as they would in a published bundle that no environment overrides. Needs no
- * engine, login or network; only the transformer module is written.
+ * Outside Zephyr, or when Zephyr cannot be configured, keeps `ZE_PUBLIC_*` reads working:
+ * they compile to their build-time values, as they would in a published bundle that no
+ * environment overrides. Needs no engine, login or network; only the transformer module
+ * is written.
  */
 function withBuildTimeEnv(metroConfig: ConfigT): ConfigT {
   try {
@@ -165,7 +167,7 @@ async function applyZephyrToMetroConfig(
     });
   } catch (error) {
     handleGlobalError(error);
-    return metroConfig;
+    return withBuildTimeEnv(metroConfig);
   }
 
   try {

@@ -86,6 +86,97 @@ describe('withZephyr integration', () => {
 
   beforeEach(() => {
     rs.clearAllMocks();
+    // Most cases run inside a Zephyr bundle command, as the command wrapper sets up.
+    global.__ZEPHYR_METRO_BUNDLE_PLATFORM__ = 'ios';
+  });
+
+  afterEach(() => {
+    delete global.__ZEPHYR_METRO_BUNDLE_PLATFORM__;
+    delete global.__ZEPHYR_METRO_CONFIGURED_TARGET__;
+    delete global.__ZEPHYR_METRO_RUNTIME_MANIFEST__;
+  });
+
+  describe('target platform', () => {
+    const engineTarget = async () => {
+      const { ZephyrEngine } = await import('zephyr-agent');
+      const engine = await rs.mocked(ZephyrEngine.create).mock.results[0]?.value;
+      return engine?.env.target;
+    };
+
+    it('leaves Metro untouched outside a Zephyr bundle command without a target', async () => {
+      delete global.__ZEPHYR_METRO_BUNDLE_PLATFORM__;
+      const { ZephyrEngine, ze_log } = await import('zephyr-agent');
+      const config = structuredClone(baseMetroConfig);
+
+      const result = await withZephyr({
+        name: 'TestApp',
+        remotes: { RemoteApp: 'RemoteApp@http://localhost:9000/remoteEntry.js' },
+        runtimeManifest: '@production-${target}',
+      })(config);
+
+      expect(result).toBe(config);
+      expect(result).toEqual(baseMetroConfig);
+      expect(ZephyrEngine.create).not.toHaveBeenCalled();
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+      expect(fs.promises.writeFile).not.toHaveBeenCalled();
+      expect(ze_log.app).not.toHaveBeenCalled();
+      expect(global.__ZEPHYR_METRO_RUNTIME_MANIFEST__).toBeUndefined();
+      expect(global.__ZEPHYR_METRO_CONFIGURED_TARGET__).toBeNull();
+    });
+
+    it("targets the running command's platform without a target", async () => {
+      global.__ZEPHYR_METRO_BUNDLE_PLATFORM__ = 'android';
+
+      await withZephyr({ name: 'TestApp' })(baseMetroConfig);
+
+      expect(await engineTarget()).toBe('android');
+      expect(global.__ZEPHYR_METRO_CONFIGURED_TARGET__).toBe('android');
+    });
+
+    it('reads the platform when the config is evaluated, not when withZephyr() is called', async () => {
+      delete global.__ZEPHYR_METRO_BUNDLE_PLATFORM__;
+      const enhancer = withZephyr({ name: 'TestApp' });
+
+      // A function-exported metro.config.js: evaluated again by each command that loads it.
+      global.__ZEPHYR_METRO_BUNDLE_PLATFORM__ = 'android';
+      await enhancer(baseMetroConfig);
+
+      expect(await engineTarget()).toBe('android');
+    });
+
+    it('keeps an explicit target outside a Zephyr bundle command', async () => {
+      delete global.__ZEPHYR_METRO_BUNDLE_PLATFORM__;
+
+      await withZephyr({ name: 'TestApp', target: 'android' })(baseMetroConfig);
+
+      expect(await engineTarget()).toBe('android');
+      expect(global.__ZEPHYR_METRO_CONFIGURED_TARGET__).toBe('android');
+    });
+
+    it("accepts an explicit target that matches the command's platform", async () => {
+      global.__ZEPHYR_METRO_BUNDLE_PLATFORM__ = 'android';
+
+      await withZephyr({ name: 'TestApp', target: 'android' })(baseMetroConfig);
+
+      expect(await engineTarget()).toBe('android');
+    });
+
+    it("rejects an explicit target that differs from the command's platform before any side effect", async () => {
+      global.__ZEPHYR_METRO_BUNDLE_PLATFORM__ = 'android';
+      const { ZephyrEngine, handleGlobalError } = await import('zephyr-agent');
+
+      await expect(
+        withZephyr({ name: 'TestApp', target: 'ios' })(baseMetroConfig)
+      ).rejects.toThrow(
+        'withZephyr({ target: "ios" }) does not match the Zephyr bundle command\'s --platform "android"'
+      );
+
+      expect(handleGlobalError).not.toHaveBeenCalled();
+      expect(ZephyrEngine.create).not.toHaveBeenCalled();
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+      expect(fs.promises.writeFile).not.toHaveBeenCalled();
+      expect(global.__ZEPHYR_METRO_CONFIGURED_TARGET__).toBeUndefined();
+    });
   });
 
   describe('ZE_DISABLED=true', () => {

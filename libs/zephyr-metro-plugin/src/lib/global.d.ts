@@ -1,5 +1,7 @@
 /** Global type declarations for Zephyr Metro Plugin. */
 
+import type { NativeBuildTarget } from 'zephyr-native-internal';
+
 declare global {
   /** Module Federation manifest path populated by Metro bundling commands. */
   var __METRO_FEDERATION_MANIFEST_PATH: string | undefined;
@@ -31,6 +33,22 @@ declare global {
    * wrapper, which resolves it and binds the result into the env runtime plugin.
    */
   var __ZEPHYR_METRO_RUNTIME_MANIFEST__: string | undefined;
+
+  /**
+   * `--platform` of the running `bundle-mf-host`/`bundle-mf-remote` command. Set by
+   * zephyrCommandWrapper before it loads the Metro config and cleared when the command
+   * ends. `withZephyr` targets it; while it is unset, `withZephyr` without `target`
+   * leaves the Metro config untouched.
+   */
+  var __ZEPHYR_METRO_BUNDLE_PLATFORM__: NativeBuildTarget | undefined;
+
+  /**
+   * Platform the last `withZephyr` evaluation configured Metro for, or `null` when it ran
+   * outside a Zephyr bundle command and left the config untouched. Read by
+   * zephyrCommandWrapper to reject a Metro config Node cached from an evaluation for
+   * another platform or from before the command started.
+   */
+  var __ZEPHYR_METRO_CONFIGURED_TARGET__: NativeBuildTarget | null | undefined;
 }
 
 export {};

@@ -21,7 +21,11 @@ export interface ZephyrMetroOptions {
   name?: string;
   /** Remote dependencies configuration */
   remotes?: Record<string, string>;
-  /** Target platform */
+  /**
+   * Target platform. Defaults to the `--platform` of the running `bundle-mf-host`/
+   * `bundle-mf-remote` command; outside one, `withZephyr` leaves Metro untouched unless
+   * this is set. Inside one, it must match `--platform`.
+   */
   target?: NativeBuildTarget;
   /** Custom manifest endpoint path (default: /zephyr-manifest.json) */
   manifestPath?: string;
@@ -43,7 +47,13 @@ export interface ZephyrModuleFederationConfig {
   shared?: Record<string, any>;
 }
 
-/** Configure Metro for Zephyr. Publication commands must be registered separately. */
+/**
+ * Configure Metro for Zephyr. Publication commands must be registered separately.
+ *
+ * Inside a Zephyr bundle command (`bundle-mf-host`/`bundle-mf-remote`) it targets that
+ * command's `--platform`. Outside one (dev server, Expo CLI, plain `react-native bundle`)
+ * it returns the Metro config untouched, unless `target` is set.
+ */
 export function withZephyr(zephyrOptions: ZephyrMetroOptions = {}) {
   assertConfiguredMetroTarget(zephyrOptions.target);
 
@@ -58,11 +68,19 @@ export function withZephyr(zephyrOptions: ZephyrMetroOptions = {}) {
       return metroConfig;
     }
 
+    // Read when the config is evaluated, not when withZephyr() is called, so a
+    // function-exported config follows each command that loads it.
+    const target = resolveMetroTarget(zephyrOptions.target);
+    global.__ZEPHYR_METRO_CONFIGURED_TARGET__ = target ?? null;
+    if (!target) {
+      return metroConfig;
+    }
+
     // The publication command wrapper resolves it when it bundles with this config.
     global.__ZEPHYR_METRO_RUNTIME_MANIFEST__ = zephyrOptions.runtimeManifest;
 
     try {
-      return await applyZephyrToMetroConfig(metroConfig, zephyrOptions);
+      return await applyZephyrToMetroConfig(metroConfig, zephyrOptions, target);
     } catch (error) {
       handleGlobalError(error);
       return metroConfig; // Return original config on error
@@ -76,9 +94,28 @@ function assertConfiguredMetroTarget(target: unknown): void {
   }
 }
 
+/**
+ * The running Zephyr bundle command's platform, which an explicit `target` must match, or
+ * the explicit `target` outside a command. Undefined when neither is set.
+ */
+function resolveMetroTarget(
+  target: NativeBuildTarget | undefined
+): NativeBuildTarget | undefined {
+  const commandPlatform = global.__ZEPHYR_METRO_BUNDLE_PLATFORM__;
+  if (target && commandPlatform && target !== commandPlatform) {
+    // Configuring for `target` would publish a `commandPlatform` bundle that loads
+    // `target` remotes. The command wrapper reports this as a ZephyrError.
+    throw new Error(
+      `withZephyr({ target: ${JSON.stringify(target)} }) does not match the Zephyr bundle command's --platform ${JSON.stringify(commandPlatform)}. Remove \`target\` to follow --platform, or run the command with --platform ${JSON.stringify(target)}.`
+    );
+  }
+  return commandPlatform ?? target;
+}
+
 async function applyZephyrToMetroConfig(
   metroConfig: ConfigT,
-  zephyrOptions: ZephyrMetroOptions
+  zephyrOptions: ZephyrMetroOptions,
+  target: NativeBuildTarget
 ): Promise<ConfigT> {
   const projectRoot = metroConfig.projectRoot || process.cwd();
   const manifestPath = zephyrOptions.manifestPath || '/zephyr-manifest.json';
@@ -96,9 +133,7 @@ async function applyZephyrToMetroConfig(
   }
 
   try {
-    if (zephyrOptions.target) {
-      zephyr_engine.env.target = zephyrOptions.target;
-    }
+    zephyr_engine.env.target = target;
 
     // Extract remote dependencies from zephyr options
     const dependencyPairs = extractMetroRemoteDependencies(zephyrOptions.remotes || {});

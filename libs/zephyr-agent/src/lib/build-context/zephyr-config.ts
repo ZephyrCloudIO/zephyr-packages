@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createJiti } from 'jiti';
 import { ZeErrors, ZephyrError } from '../errors';
 import { redactString } from '../security/redaction';
+import { ZE_TARGET_PLACEHOLDER } from './ze-util-parse-ze-dependencies';
 
 /** User-authored Zephyr project configuration. */
 export type ZephyrDependencyUrlMode = 'selector' | 'version';
@@ -29,8 +30,10 @@ export interface ZephyrConfig {
   /**
    * Environment this build is labeled for: the value a tag's "Environment is ..."
    * condition matches, the same as `ZE_ENV`. `${target}` is replaced with the build
-   * target, so `production-${target}` labels an iOS build `production-ios`. A non-empty
-   * `ZE_ENV` wins over this field.
+   * target, so `production-${target}` labels an iOS build `production-ios`; other
+   * `${...}` placeholders are rejected. A non-empty `ZE_ENV` wins over this field. Every
+   * upload is labeled, from any machine or branch: leave it `undefined` outside CI, or
+   * give the tag an `isCI` or branch condition, to keep local builds out of the tag.
    */
   environment?: string;
 }
@@ -249,7 +252,7 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     'runtimeManifest',
     configPath
   );
-  const environment = readOptionalString(value['environment'], 'environment', configPath);
+  const environment = readEnvironment(value['environment'], configPath);
 
   return Object.freeze({
     ...(org ? { org } : {}),
@@ -276,6 +279,21 @@ function readDependencyUrlMode(
     );
   }
   return value;
+}
+
+/** A label with a placeholder other than `${target}` would never match a tag condition. */
+function readEnvironment(value: unknown, configPath: string): string | undefined {
+  const environment = readOptionalString(value, 'environment', configPath);
+  const unsupported = environment
+    ?.replaceAll(ZE_TARGET_PLACEHOLDER, '')
+    .match(/\$\{[^}]*\}?/)?.[0];
+  if (unsupported) {
+    throwConfigError(
+      configPath,
+      `environment supports only the ${ZE_TARGET_PLACEHOLDER} placeholder, found ${unsupported}`
+    );
+  }
+  return environment;
 }
 
 function readOptionalString(

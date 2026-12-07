@@ -14,6 +14,7 @@ describe('zephyr config', () => {
     'ZEPHYR_REMOTE_DEPENDENCIES',
     'ZEPHYR_ENV_VARS',
     'ZEPHYR_CONFIG_TEST_SECRET',
+    'ZEPHYR_CONFIG_TEST_CI',
   ] as const;
   const originalConfigEnv = Object.fromEntries(
     configEnvKeys.map((key) => [key, process.env[key]])
@@ -161,6 +162,18 @@ describe('zephyr config', () => {
       ['export default { runtimeManifest: 42 }', /runtimeManifest must be a string/],
       ["export default { environment: '  ' }", /environment must not be empty/],
       ['export default { environment: 42 }', /environment must be a string/],
+      [
+        "export default { environment: 'prod-${platform}' }",
+        /environment supports only the \$\{target\} placeholder, found \$\{platform\}/,
+      ],
+      [
+        "export default { environment: '${target}-${env}' }",
+        /environment supports only the \$\{target\} placeholder, found \$\{env\}/,
+      ],
+      [
+        "export default { environment: 'prod-${target' }",
+        /environment supports only the \$\{target\} placeholder, found \$\{target/,
+      ],
     ] as const;
 
     for (const [source, expected] of cases) {
@@ -168,6 +181,32 @@ describe('zephyr config', () => {
       writeFileSync(join(root, 'zephyr.config.ts'), source);
       expect(() => getZephyrConfig(root)).toThrow(expected);
     }
+  });
+
+  it('accepts an environment computed in the config, including none', () => {
+    const load = (fileName: string, source: string) => {
+      const root = createRoot();
+      writeFileSync(join(root, fileName), source);
+      return getZephyrConfig(root);
+    };
+    const ciOnly =
+      "export default { environment: process.env['ZEPHYR_CONFIG_TEST_CI'] ? 'production-${target}' : undefined }";
+
+    expect(
+      load(
+        'zephyr.config.cjs',
+        "module.exports = { environment: 'a-${target}-${target}' }"
+      )
+    ).toEqual({ environment: 'a-${target}-${target}' });
+    expect(
+      load('zephyr.config.cjs', 'module.exports = { environment: undefined }')
+    ).toEqual({});
+    delete process.env['ZEPHYR_CONFIG_TEST_CI'];
+    expect(load('zephyr.config.ts', ciOnly)).toEqual({});
+    process.env['ZEPHYR_CONFIG_TEST_CI'] = 'true';
+    expect(load('zephyr.config.ts', ciOnly)).toEqual({
+      environment: 'production-${target}',
+    });
   });
 
   it('rejects ambiguous config files in the same directory', () => {

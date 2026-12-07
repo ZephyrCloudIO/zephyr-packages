@@ -132,7 +132,14 @@ when the bundle runs inside Xcode, Gradle, or EAS Build, which do not pass your 
 variables on. A non-empty `ZE_ENV` wins over the config value and is used as set (no
 placeholder), so CI can still pick the environment for a single run. The build log
 names the source: `Using environment: production-ios (from zephyr.config)` or
-`(from ZE_ENV)`. With neither set, the build has no environment.
+`(from ZE_ENV)`. With neither set, the build has no environment. Only the `${target}`
+placeholder is supported; any other `${...}` fails config validation.
+
+A committed `environment` labels every upload, from any machine and branch, so a local
+Release build moves a tag whose only condition is that environment. Give the tag an
+`isCI` or branch condition as well, or label only CI builds:
+`environment: process.env.CI ? 'production-${target}' : undefined` (`undefined` means no
+environment).
 
 The config is resolved once when a `ZephyrEngine` is created and is shared by every
 compiler participating in that application build. Restart the bundler after changing

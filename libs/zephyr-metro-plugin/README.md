@@ -291,7 +291,9 @@ module.exports = {
 };
 ```
 
-A non-empty `ZE_ENV` wins over the file, so CI can still pick the environment for a single run. The build log names the source: `Using environment: production-ios (from zephyr.config)`.
+A non-empty `ZE_ENV` wins over the file, so CI can still pick the environment for a single run. The build log names the source: `Using environment: production-ios (from zephyr.config)`. Only the `${target}` placeholder is supported.
+
+The committed field labels every upload, from any machine and branch, so a local Release build would move a tag whose only condition is `production-ios`. Give the tag an `isCI` or branch condition as well, or label only CI builds: `environment: process.env.CI ? 'production-${target}' : undefined`.
 
 ## Project Structure
 

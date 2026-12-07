@@ -76,8 +76,10 @@ final Module Federation configuration.
 
 `environment` labels each build for an environment, as `ZE_ENV` does, so tags with an
 "Environment is ..." condition pick it up. `${target}` is replaced with the build target
-(`production-ios`, `production-android`). Write it in plain quotes, not a template
-literal.
+(`production-ios`, `production-android`); no other placeholder is accepted. Write it in
+plain quotes, not a template literal. A committed value labels every upload, from any
+machine and branch: give such tags an `isCI` or branch condition too, or label only CI
+builds with `environment: process.env.CI ? 'production-${target}' : undefined`.
 
 Zephyr does not read identity overrides from environment variables (`ZE_ENV` overrides
 only `environment`) and never copies project config into `process.env`. The resolved

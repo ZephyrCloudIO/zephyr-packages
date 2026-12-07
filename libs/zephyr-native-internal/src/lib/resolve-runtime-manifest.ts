@@ -74,10 +74,14 @@ export async function resolveRuntimeManifestUrl(
         throw invalid(
           `names no tag or environment of ${application_uid}: create "${label}" before building`
         );
+      case 'LABEL_URL_UNAVAILABLE':
+        throw invalid(
+          `names "${label}" of ${application_uid}, whose URL Zephyr cannot determine yet: it is locked with no URL, or the application's deployment integration cannot be read. Unlock it or check the integration`
+        );
       case 'NOT_FOUND_APPLICATION':
         throw invalid(
           application_uid === engine.application_uid
-            ? `names ${application_uid}, which does not exist yet or which you cannot read. Zephyr creates an application on its first upload: build once without runtimeManifest, create "${label}", then add runtimeManifest back`
+            ? `names ${application_uid}, which does not exist yet or which you cannot read. Create the application (the createApplication API, or one build without runtimeManifest), create "${label}", then build with runtimeManifest`
             : `names ${application_uid}, which does not exist or which you cannot read`
         );
     }

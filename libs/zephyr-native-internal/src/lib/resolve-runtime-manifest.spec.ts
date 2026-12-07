@@ -173,12 +173,22 @@ describe('resolveRuntimeManifestUrl', () => {
     );
   });
 
-  it('explains the first upload when the app itself does not exist yet', async () => {
+  it('says how to create the app when it does not exist yet', async () => {
     mocks.resolve.mockRejectedValueOnce(resolverFailure('NOT_FOUND_APPLICATION'));
 
     await expect(
       resolveRuntimeManifestUrl(engine(), '@production-${target}')
-    ).rejects.toThrow('Zephyr creates an application on its first upload');
+    ).rejects.toThrow(
+      'Create the application (the createApplication API, or one build without runtimeManifest), create "production-ios"'
+    );
+  });
+
+  it('explains a label whose URL Zephyr cannot determine', async () => {
+    mocks.resolve.mockRejectedValueOnce(resolverFailure('LABEL_URL_UNAVAILABLE'));
+
+    await expect(
+      resolveRuntimeManifestUrl(engine(), '@production-${target}')
+    ).rejects.toThrow('whose URL Zephyr cannot determine yet: it is locked with no URL');
   });
 
   it('keeps other lookup failures as they are', async () => {

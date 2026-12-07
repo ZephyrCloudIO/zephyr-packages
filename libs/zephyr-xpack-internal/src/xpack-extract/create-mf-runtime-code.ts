@@ -152,7 +152,6 @@ export function xpack_delegate_module_template(): unknown {
 
         try {
           if (
-            typeof __ZE_WEBPACK_REQUIRE__ !== 'undefined' &&
             typeof __ZE_WEBPACK_REQUIRE__.l === 'function' &&
             // @ts-expect-error - library_type is inherited enum type instead of string
             library_type !== 'module'

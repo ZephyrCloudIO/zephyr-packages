@@ -239,7 +239,12 @@ function isTimeoutError(candidate: HttpLikeError): boolean {
   );
 }
 
-function normalizeRequestError(error: unknown, url: URL, method: string): Error {
+function normalizeRequestError(
+  error: unknown,
+  url: URL,
+  method: string,
+  retried: boolean
+): Error {
   if (error instanceof ZephyrError) return error;
 
   const candidate = toHttpLikeError(error);
@@ -286,7 +291,7 @@ function normalizeRequestError(error: unknown, url: URL, method: string): Error 
       failure: timedOut ? 'timeout' : 'network',
       url: redactUrl(url),
       detail: redactString(
-        `${timedOut ? 'The request timed out' : 'The request failed'} after retries (${candidate.code ?? candidate.message})`
+        `${timedOut ? 'The request timed out' : 'The request failed'}${retried ? ' after retries' : ''} (${candidate.code ?? candidate.message})`
       ),
       method,
     });
@@ -374,7 +379,7 @@ export async function fetchWithRetries(
         (await waitForRetry(attempt, deadline, options.signal));
 
       if (canRetry) continue;
-      throw normalizeRequestError(error, url, method);
+      throw normalizeRequestError(error, url, method, attempt > 0);
     }
   }
 

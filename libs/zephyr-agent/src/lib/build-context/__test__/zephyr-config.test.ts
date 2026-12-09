@@ -53,7 +53,7 @@ describe('zephyr config', () => {
         },
         dependencyUrlMode: 'version',
         runtimeManifest: ' @dev-\${target} ',
-        environment: ' production-\${target} ',
+        buildEnv: ' production-\${target} ',
       } satisfies Record<string, unknown>;`
     );
 
@@ -68,7 +68,7 @@ describe('zephyr config', () => {
       },
       dependencyUrlMode: 'version',
       runtimeManifest: '@dev-${target}',
-      environment: 'production-${target}',
+      buildEnv: 'production-${target}',
     });
     expect(Object.isFrozen(config)).toBe(true);
     expect(Object.isFrozen(config.remoteDependencies)).toBe(true);
@@ -160,20 +160,22 @@ describe('zephyr config', () => {
       ],
       ["export default { runtimeManifest: '' }", /runtimeManifest must not be empty/],
       ['export default { runtimeManifest: 42 }', /runtimeManifest must be a string/],
-      ["export default { environment: '  ' }", /environment must not be empty/],
-      ['export default { environment: 42 }', /environment must be a string/],
+      ["export default { buildEnv: '  ' }", /buildEnv must not be empty/],
+      ['export default { buildEnv: 42 }', /buildEnv must be a string/],
       [
-        "export default { environment: 'prod-${platform}' }",
-        /environment supports only the \$\{target\} placeholder, found \$\{platform\}/,
+        "export default { buildEnv: 'prod-${platform}' }",
+        /buildEnv supports only the \$\{target\} placeholder, found \$\{platform\}/,
       ],
       [
-        "export default { environment: '${target}-${env}' }",
-        /environment supports only the \$\{target\} placeholder, found \$\{env\}/,
+        "export default { buildEnv: '${target}-${env}' }",
+        /buildEnv supports only the \$\{target\} placeholder, found \$\{env\}/,
       ],
       [
-        "export default { environment: 'prod-${target' }",
-        /environment supports only the \$\{target\} placeholder, found \$\{target/,
+        "export default { buildEnv: 'prod-${target' }",
+        /buildEnv supports only the \$\{target\} placeholder, found \$\{target/,
       ],
+      // The Build Env field is `buildEnv`; `environment` was never released.
+      ["export default { environment: 'production' }", /unknown field: environment/],
     ] as const;
 
     for (const [source, expected] of cases) {
@@ -183,29 +185,26 @@ describe('zephyr config', () => {
     }
   });
 
-  it('accepts an environment computed in the config, including none', () => {
+  it('accepts a Build Env computed in the config, including none', () => {
     const load = (fileName: string, source: string) => {
       const root = createRoot();
       writeFileSync(join(root, fileName), source);
       return getZephyrConfig(root);
     };
     const ciOnly =
-      "export default { environment: process.env['ZEPHYR_CONFIG_TEST_CI'] ? 'production-${target}' : undefined }";
+      "export default { buildEnv: process.env['ZEPHYR_CONFIG_TEST_CI'] ? 'production-${target}' : undefined }";
 
     expect(
-      load(
-        'zephyr.config.cjs',
-        "module.exports = { environment: 'a-${target}-${target}' }"
-      )
-    ).toEqual({ environment: 'a-${target}-${target}' });
-    expect(
-      load('zephyr.config.cjs', 'module.exports = { environment: undefined }')
-    ).toEqual({});
+      load('zephyr.config.cjs', "module.exports = { buildEnv: 'a-${target}-${target}' }")
+    ).toEqual({ buildEnv: 'a-${target}-${target}' });
+    expect(load('zephyr.config.cjs', 'module.exports = { buildEnv: undefined }')).toEqual(
+      {}
+    );
     delete process.env['ZEPHYR_CONFIG_TEST_CI'];
     expect(load('zephyr.config.ts', ciOnly)).toEqual({});
     process.env['ZEPHYR_CONFIG_TEST_CI'] = 'true';
     expect(load('zephyr.config.ts', ciOnly)).toEqual({
-      environment: 'production-${target}',
+      buildEnv: 'production-${target}',
     });
   });
 

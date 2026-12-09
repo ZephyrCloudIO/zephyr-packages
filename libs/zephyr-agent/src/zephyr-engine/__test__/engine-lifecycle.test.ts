@@ -149,7 +149,7 @@ describe('ZephyrEngine build lifecycle', () => {
     value.build_failed();
   });
 
-  describe('build environment', () => {
+  describe('Build Env', () => {
     const originalZeEnv = process.env['ZE_ENV'];
 
     afterEach(() => {
@@ -157,8 +157,8 @@ describe('ZephyrEngine build lifecycle', () => {
       else process.env['ZE_ENV'] = originalZeEnv;
     });
 
-    async function createWithConfigEnvironment(): Promise<ZephyrEngine> {
-      mocks.getZephyrConfig.mockReturnValue({ environment: 'production-${target}' });
+    async function createWithConfigBuildEnv(): Promise<ZephyrEngine> {
+      mocks.getZephyrConfig.mockReturnValue({ buildEnv: 'production-${target}' });
       mocks.getPackageJson.mockResolvedValue({ name: 'app', version: '1.0.0' });
       mocks.getGitInfo.mockResolvedValue({
         app: { org: 'org', project: 'project' },
@@ -170,15 +170,15 @@ describe('ZephyrEngine build lifecycle', () => {
       return ZephyrEngine.create({ builder: 'metro', context: '/workspace/app' });
     }
 
-    function loggedEnvironment(): unknown {
+    function loggedBuildEnv(): unknown {
       return mocks.logEvent.mock.calls
         .map(([event]) => event as { action?: string; message?: string })
         .find((event) => event.action === 'build:info:env')?.message;
     }
 
-    it('labels every consumer with the config environment for the final target', async () => {
+    it('labels every consumer with the config Build Env for the final target', async () => {
       delete process.env['ZE_ENV'];
-      const value = await createWithConfigEnvironment();
+      const value = await createWithConfigBuildEnv();
       expect(value.env.env).toBe('production-web');
 
       value.env.target = 'ios';
@@ -194,17 +194,19 @@ describe('ZephyrEngine build lifecycle', () => {
       });
 
       await value.build_finished();
-      expect(loggedEnvironment()).toMatch(/production-ios.*\(from zephyr\.config\)/);
+      expect(loggedBuildEnv()).toMatch(
+        /^Using build env: .*production-ios.*\(from zephyr\.config\)$/
+      );
     });
 
-    it('lets a non-empty ZE_ENV win over the config environment', async () => {
+    it('lets a non-empty ZE_ENV win over the config Build Env', async () => {
       process.env['ZE_ENV'] = 'other';
-      const value = await createWithConfigEnvironment();
+      const value = await createWithConfigBuildEnv();
       value.env.target = 'android';
 
       expect(value.env.env).toBe('other');
       await value.build_finished();
-      expect(loggedEnvironment()).toMatch(/other.*\(from ZE_ENV\)/);
+      expect(loggedBuildEnv()).toMatch(/^Using build env: .*other.*\(from ZE_ENV\)$/);
     });
   });
 

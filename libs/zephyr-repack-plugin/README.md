@@ -175,20 +175,20 @@ module.exports = {
 
 The build resolves the label's alias URL (never a version URL) and reports a Zephyr error when the label does not exist for that platform (fatal in CI or with `ZE_FAIL_BUILD=true`, like other Zephyr configuration errors). At runtime, the app's first remote request applies the `zephyr-manifest.json` persisted by the previous launch (its remote overrides and `ZE_PUBLIC_*` values), then refreshes the stored copy in the background; changes made in the dashboard apply on the next launch or `ZephyrNativeCache.reloadApp()`. The first launch, and apps without `zephyr-native-cache` registered, keep the build-time remotes and values. Use separate iOS and Android labels.
 
-### Build environment
+### Build Env
 
-Tags with an "Environment is ..." condition pick up builds labeled for that environment. Xcode, Gradle and EAS Build run the bundle command without your shell's variables, so set the label in `zephyr.config.*` instead of prefixing commands with `ZE_ENV`. `${target}` is replaced with the build platform:
+`buildEnv` is the config-file form of `ZE_ENV`: the Build Env of the upload, which a tag's **Build Env** condition matches. It is not the name of an application environment. Xcode, Gradle and EAS Build run the bundle command without your shell's variables, so set it in `zephyr.config.*` instead of prefixing commands with `ZE_ENV`. `${target}` is replaced with the build platform:
 
 ```js
 // zephyr.config.cjs
 module.exports = {
-  environment: 'production-${target}', // production-ios, production-android
+  buildEnv: 'production-${target}', // production-ios, production-android
 };
 ```
 
-A non-empty `ZE_ENV` wins over the file, so CI can still pick the environment for a single run. The build log names the source: `Using environment: production-ios (from zephyr.config)`. Only the `${target}` placeholder is supported.
+A non-empty `ZE_ENV` wins over the file, so CI can still pick the Build Env for a single run. The build log names the source: `Using build env: production-ios (from zephyr.config)`. Only the `${target}` placeholder is supported.
 
-The committed field labels every upload, from any machine and branch, so a local Release build would move a tag whose only condition is `production-ios`. Give the tag an `isCI` or branch condition as well, or label only CI builds: `environment: process.env.CI ? 'production-${target}' : undefined`.
+The committed field applies to every upload, from any machine and branch, so a local Release build would move a tag whose only condition is "Build Env is `production-ios`". Give the tag an `isCI` or branch condition as well, or set it only for CI builds: `buildEnv: process.env.CI ? 'production-${target}' : undefined`.
 
 ## Creation command
 

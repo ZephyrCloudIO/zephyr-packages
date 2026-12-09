@@ -28,14 +28,15 @@ export interface ZephyrConfig {
    */
   runtimeManifest?: string;
   /**
-   * Environment this build is labeled for: the value a tag's "Environment is ..."
-   * condition matches, the same as `ZE_ENV`. `${target}` is replaced with the build
-   * target, so `production-${target}` labels an iOS build `production-ios`; other
-   * `${...}` placeholders are rejected. A non-empty `ZE_ENV` wins over this field. Every
-   * upload is labeled, from any machine or branch: leave it `undefined` outside CI, or
-   * give the tag an `isCI` or branch condition, to keep local builds out of the tag.
+   * The config-file form of `ZE_ENV`: the Build Env of the upload, which a tag's Build
+   * Env condition matches. It is not the name of an application environment. `${target}`
+   * is replaced with the build target, so `production-${target}` gives an iOS build the
+   * Build Env `production-ios`; other `${...}` placeholders are rejected. A non-empty
+   * `ZE_ENV` wins over this field. Every upload gets it, from any machine or branch:
+   * leave it `undefined` outside CI, or give the tag an `isCI` or branch condition, to
+   * keep local builds out of the tag.
    */
-  environment?: string;
+  buildEnv?: string;
 }
 
 export type ResolvedZephyrConfig = Readonly<
@@ -60,7 +61,7 @@ const CONFIG_FIELDS = new Set<keyof ZephyrConfig>([
   'remoteDependencies',
   'dependencyUrlMode',
   'runtimeManifest',
-  'environment',
+  'buildEnv',
 ]);
 
 const CONFIG_ERROR_MAX_LENGTH = 1_000;
@@ -252,7 +253,7 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     'runtimeManifest',
     configPath
   );
-  const environment = readEnvironment(value['environment'], configPath);
+  const buildEnv = readBuildEnv(value['buildEnv'], configPath);
 
   return Object.freeze({
     ...(org ? { org } : {}),
@@ -261,7 +262,7 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     ...(remoteDependencies ? { remoteDependencies } : {}),
     ...(dependencyUrlMode ? { dependencyUrlMode } : {}),
     ...(runtimeManifest ? { runtimeManifest } : {}),
-    ...(environment ? { environment } : {}),
+    ...(buildEnv ? { buildEnv } : {}),
   });
 }
 
@@ -281,24 +282,27 @@ function readDependencyUrlMode(
   return value;
 }
 
-/** A label with a placeholder other than `${target}` would never match a tag condition. */
-function readEnvironment(value: unknown, configPath: string): string | undefined {
-  const environment = readOptionalString(value, 'environment', configPath);
-  const unsupported = environment
+/**
+ * A Build Env with a placeholder other than `${target}` would never match a tag
+ * condition.
+ */
+function readBuildEnv(value: unknown, configPath: string): string | undefined {
+  const buildEnv = readOptionalString(value, 'buildEnv', configPath);
+  const unsupported = buildEnv
     ?.replaceAll(ZE_TARGET_PLACEHOLDER, '')
     .match(/\$\{[^}]*\}?/)?.[0];
   if (unsupported) {
     throwConfigError(
       configPath,
-      `environment supports only the ${ZE_TARGET_PLACEHOLDER} placeholder, found ${unsupported}`
+      `buildEnv supports only the ${ZE_TARGET_PLACEHOLDER} placeholder, found ${unsupported}`
     );
   }
-  return environment;
+  return buildEnv;
 }
 
 function readOptionalString(
   value: unknown,
-  field: 'org' | 'project' | 'appName' | 'runtimeManifest' | 'environment',
+  field: 'org' | 'project' | 'appName' | 'runtimeManifest' | 'buildEnv',
   configPath: string
 ): string | undefined {
   if (value === undefined) {

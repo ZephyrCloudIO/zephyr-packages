@@ -88,7 +88,7 @@ describe('getModuleFederationBuildMetadata', () => {
     expect(result.modules).toEqual([]);
   });
 
-  it('labels webpack and rspack build stats with the engine environment', async () => {
+  it('labels webpack and rspack build stats with the engine Build Env', async () => {
     const buildStats = async (environment: string | undefined) => {
       const engine = {
         application_uid: 'web.project.org',
@@ -128,7 +128,7 @@ describe('getModuleFederationBuildMetadata', () => {
     expect(labeled.environment).toBe('production-web');
     expect(labeled.context).toMatchObject({ env: 'production-web' });
 
-    // Without a resolved environment the legacy graph keeps its 'development' default.
+    // Without a resolved Build Env the legacy graph keeps its 'development' default.
     const unlabeled = await buildStats(undefined);
     expect(unlabeled.environment).toBe('development');
     expect(unlabeled.context).toMatchObject({ env: undefined });

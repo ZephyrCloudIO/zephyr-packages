@@ -51,7 +51,7 @@ export async function create_dependency_build_context(
 ): Promise<string> {
   const app_config = await engine.application_configuration;
   if (engine.env.env) {
-    ze_log.config('Using environment:', engine.env.env);
+    ze_log.config('Using build env:', engine.env.env);
   }
   const build_context_json = {
     target,

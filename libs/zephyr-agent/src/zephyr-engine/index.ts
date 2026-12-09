@@ -17,7 +17,7 @@ import {
 } from 'zephyr-edge-contract';
 import { checkAuth } from '../lib/auth/login';
 import type { ZePackageJson } from '../lib/build-context/ze-package-json.type';
-import { resolveBuildEnvironment } from '../lib/build-context/build-environment';
+import { resolveBuildEnv } from '../lib/build-context/build-env';
 import { applyTargetPlaceholder } from '../lib/build-context/ze-util-parse-ze-dependencies';
 import { type ZeGitInfo, getGitInfo } from '../lib/build-context/ze-util-get-git-info';
 import { getPackageJson } from '../lib/build-context/ze-util-read-package-json';
@@ -189,9 +189,9 @@ export class ZephyrEngine {
     isCI: boolean;
     target: Platform;
     /**
-     * Environment this build is labeled for (`ZE_ENV`, else the config `environment` for
-     * the current `target`). Resolved on every read, so it follows a target set after
-     * `create`.
+     * Build Env of this build (`ZE_ENV`, else the config `buildEnv` for the current
+     * `target`): the label a tag's Build Env condition matches. Resolved on every read,
+     * so it follows a target set after `create`.
      */
     readonly env?: string | undefined;
     ssr?: boolean;
@@ -601,16 +601,16 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
       const if_target_is_react_native =
         zephyr_engine.env.target === 'ios' || zephyr_engine.env.target === 'android';
 
-      const environment = resolveBuildEnvironment(
+      const buildEnv = resolveBuildEnv(
         zephyr_engine.zephyrConfig,
         zephyr_engine.env.target ?? 'web'
       );
-      if (environment) {
+      if (buildEnv) {
         logger({
           level: 'info',
           action: 'build:info:env',
           ignore: true,
-          message: `Using environment: ${cyanBright(environment.name)} (from ${environment.source})`,
+          message: `Using build env: ${cyanBright(buildEnv.name)} (from ${buildEnv.source})`,
         });
       }
 
@@ -899,7 +899,7 @@ function createEngineEnv(ze: ZephyrEngine): ZephyrEngine['env'] {
     // Adapters assign `target` after `create`; resolving on read labels the build for
     // the target it is actually built for, in build stats, the resolver and logs alike.
     get env() {
-      return resolveBuildEnvironment(ze.zephyrConfig, this.target ?? 'web')?.name;
+      return resolveBuildEnv(ze.zephyrConfig, this.target ?? 'web')?.name;
     },
   };
 }

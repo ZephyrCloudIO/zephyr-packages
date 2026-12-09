@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 
 // Mock zephyr-agent - must be before imports
 rs.mock('zephyr-agent', () => {
-  const mockEngine = {
+  // A fresh engine per create(), starting on the engine's own default target, so a
+  // case cannot pass on the target an earlier case set.
+  const createMockEngine = () => ({
     application_uid: 'testapp.project.org',
-    env: { target: 'ios' as const },
+    env: { target: 'web' as string },
     build_id: Promise.resolve('build-id'),
     build_failed: rs.fn(),
     resolve_remote_dependencies: rs.fn().mockResolvedValue([
@@ -17,7 +19,7 @@ rs.mock('zephyr-agent', () => {
         resolved_url: 'http://cdn.example.com/remote.js',
       },
     ]),
-  };
+  });
 
   const mockZeLog = {
     config: rs.fn(),
@@ -30,7 +32,7 @@ rs.mock('zephyr-agent', () => {
     isZephyrDisabled: () => process.env['ZE_DISABLED'] === 'true',
     ze_log: mockZeLog,
     ZephyrEngine: {
-      create: rs.fn().mockResolvedValue(mockEngine),
+      create: rs.fn().mockImplementation(async () => createMockEngine()),
     },
     ZephyrError: {
       format: rs.fn().mockImplementation((err) => String(err)),
@@ -86,6 +88,124 @@ describe('withZephyr integration', () => {
 
   beforeEach(() => {
     rs.clearAllMocks();
+    // Most cases run inside a Zephyr bundle command, as the command wrapper sets up.
+    global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = { platform: 'ios' };
+  });
+
+  afterEach(() => {
+    delete global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
+    delete global.__ZEPHYR_METRO_CONFIGURED_TARGET__;
+    delete global.__ZEPHYR_METRO_RUNTIME_MANIFEST__;
+    delete global.__ZEPHYR_METRO_ENV_REWRITE__;
+  });
+
+  describe('target platform', () => {
+    const engineTargets = async () => {
+      const { ZephyrEngine } = await import('zephyr-agent');
+      return Promise.all(
+        rs
+          .mocked(ZephyrEngine.create)
+          .mock.results.map(async (result) => (await result.value).env.target)
+      );
+    };
+
+    it('outside a Zephyr bundle command without a target, only compiles ZE_PUBLIC_* reads to build-time values', async () => {
+      delete global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
+      const { ZephyrEngine, ze_log, logFn } = await import('zephyr-agent');
+      const config = structuredClone(baseMetroConfig);
+
+      const result = await withZephyr({
+        name: 'TestApp',
+        remotes: { RemoteApp: 'RemoteApp@http://localhost:9000/remoteEntry.js' },
+        runtimeManifest: '@production-${target}',
+      })(config);
+
+      // No engine means no auth, application config, build id or remote resolution.
+      expect(ZephyrEngine.create).not.toHaveBeenCalled();
+      expect(fs.promises.writeFile).not.toHaveBeenCalled();
+      expect(logFn).not.toHaveBeenCalled();
+      expect(ze_log.config).toHaveBeenCalledWith(
+        expect.stringContaining('Zephyr is not configured')
+      );
+      expect(result).toEqual({
+        ...baseMetroConfig,
+        transformer: { babelTransformerPath: expect.any(String) },
+      });
+      expect(path.dirname(String(result.transformer?.babelTransformerPath))).toBe(
+        path.join('/project', 'node_modules', '.zephyr-metro')
+      );
+      // The transformer gets the build-time values and no application UID, so reads
+      // compile to those values (env-transformer.spec runs that through Metro).
+      expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
+      const source = String(rs.mocked(fs.writeFileSync).mock.calls[0]?.[1]);
+      expect(source).toContain('"buildEnv":{"ZE_PUBLIC_DEMO":"build"}');
+      expect(source).not.toContain('applicationUid');
+      expect(global.__ZEPHYR_METRO_ENV_REWRITE__).toBeUndefined();
+      expect(global.__ZEPHYR_METRO_RUNTIME_MANIFEST__).toBeUndefined();
+      expect(global.__ZEPHYR_METRO_CONFIGURED_TARGET__).toBeNull();
+    });
+
+    it("targets the running command's platform without a target", async () => {
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = { platform: 'android' };
+
+      await withZephyr({ name: 'TestApp' })(baseMetroConfig);
+
+      expect(await engineTargets()).toEqual(['android']);
+      expect(global.__ZEPHYR_METRO_CONFIGURED_TARGET__).toBe('android');
+    });
+
+    it('reads the platform when the config is evaluated, not when withZephyr() is called', async () => {
+      delete global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
+      const enhancer = withZephyr({ name: 'TestApp' });
+
+      // A function-exported metro.config.js: evaluated again by each command that loads it.
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = { platform: 'android' };
+      await enhancer(baseMetroConfig);
+
+      expect(await engineTargets()).toEqual(['android']);
+    });
+
+    it('keeps an explicit target outside a Zephyr bundle command', async () => {
+      delete global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
+
+      await withZephyr({ name: 'TestApp', target: 'android' })(baseMetroConfig);
+
+      expect(await engineTargets()).toEqual(['android']);
+      expect(global.__ZEPHYR_METRO_CONFIGURED_TARGET__).toBe('android');
+    });
+
+    it("accepts an explicit target that matches the command's platform silently", async () => {
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = { platform: 'android' };
+      const { logFn } = await import('zephyr-agent');
+
+      await withZephyr({ name: 'TestApp', target: 'android' })(baseMetroConfig);
+
+      expect(await engineTargets()).toEqual(['android']);
+      expect(logFn).not.toHaveBeenCalled();
+    });
+
+    it("uses the command's platform over a differing target and warns once per command", async () => {
+      const { logFn } = await import('zephyr-agent');
+      const enhancer = withZephyr({ name: 'TestApp', target: 'ios' });
+
+      // MF's bundle command evaluates a function-exported config a second time.
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = { platform: 'android' };
+      await enhancer(baseMetroConfig);
+      await enhancer(baseMetroConfig);
+
+      expect(await engineTargets()).toEqual(['android', 'android']);
+      expect(global.__ZEPHYR_METRO_CONFIGURED_TARGET__).toBe('android');
+      expect(logFn).toHaveBeenCalledTimes(1);
+      expect(logFn).toHaveBeenCalledWith(
+        'warn',
+        'withZephyr({ target: "ios" }) differs from the Zephyr bundle command\'s --platform "android"; configuring Metro for "android". Remove `target` from withZephyr(): it follows --platform.'
+      );
+
+      // The next command reports it again.
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = { platform: 'android' };
+      await enhancer(baseMetroConfig);
+      expect(logFn).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('ZE_DISABLED=true', () => {
@@ -297,15 +417,23 @@ describe('withZephyr integration', () => {
   });
 
   describe('error handling', () => {
-    it('should return original config on ZephyrEngine.create error', async () => {
+    it('keeps ZE_PUBLIC_* reads at build-time values when Zephyr cannot be configured', async () => {
       const { ZephyrEngine, ze_log } = await import('zephyr-agent');
       ZephyrEngine.create.mockRejectedValueOnce(new Error('Engine init failed'));
 
       const enhancer = withZephyr({ name: 'TestApp' });
       const result = await enhancer(baseMetroConfig);
 
-      expect(result).toEqual(baseMetroConfig);
       expect(ze_log.error).toHaveBeenCalled();
+      // Only the build-time env rewrite: no resolver or middleware changes, no UID.
+      expect(result).toEqual({
+        ...baseMetroConfig,
+        transformer: { babelTransformerPath: expect.any(String) },
+      });
+      const source = String(rs.mocked(fs.writeFileSync).mock.calls[0]?.[1]);
+      expect(source).toContain('"buildEnv":{"ZE_PUBLIC_DEMO":"build"}');
+      expect(source).not.toContain('applicationUid');
+      expect(fs.promises.writeFile).not.toHaveBeenCalled();
     });
   });
 

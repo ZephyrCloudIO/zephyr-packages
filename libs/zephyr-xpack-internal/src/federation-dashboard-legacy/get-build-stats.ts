@@ -164,6 +164,7 @@ export async function getBuildStats<ZephyrAgentProps extends KnownAgentProps>({
     app,
     git,
     context,
+    environment: context.env,
   });
 
   ze_log.app('process webpack graph.pluginOptions', pluginOptions);

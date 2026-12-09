@@ -105,22 +105,43 @@ export default defineConfig({
   },
   dependencyUrlMode: 'version',
   runtimeManifest: '@production-${target}',
+  buildEnv: 'production-${target}',
 });
 ```
 
 Name the file `zephyr.config.ts`, `.mts`, `.cts`, `.js`, `.mjs`, or `.cjs`. Only
-`org`, `project`, `appName`, `remoteDependencies`, `dependencyUrlMode`, and
-`runtimeManifest` are valid.
+`org`, `project`, `appName`, `remoteDependencies`, `dependencyUrlMode`,
+`runtimeManifest`, and `buildEnv` are valid.
 Config identity wins over Git inference, `appName` wins over the package name, and
 config remotes win by key over `package.json` `zephyr:dependencies`.
 `dependencyUrlMode: 'version'` keeps tag, environment, and workspace selection while
 embedding the resolved immutable version URLs in Module Federation configuration. The
-default `selector` mode preserves mutable tag and environment URLs. Environment identity
-overrides are not supported, and config loading never mutates `process.env`.
+default `selector` mode preserves mutable tag and environment URLs. Environment
+variables do not override the identity or remotes in the file (only `ZE_ENV` overrides
+`buildEnv`, below), and config loading never mutates `process.env`.
 `runtimeManifest` is optional and accepted by every integration, but only the Metro and
 Re.Pack plugins act on it: they bind the tag or environment's `zephyr-manifest.json` as
 the native app's runtime manifest. A `withZephyr({ runtimeManifest })` option wins over
 the config file. Selector validity is checked when the build resolves it.
+
+`buildEnv` is the config-file form of `ZE_ENV`: the Build Env of the upload, which a
+tag's **Build Env** condition matches. It is not the name of an application
+environment. A tag whose condition is "Build Env is `production-ios`" picks up builds
+whose Build Env is `production-ios`. `${target}` in the value is replaced with the build
+target, so one file gives iOS builds the Build Env `production-ios` and Android builds
+`production-android`. Use it when the bundle runs inside Xcode, Gradle, or EAS Build,
+which do not pass your shell's variables on. A non-empty `ZE_ENV` wins over the config
+value and is used as set (no placeholder), so CI can still pick the Build Env for a
+single run. The build log names the source:
+`Using build env: production-ios (from zephyr.config)` or `(from ZE_ENV)`. With neither
+set, the build has no Build Env. Only the `${target}` placeholder is supported; any
+other `${...}` fails config validation.
+
+A committed `buildEnv` applies to every upload, from any machine and branch, so a local
+Release build moves a tag whose only condition is that Build Env. Give the tag an
+`isCI` or branch condition as well, or set it only for CI builds:
+`buildEnv: process.env.CI ? 'production-${target}' : undefined` (`undefined` means no
+Build Env).
 
 The config is resolved once when a `ZephyrEngine` is created and is shared by every
 compiler participating in that application build. Restart the bundler after changing

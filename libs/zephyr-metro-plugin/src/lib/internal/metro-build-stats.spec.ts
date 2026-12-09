@@ -1,19 +1,9 @@
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from '@rstest/core';
+import { describe, expect, it } from '@rstest/core';
 import type { ZephyrEngine } from 'zephyr-agent';
 import { createMinimalBuildStats, resolveCatalogDependencies } from './metro-build-stats';
-
-const originalZeEnv = process.env['ZE_ENV'];
-
-afterEach(() => {
-  if (originalZeEnv === undefined) {
-    delete process.env['ZE_ENV'];
-  } else {
-    process.env['ZE_ENV'] = originalZeEnv;
-  }
-});
 
 function createMockEngine(envOverrides: Partial<ZephyrEngine['env']> = {}): ZephyrEngine {
   return {
@@ -52,8 +42,6 @@ function createMockEngine(envOverrides: Partial<ZephyrEngine['env']> = {}): Zeph
 
 describe('createMinimalBuildStats', () => {
   it('forwards environment, target, and username from zephyr_engine', async () => {
-    delete process.env['ZE_ENV'];
-
     const stats = await createMinimalBuildStats(
       createMockEngine({ env: 'production-ios', target: 'ios', isCI: true })
     );
@@ -67,25 +55,7 @@ describe('createMinimalBuildStats', () => {
     });
   });
 
-  it('falls back to process.env.ZE_ENV when zephyr_engine.env.env is unset', async () => {
-    process.env['ZE_ENV'] = 'dev-ios';
-
-    const stats = await createMinimalBuildStats(
-      createMockEngine({ env: undefined, target: 'ios', isCI: false })
-    );
-
-    expect(stats.environment).toBe('dev-ios');
-    expect(stats.context).toEqual({
-      isCI: false,
-      username: 'ci-user',
-      env: 'dev-ios',
-      target: 'ios',
-    });
-  });
-
   it('defaults environment to an empty string when no environment is set', async () => {
-    delete process.env['ZE_ENV'];
-
     const stats = await createMinimalBuildStats(
       createMockEngine({ env: undefined, target: 'android', isCI: false })
     );

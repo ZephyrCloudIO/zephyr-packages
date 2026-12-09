@@ -190,6 +190,7 @@ export {
 export type { Platform, ZephyrBuildHooks, DeploymentInfo } from './zephyr-engine';
 export {
   create_dependency_build_context,
+  getResolveFailureCode,
   resolve_remote_dependency,
   type ZeResolvedDependency,
 } from './zephyr-engine/resolve_remote_dependency';

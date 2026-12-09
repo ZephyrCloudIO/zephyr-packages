@@ -36,8 +36,26 @@ export interface ZeResolvedDependency {
   entity_type?: 'version' | 'tag' | 'environment';
   /** Tag or environment name for label matches; absent from older resolver APIs. */
   entity_name?: string | null;
-  /** Platform of the matched version (`web` on a mobile fallback); absent from older APIs. */
+  /**
+   * Platform of the matched version (`web` on a mobile fallback); null for a tag or
+   * environment that points at no version; absent from older APIs.
+   */
   resolved_platform?: string | null;
+}
+
+interface ResolveRemoteDependencyParams {
+  application_uid: string;
+  version: string;
+  platform?: ZephyrBuildTarget;
+  build_context: string;
+  dependencyUrlMode?: ZephyrDependencyUrlMode;
+  /**
+   * Resolve `version` as a tag or environment name to the label itself, even when it
+   * points at no version for `platform` yet (`resolved_platform` is then null), and fail
+   * with `NOT_FOUND_LABEL` when no such label exists. Resolver APIs without this mode
+   * ignore it and resolve the label as usual.
+   */
+  labelAlias?: boolean;
 }
 
 /** Base64 build context the resolver matches `workspace:*` and environments against. */
@@ -67,13 +85,9 @@ function hasResolvedValue(data: unknown): data is { value: ZeResolvedDependency 
   return typeof data === 'object' && data !== null && 'value' in data && !!data.value;
 }
 
-export async function resolve_remote_dependency(params: {
-  application_uid: string;
-  version: string;
-  platform?: ZephyrBuildTarget;
-  build_context: string;
-  dependencyUrlMode?: ZephyrDependencyUrlMode;
-}): Promise<ZeResolvedDependency> {
+export async function resolve_remote_dependency(
+  params: ResolveRemoteDependencyParams
+): Promise<ZeResolvedDependency> {
   if (params.platform !== undefined) {
     assertZephyrBuildTarget(params.platform, 'resolve_remote_dependency({ platform })');
   }
@@ -99,19 +113,30 @@ export async function resolve_remote_dependency(params: {
   }
 }
 
+/**
+ * The resolver's reason code of a failed lookup (`NOT_FOUND_LABEL`,
+ * `NOT_FOUND_APPLICATION`, ...), when the API sent one.
+ */
+export function getResolveFailureCode(error: unknown): string | undefined {
+  if (!ZephyrError.is(error, ZeErrors.ERR_RESOLVE_REMOTES)) return undefined;
+  const body = error.data?.['error'];
+  const description =
+    typeof body === 'object' && body !== null && 'description' in body
+      ? body.description
+      : undefined;
+  if (typeof description !== 'string') return undefined;
+  const code = safe_json_parse<{ code?: unknown }>(description)?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
 async function request_remote_dependency({
   application_uid,
   version,
   platform,
   build_context,
   dependencyUrlMode,
-}: {
-  application_uid: string;
-  version: string;
-  platform?: ZephyrBuildTarget;
-  build_context: string;
-  dependencyUrlMode?: ZephyrDependencyUrlMode;
-}): Promise<ZeResolvedDependency> {
+  labelAlias,
+}: ResolveRemoteDependencyParams): Promise<ZeResolvedDependency> {
   const depUrl =
     ZE_API_ENDPOINT() +
     `${ze_api_gateway.resolve}/` +
@@ -129,6 +154,10 @@ async function request_remote_dependency({
 
   if (dependencyUrlMode) {
     resolveDependency.searchParams.append('url_mode', dependencyUrlMode);
+  }
+
+  if (labelAlias) {
+    resolveDependency.searchParams.append('label_alias', 'true');
   }
 
   try {

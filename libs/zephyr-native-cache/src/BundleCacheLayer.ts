@@ -302,8 +302,9 @@ export class BundleCacheLayer {
 
   /**
    * Current ETag of the remote's zephyr-manifest.json, or undefined when it can't serve
-   * as a validator. A response without an ETag settles that for the session; a request
-   * that fails is tried again on the next check.
+   * as a validator. A missing file or a response without an ETag settles that for the
+   * session; a request that fails or answers with another error is tried again on the
+   * next check.
    */
   private async fetchValidator(
     manifestUrl: string,
@@ -324,6 +325,7 @@ export class BundleCacheLayer {
       return undefined;
     }
     if (resp.status === 304) return known;
+    if (!resp.ok && resp.status !== 404) return undefined;
 
     const etag = (resp.ok && resp.headers.get('ETag')) || undefined;
     if (!etag) source.noValidator = true;

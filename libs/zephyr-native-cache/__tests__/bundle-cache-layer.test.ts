@@ -27,6 +27,8 @@ describe('BundleCacheLayer.checkForUpdates', () => {
   let zephyrManifestEtag: string | undefined;
   // Makes requests for zephyr-manifest.json fail, as when it can't be reached.
   let zephyrManifestDown: boolean;
+  // Status zephyr-manifest.json answers with instead, as during an edge incident.
+  let zephyrManifestStatus: number | undefined;
 
   function fetchCalls(url: string): number {
     return rs
@@ -40,10 +42,13 @@ describe('BundleCacheLayer.checkForUpdates', () => {
     (globalThis as { __ZEPHYR__?: unknown }).__ZEPHYR__ = undefined;
     zephyrManifestEtag = undefined;
     zephyrManifestDown = false;
+    zephyrManifestStatus = undefined;
     globalThis.fetch = rs.fn(
       async (input: string | URL | Request, init?: RequestInit) => {
         if (String(input) !== ZEPHYR_MANIFEST_URL) return Response.json({});
         if (zephyrManifestDown) throw new TypeError('Network request failed');
+        if (zephyrManifestStatus)
+          return new Response(null, { status: zephyrManifestStatus });
         if (!zephyrManifestEtag) return new Response('not found', { status: 404 });
         if (new Headers(init?.headers).get('If-None-Match') === zephyrManifestEtag) {
           return new Response(null, { status: 304 });
@@ -209,6 +214,23 @@ describe('BundleCacheLayer.checkForUpdates', () => {
     await layer.checkForUpdates();
     expect(fetchCalls(MANIFEST_URL)).toBe(2);
     await layer.checkForUpdates();
+    expect(fetchCalls(MANIFEST_URL)).toBe(2);
+  });
+
+  it('asks for zephyr-manifest.json again after a server error', async () => {
+    zephyrManifestEtag = 'W/"v1"';
+    zephyrManifestStatus = 503;
+    const layer = await coldStart();
+
+    await layer.checkForUpdates();
+    expect(fetchCalls(MANIFEST_URL)).toBe(1);
+
+    // The edge recovers: the next check takes the ETag, the one after is validated by it.
+    zephyrManifestStatus = undefined;
+    await layer.checkForUpdates();
+    await layer.checkForUpdates();
+
+    expect(fetchCalls(ZEPHYR_MANIFEST_URL)).toBe(3);
     expect(fetchCalls(MANIFEST_URL)).toBe(2);
   });
 

@@ -117,6 +117,27 @@ describe('Metro', () => {
     );
   });
 
+  it('says so when the installed zephyr-native-cache cannot read embedded files', async () => {
+    installNativeCache({ envStorage: envStorage() });
+    const plugin = createEmbeddedRemotesPlugin([metroRemote()], { bundler: 'metro' });
+
+    expect(await plugin.errorLoadRemote?.(manifestFailure())).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Update zephyr-native-cache and rebuild the app')
+    );
+  });
+
+  it('matches the remote by manifest URL when the runtime passes no remote', async () => {
+    installNativeCache({ readBundledFile: async () => '', envStorage: envStorage() });
+    const plugin = createEmbeddedRemotesPlugin([metroRemote()], { bundler: 'metro' });
+    // runtime-core before 2.5
+    const args = { ...manifestFailure(), remote: undefined } as ErrorLoadRemoteArgs;
+
+    expect(await plugin.errorLoadRemote?.(args)).toMatchObject({
+      metaData: { publicPath: 'https://zephyr-embedded.invalid/cart/' },
+    });
+  });
+
   it('prefers the persisted manifest when its container is cached', async () => {
     const persisted = {
       metaData: {
@@ -155,6 +176,30 @@ describe('Metro', () => {
     await Promise.resolve();
 
     expect(stored.get(`mf-manifest:${MANIFEST_URL}`)).toBe(JSON.stringify(manifestJson));
+  });
+
+  it('persists the manifest an update check fetched, for embedded remotes only', async () => {
+    installNativeCache({ readBundledFile: async () => '', envStorage: envStorage() });
+    const plugin = createEmbeddedRemotesPlugin([metroRemote()], { bundler: 'metro' });
+    const embedded = globalThis.__ZEPHYR__?.runtime.embeddedRemotes;
+    // The launch had no network: the embedded manifest answered, and is not persisted.
+    await plugin.loadRemoteSnapshot?.({
+      from: 'manifest',
+      manifestUrl: MANIFEST_URL,
+      manifestJson: await plugin.errorLoadRemote?.(manifestFailure()),
+      moduleInfo: { name: 'cart', entry: MANIFEST_URL },
+    } as unknown as LoadRemoteSnapshotArgs);
+    await Promise.resolve();
+    expect(stored.size).toBe(0);
+
+    const polled = { metaData: { buildInfo: { hash: 'h4' } } };
+    embedded?.persistManifest?.(MANIFEST_URL, polled);
+    embedded?.persistManifest?.('https://cdn.example/other/mf-manifest.json', polled);
+    await Promise.resolve();
+
+    expect([...stored]).toEqual([
+      [`mf-manifest:${MANIFEST_URL}`, JSON.stringify(polled)],
+    ]);
   });
 
   it('evaluates embedded bundles and reports the load', async () => {
@@ -220,34 +265,33 @@ describe('Re.Pack', () => {
     return hook;
   }
 
-  it('loads the embedded container when the network container fails', async () => {
-    const hook = setUp();
+  const CONTAINER_URL = 'https://cdn.example/cart/cart.container.js.bundle';
+
+  /** The container cannot load from the network: the remote switches to its embedded copy. */
+  async function loadContainerOffline(hook: RepackLoadHook) {
+    const script = { locator: { url: CONTAINER_URL, fetch: true } };
     const loadScript = rs.fn(async (scriptId?: string, _locator?: object) => {
       if (scriptId === undefined) throw new Error('offline');
     });
+    await hook({ options: { scriptId: 'cart' }, script, loadScript });
+    return { script, loadScript };
+  }
 
-    await hook({
-      options: { scriptId: 'cart' },
-      script: { locator: { url: 'https://cdn.example/cart/cart.container.js.bundle' } },
-      loadScript,
-    });
+  it('loads the embedded container when the network container fails', async () => {
+    const { script, loadScript } = await loadContainerOffline(setUp());
 
     expect(loadScript).toHaveBeenCalledTimes(2);
     expect(loadScript.mock.calls[1]?.[1]).toMatchObject({
       url: `file:///${CONTAINER_FILE}`,
       absolute: false,
     });
+    // Re.Pack caches the locator of fetched scripts only.
+    expect(script.locator.fetch).toBe(false);
   });
 
   it('loads chunks locally once the remote is embedded', async () => {
     const hook = setUp();
-    await hook({
-      options: { scriptId: 'cart' },
-      script: { locator: { url: 'https://cdn.example/cart/cart.container.js.bundle' } },
-      loadScript: async (scriptId?: string) => {
-        if (scriptId === undefined) throw new Error('offline');
-      },
-    });
+    await loadContainerOffline(hook);
     const loadScript = rs.fn(async (_scriptId?: string, _locator?: object) => undefined);
 
     await hook({
@@ -258,5 +302,47 @@ describe('Re.Pack', () => {
 
     expect(loadScript).toHaveBeenCalledTimes(1);
     expect(loadScript.mock.calls[0]?.[1]).toMatchObject({ url: `file:///${CHUNK_FILE}` });
+  });
+
+  it('refuses a chunk that is not embedded once the remote is embedded', async () => {
+    const hook = setUp();
+    await loadContainerOffline(hook);
+    const loadScript = rs.fn(async () => undefined);
+
+    await expect(
+      hook({
+        options: { scriptId: 'src_Lazy', caller: 'cart' },
+        script: { locator: { url: 'https://cdn.example/cart/src_Lazy.chunk.bundle' } },
+        loadScript,
+      })
+    ).rejects.toThrow('[zephyr-embed] cart: src_Lazy.chunk.bundle is not embedded');
+    expect(loadScript).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back for a chunk of a remote loaded from the network', async () => {
+    const loadScript = rs.fn(async (_scriptId?: string, _locator?: object) => {
+      throw new Error('offline');
+    });
+
+    await expect(
+      setUp()({
+        options: { scriptId: 'src_Card', caller: 'cart' },
+        script: { locator: { url: 'https://cdn.example/cart/src_Card.chunk.bundle' } },
+        loadScript,
+      })
+    ).rejects.toThrow('offline');
+    expect(loadScript).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the scripts of the host to Re.Pack', async () => {
+    const loadScript = rs.fn(async (_scriptId?: string, _locator?: object) => undefined);
+
+    await setUp()({
+      options: { scriptId: 'src_Home', caller: 'main' },
+      script: { locator: { url: 'https://cdn.example/host/src_Home.chunk.bundle' } },
+      loadScript,
+    });
+
+    expect(loadScript.mock.calls).toEqual([[]]);
   });
 });

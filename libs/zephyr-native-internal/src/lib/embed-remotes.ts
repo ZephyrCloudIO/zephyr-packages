@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { logFn, ZeErrors, ZephyrError, type ZeResolvedDependency } from 'zephyr-agent';
 import { jsLiteral, writeGeneratedModule } from './generated-module';
@@ -49,14 +49,21 @@ function directoryOf(url: string): string {
   return bare.slice(0, bare.lastIndexOf('/') + 1);
 }
 
+const EMBEDDED_FILE_PREFIX = 'zephyr-remote-';
+
 /** File name in the app binary root: Re.Pack and the native reader look files up by name. */
-export function embeddedFileName(remoteName: string, relativePath: string): string {
+function embeddedFileName(remoteName: string, relativePath: string): string {
   const digest = createHash('sha256')
     .update(`${remoteName}\0${relativePath}`)
     .digest('hex')
     .slice(0, 16);
   const base = path.posix.basename(relativePath).replace(/[^A-Za-z0-9._-]/g, '_');
-  return `zephyr-remote-${digest}-${base}`;
+  return `${EMBEDDED_FILE_PREFIX}${digest}-${base}`;
+}
+
+/** Whether a file in a build output directory is an embedded remote file. */
+export function isEmbeddedRemoteFile(filePath: string): boolean {
+  return path.posix.basename(filePath).startsWith(EMBEDDED_FILE_PREFIX);
 }
 
 async function download(name: string, url: string): Promise<Buffer> {
@@ -249,16 +256,29 @@ export async function downloadEmbeddedRemotes(params: {
   );
 }
 
-/** Writes the downloaded files, flat, into the directory the native build packages. */
+/**
+ * Writes the downloaded files, flat, into the directory the native build packages, and
+ * removes the embedded files an earlier build left there.
+ */
 export function writeEmbeddedRemoteFiles(
   remotes: readonly DownloadedRemote[],
   destDir: string
 ): void {
   mkdirSync(destDir, { recursive: true });
+  const written = new Set<string>();
   for (const remote of remotes) {
     for (const { fileName, content } of remote.files) {
       writeFileSync(path.join(destDir, fileName), content);
+      written.add(fileName);
     }
+  }
+  for (const entry of readdirSync(destDir)) {
+    if (isEmbeddedRemoteFile(entry) && !written.has(entry)) {
+      rmSync(path.join(destDir, entry), { force: true });
+    }
+  }
+  if (written.size > 0) {
+    logFn('info', `Embedded remotes: ${written.size} files written to ${destDir}`);
   }
 }
 

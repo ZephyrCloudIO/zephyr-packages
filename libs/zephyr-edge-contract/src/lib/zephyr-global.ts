@@ -36,6 +36,11 @@ export interface ZephyrEmbeddedRemotes {
   owns(bundleUrl: string): boolean;
   /** Evaluates the embedded copy of the bundle. */
   load(bundleUrl: string): Promise<void>;
+  /**
+   * Keeps a manifest the network served for an embedded remote, so a launch without
+   * network can use the cached bundles it lists instead of the embedded copy.
+   */
+  persistManifest?(manifestUrl: string, manifest: unknown): void;
 }
 
 export interface ZephyrNativeCacheNamespace {

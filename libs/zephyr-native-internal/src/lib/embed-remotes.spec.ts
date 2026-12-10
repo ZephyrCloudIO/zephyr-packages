@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@rstest/core';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { ZeResolvedDependency } from 'zephyr-agent';
 
-import { downloadEmbeddedRemotes } from './embed-remotes';
+import { downloadEmbeddedRemotes, writeEmbeddedRemoteFiles } from './embed-remotes';
 
 type Route = { status?: number; body: string };
 
@@ -157,5 +160,37 @@ describe('downloadEmbeddedRemotes', () => {
         bundler: 'repack',
       })
     ).rejects.toThrow(/files "a\/chunk.bundle" and "b\/chunk.bundle" share a name/);
+  });
+});
+
+describe('writeEmbeddedRemoteFiles', () => {
+  it('replaces the embedded files of an earlier build and keeps the rest', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ze-embed-'));
+    try {
+      writeFileSync(path.join(dir, 'zephyr-remote-0000000000000000-Old.bundle'), 'old');
+      writeFileSync(path.join(dir, 'index.android.bundle'), 'host');
+
+      writeEmbeddedRemoteFiles(
+        [
+          {
+            runtime: { name: 'cart' } as never,
+            files: [
+              {
+                fileName: 'zephyr-remote-1111111111111111-Card.bundle',
+                content: Buffer.from('card'),
+              },
+            ],
+          },
+        ],
+        dir
+      );
+
+      expect(readdirSync(dir).sort()).toEqual([
+        'index.android.bundle',
+        'zephyr-remote-1111111111111111-Card.bundle',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

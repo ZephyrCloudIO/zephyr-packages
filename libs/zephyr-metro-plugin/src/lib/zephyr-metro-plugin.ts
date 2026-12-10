@@ -4,13 +4,12 @@ import {
   logFn,
   resolveMfManifestPath,
   ze_log,
-  ZeErrors,
   ZephyrEngine,
-  ZephyrError,
 } from 'zephyr-agent';
 import {
   assertNativeBuildTarget,
   downloadEmbeddedRemotes,
+  isEmbeddedRemoteFile,
   type NativeBuildTarget,
   type NativeEnvRuntimeRoot,
   resolveRuntimeManifestUrl,
@@ -177,16 +176,16 @@ export class ZephyrMetroPlugin {
       ze_log.config('embedRemotes: skipped for development bundles');
       return;
     }
+    if (!bundleOutput) {
+      // bundle-mf-remote takes --output: its bundle is published, not packaged in an app.
+      ze_log.config('embedRemotes: skipped; only bundle-mf-host bundles ship in an app');
+      return;
+    }
     if (!isInstalledFrom(context, 'zephyr-native-cache')) {
       logFn(
         'warn',
         `embedRemotes: zephyr-native-cache is not installed in ${context}. Metro apps load embedded remotes through zephyr-native-cache: install it and call ZephyrNativeCache.register() at startup, or the embedded copies are never used.`
       );
-    }
-    if (!bundleOutput) {
-      throw new ZephyrError(ZeErrors.ERR_EMBED_REMOTES, {
-        detail: 'the bundle command did not receive --bundle-output',
-      });
     }
 
     const downloaded = await downloadEmbeddedRemotes({
@@ -398,10 +397,12 @@ export class ZephyrMetroPlugin {
           : this.#config.outDir,
     });
 
-    return assets.reduce((acc, asset) => {
-      acc[asset.fileName] = asset;
+    return assets.reduce<Record<string, OutputAsset>>((acc, asset) => {
+      // Embedded remotes sit next to the bundle for the native build to package. They are
+      // other apps' files: this app's version does not publish them.
+      if (!isEmbeddedRemoteFile(asset.fileName)) acc[asset.fileName] = asset;
       return acc;
-    }, {} as any);
+    }, {});
   }
 
   private async makeAssetsMap(): Promise<ZeBuildAssetsMap> {

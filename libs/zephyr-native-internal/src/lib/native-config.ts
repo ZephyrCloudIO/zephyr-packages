@@ -1,6 +1,9 @@
 import type { ZephyrConfig } from 'zephyr-agent';
 
-/** `embedRemotes` in zephyr.config.*: embed the resolved remotes in production app builds. */
+/**
+ * `embedRemotes` in `zephyr.config.*`: embed the resolved remotes in production app
+ * builds.
+ */
 export type EmbedRemotesConfig =
   | boolean
   | {
@@ -8,7 +11,7 @@ export type EmbedRemotesConfig =
       exclude?: string[];
     };
 
-/** Zephyr.config.* fields accepted by the React Native integrations (Metro, Re.Pack). */
+/** Fields of `zephyr.config.*` that the React Native integrations (Metro, Re.Pack) accept. */
 export interface ZephyrNativeConfig extends ZephyrConfig {
   /**
    * Production builds download every declared remote, as resolved for the build target,

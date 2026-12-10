@@ -9,10 +9,10 @@ import { ZE_TARGET_PLACEHOLDER } from './ze-util-parse-ze-dependencies';
 export type ZephyrDependencyUrlMode = 'selector' | 'version';
 
 /**
- * Fields every integration accepts in zephyr.config._. Integration-specific fields (e.g.
- * embedRemotes) are typed by the integration that acts on them and exported from it; the
- * loader below still parses and validates them. New user-facing options belong in
- * zephyr.config._, not in withZephyr(...) parameters.
+ * Fields every integration accepts in `zephyr.config.*`. Integration-specific fields
+ * (e.g. `embedRemotes`) are typed by the integration that acts on them and exported from
+ * it; the loader below still parses and validates them. New user-facing options belong in
+ * `zephyr.config.*`, not in `withZephyr(...)` parameters.
  */
 export interface ZephyrConfig {
   /** Overrides the organization inferred from the Git remote. */

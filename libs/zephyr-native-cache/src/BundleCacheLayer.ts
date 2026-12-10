@@ -279,6 +279,13 @@ export class BundleCacheLayer {
             this.events.emitUpdateDownloaded(bundleUrl, remoteName, newHash);
           }
 
+          // Its bundles are cached now: with embedRemotes, a launch without network uses
+          // them instead of the copy embedded in the app.
+          globalThis.__ZEPHYR__?.runtime?.embeddedRemotes?.persistManifest?.(
+            manifestUrl,
+            manifest
+          );
+
           // Bundles whose bytes didn't change may now belong to a newer version.
           this.applyRefreshedVersions(
             await this.cacheManager!.refreshVersions(

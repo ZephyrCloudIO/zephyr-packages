@@ -209,9 +209,9 @@ export default { embedRemotes: true };
 
 `true` embeds every remote the host declares; `{ exclude: [...] }` leaves the named remotes out (they behave as today). `false` or no value turns it off, and nothing changes.
 
-- **Production builds only.** Other modes log `embedRemotes: skipped for <mode> builds` and do nothing else.
+- **Production builds only.** Other modes skip it.
 - **Requires `@callstack/repack` 5.1 or newer**: the runtime loads embedded files through `ScriptManager` hooks. The build fails on older versions. `zephyr-native-cache` is not needed.
-- **Same version as the build.** Each remote is downloaded as the build resolved it for the target platform (the `${target}` selector included): its `mf-manifest.json` and every JS file it lists for its container, exposed modules, and shared modules. The files are written where Re.Pack copies local chunks (`--assets-dest` on iOS, the `--bundle-output` directory on Android), so the native build packages them.
+- **Same version as the build.** Each remote is downloaded as the build resolved it for the target platform (the `${target}` selector included): its `mf-manifest.json` and every JS file it lists for its container, exposed modules, and shared modules. The files are written where Re.Pack copies local chunks (`--assets-dest` on iOS, the `--bundle-output` directory on Android), so the native build packages them. Each build replaces the files an earlier build left there.
 - **The build fails** with `ZE10039` naming the remote when a remote did not resolve, one of its files cannot be downloaded, or two of its files share a name (Re.Pack loads local files by name). Fix it, or add the remote to `exclude`.
 
 At runtime the embedded copy is the last resort, decided per remote: when the network cannot serve a remote's manifest (or its container), the app logs `[zephyr-embed] <remote>: network unavailable; using the copy embedded in the app` and loads every file of that remote from the app. Versions never mix within a remote. When a remote's manifest loads from the network but one of its chunks fails later, there is no embedded fallback. Remotes loaded by other remotes (nested remotes), and chunks a remote creates that its `mf-manifest.json` does not list, are not embedded.

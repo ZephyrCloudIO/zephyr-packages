@@ -15,6 +15,7 @@ export {
 } from './lib/native-target';
 export {
   downloadEmbeddedRemotes,
+  isEmbeddedRemoteFile,
   writeEmbeddedRemoteFiles,
   writeEmbeddedRemotesRuntimePlugin,
   type DownloadedRemote,

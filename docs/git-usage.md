@@ -2,6 +2,7 @@
 summary: Defines Zephyr Git metadata requirements for local and CI builds.
 read_when:
   - Changing Git remote parsing, CI metadata detection, or repository setup docs.
+  - Adding or changing a `zephyr.config.*` field.
 ---
 
 # Zephyr Git Usage
@@ -62,9 +63,11 @@ only `org`, `project`, `appName`, `remoteDependencies`, `dependencyUrlMode`,
 `runtimeManifest`, `buildEnv`, and `embedRemotes` (Metro and Re.Pack only) are accepted,
 and invalid or ambiguous config files fail before a deployment starts.
 
-New Zephyr options are added to this file rather than to plugin `withZephyr(...)`
-parameters. Each integration exports the type for its fields, e.g. `ZephyrMetroConfig`
-from `zephyr-metro-plugin`.
+New Zephyr options are added to `zephyr.config.*` rather than to plugin `withZephyr(...)`
+parameters. `defineConfig` types the fields every integration accepts. A file that sets
+an integration's own field uses the type that integration exports instead, e.g.
+`export default { embedRemotes: true } satisfies ZephyrMetroConfig` with
+`ZephyrMetroConfig` from `zephyr-metro-plugin`.
 
 Precedence is deterministic:
 

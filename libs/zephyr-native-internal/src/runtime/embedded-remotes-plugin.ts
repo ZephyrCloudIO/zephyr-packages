@@ -2,8 +2,7 @@ import type { ModuleFederationRuntimePlugin } from '@module-federation/runtime';
 import type { ZephyrNativeCacheRefs, ZephyrRuntimeNamespace } from 'zephyr-edge-contract';
 import type { EmbeddedRemoteRuntime } from '../lib/embed-remotes';
 
-// The host bundles this file from an absolute path: it must import only types. The host
-// evaluates it once, so its state is module-scoped.
+// The host bundles this file from an absolute path: it must import only types.
 
 type ErrorLoadRemoteArgs = Parameters<
   NonNullable<ModuleFederationRuntimePlugin['errorLoadRemote']>
@@ -134,7 +133,21 @@ export function createEmbeddedRemotesPlugin(
   const embeddedMode = new Set<string>();
   /** Manifest URLs answered from a fallback; they are not persisted. */
   const recovered = new Set<string>();
+  /** Manifest URLs of the embedded remotes this session resolved. */
+  const manifestUrls = new Set<string>();
   let hookInstalled = false;
+
+  /** Keeps the manifest for the next launch that cannot reach the network. */
+  function persistManifest(manifestUrl: string, manifest: unknown): void {
+    const storage = nativeCacheRefs()?.envStorage;
+    if (typeof storage?.setItem !== 'function') return;
+    storage
+      .setItem(`${MANIFEST_KEY_PREFIX}${manifestUrl}`, JSON.stringify(manifest))
+      .catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        console.warn(`${LOG_PREFIX} ${manifestUrl}: cannot persist manifest: ${reason}`);
+      });
+  }
 
   function findRemote(name: unknown): EmbeddedRemoteRuntime | undefined {
     if (typeof name !== 'string') return undefined;
@@ -162,6 +175,9 @@ export function createEmbeddedRemotesPlugin(
       evaluateBundle(text);
       refs?.recordEmbeddedLoad?.(bundleUrl);
     },
+    persistManifest(manifestUrl, manifest) {
+      if (manifestUrls.has(manifestUrl)) persistManifest(manifestUrl, manifest);
+    },
   };
 
   function embeddedManifest(remote: EmbeddedRemoteRuntime, manifestUrl: string): unknown {
@@ -184,12 +200,12 @@ export function createEmbeddedRemotesPlugin(
     const federationNative = (
       globalThis.__FEDERATION__ as { __NATIVE__?: { __CACHE__?: unknown } } | undefined
     )?.__NATIVE__;
-    if (
-      typeof refs?.readBundledFile !== 'function' ||
-      typeof federationNative?.__CACHE__ !== 'function'
-    ) {
+    const registered = typeof federationNative?.__CACHE__ === 'function';
+    if (typeof refs?.readBundledFile !== 'function' || !registered) {
       console.warn(
-        `${LOG_PREFIX} ${remote.name}: zephyr-native-cache is not registered, so the copy embedded in the app cannot load. Install zephyr-native-cache and call ZephyrNativeCache.register() at startup.`
+        registered
+          ? `${LOG_PREFIX} ${remote.name}: the installed zephyr-native-cache cannot read files embedded in the app. Update zephyr-native-cache and rebuild the app.`
+          : `${LOG_PREFIX} ${remote.name}: zephyr-native-cache is not registered, so the copy embedded in the app cannot load. Install zephyr-native-cache and call ZephyrNativeCache.register() at startup.`
       );
       return undefined;
     }
@@ -251,6 +267,12 @@ export function createEmbeddedRemotesPlugin(
           ([relativePath]) => basenameOf(relativePath) === basename
         )?.[1];
       if (!remote || flat === undefined) {
+        // A remote on its embedded copy takes no file from the network: versions would mix.
+        if (remote && embeddedMode.has(remote.name)) {
+          throw new Error(
+            `${LOG_PREFIX} ${remote.name}: ${basename} is not embedded in the app`
+          );
+        }
         await loadScript();
         return true;
       }
@@ -276,6 +298,9 @@ export function createEmbeddedRemotesPlugin(
         }
       }
       await loadScript(load.scriptId, local);
+      // Re.Pack caches the locator of a script it fetched. This one was not fetched: with
+      // the cache entry, the next launch would skip the download and find no file.
+      script.locator['fetch'] = false;
       nativeCacheRefs()?.recordEmbeddedLoad?.(script.locator.url);
       return true;
     });
@@ -291,7 +316,10 @@ export function createEmbeddedRemotesPlugin(
       ) {
         return undefined;
       }
-      const remote = findRemote(args.remote?.name);
+      // runtime-core before 2.5 does not pass `remote` here: match the manifest URL.
+      const remote =
+        findRemote(args.remote?.name) ??
+        remotes.find((candidate) => candidate.manifestUrl === args.id);
       if (!remote) return undefined;
       return options.bundler === 'metro'
         ? metroFallback(remote, args.id)
@@ -302,20 +330,14 @@ export function createEmbeddedRemotesPlugin(
   if (options.bundler === 'metro') {
     plugin.loadRemoteSnapshot = (args: LoadRemoteSnapshotArgs) => {
       const url = args.manifestUrl;
-      const storage = nativeCacheRefs()?.envStorage;
       if (
         args.from === 'manifest' &&
         url !== undefined &&
-        findRemote(args.moduleInfo.name) &&
-        !recovered.has(url) &&
-        typeof storage?.setItem === 'function'
+        findRemote(args.moduleInfo.name)
       ) {
-        storage
-          .setItem(`${MANIFEST_KEY_PREFIX}${url}`, JSON.stringify(args.manifestJson))
-          .catch((error: unknown) => {
-            const reason = error instanceof Error ? error.message : String(error);
-            console.warn(`${LOG_PREFIX} ${url}: cannot persist manifest: ${reason}`);
-          });
+        manifestUrls.add(url);
+        // A manifest answered from a fallback is not what the network serves.
+        if (!recovered.has(url)) persistManifest(url, args.manifestJson);
       }
       return args;
     };

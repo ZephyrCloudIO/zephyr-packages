@@ -83,6 +83,25 @@ describe('BundleCacheLayer.checkForUpdates', () => {
     expect(layer.getStatus().pendingUpdates).toEqual(['remote']);
   });
 
+  it('hands each manifest it fetched to the embedded-remotes runtime', async () => {
+    const layer = await coldStart();
+    const persistManifest = rs.fn();
+    globalThis.__ZEPHYR__ = {
+      version: 1,
+      runtime: {
+        embeddedRemotes: {
+          owns: () => false,
+          load: async () => undefined,
+          persistManifest,
+        },
+      },
+    };
+
+    await layer.checkForUpdates();
+
+    expect(persistManifest).toHaveBeenCalledWith(MANIFEST_URL, {});
+  });
+
   it('reports an update for a bundle that loaded through the network fallback', async () => {
     const layer = new BundleCacheLayer();
     manifestHashes = new Map([[CONTAINER_URL, 'container-v1']]);

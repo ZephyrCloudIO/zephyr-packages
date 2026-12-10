@@ -130,6 +130,14 @@ async function _zephyr_configuration(
         bundler: 'repack',
       });
     }
+    const embeddedRemotesPlugin =
+      embeddedRemotes.length > 0
+        ? writeEmbeddedRemotesRuntimePlugin(
+            path.join(config.context ?? process.cwd(), 'node_modules', '.zephyr-repack'),
+            embeddedRemotes,
+            'repack'
+          )
+        : undefined;
     const runtimeManifest =
       _zephyrOptions?.runtimeManifest ?? zephyr_engine.zephyrConfig.runtimeManifest;
     const runtimeManifestUrl =
@@ -159,15 +167,8 @@ async function _zephyr_configuration(
             }
       );
       if (envRuntimePlugin) configureZephyrRuntimePlugin(plugin, envRuntimePlugin);
-      if (embeddedRemotes.length > 0) {
-        configureZephyrRuntimePlugin(
-          plugin,
-          writeEmbeddedRemotesRuntimePlugin(
-            path.join(config.context ?? process.cwd(), 'node_modules', '.zephyr-repack'),
-            embeddedRemotes,
-            'repack'
-          )
-        );
+      if (embeddedRemotesPlugin) {
+        configureZephyrRuntimePlugin(plugin, embeddedRemotesPlugin);
       }
     }
 

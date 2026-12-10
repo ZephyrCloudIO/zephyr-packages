@@ -1,6 +1,7 @@
 import { BundleCacheLayer } from './BundleCacheLayer';
 import { createNativeEnvStorage } from './env-storage';
 import NativeMFECache from './NativeMFECache';
+import { extractBundleHashes, type Manifest } from './runtime-plugin';
 import type {
   CacheStatusListener,
   CacheStatusSnapshot,
@@ -70,7 +71,8 @@ export function register(config: MFECacheConfig = {}): BundleCacheLayer {
   const envStorage = createNativeEnvStorage();
   if (envStorage) nativeCacheRefs.envStorage = envStorage;
   // Used by the embedded-remotes runtime plugin (embedRemotes in zephyr.config.*).
-  nativeCacheRefs.hasCachedBundle = (url, hash) => cacheLayer.hasCachedBundle(url, hash);
+  nativeCacheRefs.hasCachedManifest = (manifestUrl, manifest) =>
+    cacheLayer.hasCachedBundles(extractBundleHashes(manifest as Manifest, manifestUrl));
   nativeCacheRefs.recordEmbeddedLoad = (url) => cacheLayer.recordEmbeddedLoad(url);
   if (NativeMFECache && typeof NativeMFECache.readBundledFile === 'function') {
     const nativeModule = NativeMFECache;

@@ -335,7 +335,7 @@ export default { embedRemotes: true };
 At runtime the embedded copy is the last resort, decided per remote when its manifest loads:
 
 1. **Network**: the latest released version, as today (bundles go through the `zephyr-native-cache` cache).
-2. **Cached version**: when the manifest request fails, the last manifest loaded online is reused if its container is still cached (`[zephyr-embed] <remote>: network unavailable; using the cached version`).
+2. **Cached version**: when the manifest request fails, the last manifest the network served is reused if every bundle it lists is cached (`[zephyr-embed] <remote>: network unavailable; using the cached version`). A launch caches only the bundles it loads; the `zephyr-native-cache` update check (polling, on by default) downloads the rest. A version that is only partly cached is not used.
 3. **Embedded copy**: otherwise every bundle of that remote comes from the app (`[zephyr-embed] <remote>: network unavailable; using the copy embedded in the app`), and `useCacheStatus` reports the status `embedded`. Versions never mix within a remote.
 
 When a remote's manifest loads from the network but one of its bundles fails later, there is no embedded fallback. Remotes loaded by other remotes (nested remotes), and split bundles a remote creates that its `mf-manifest.json` does not list (lazy imports inside a remote), are not embedded.

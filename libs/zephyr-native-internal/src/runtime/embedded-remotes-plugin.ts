@@ -37,12 +37,7 @@ export interface EmbeddedRemotesOptions {
 }
 
 interface ManifestShape {
-  metaData?: {
-    publicPath?: unknown;
-    getPublicPath?: unknown;
-    buildInfo?: { hash?: unknown };
-    remoteEntry?: { name?: unknown; path?: unknown };
-  };
+  metaData?: { publicPath?: unknown; getPublicPath?: unknown };
 }
 
 const ZEPHYR_GLOBAL_VERSION = 1 as const;
@@ -83,19 +78,6 @@ function stripQuery(url: string): string {
 function basenameOf(url: string): string {
   const bare = stripQuery(url);
   return bare.slice(bare.lastIndexOf('/') + 1);
-}
-
-/** Container URL of a manifest, by the base-URL rule the build used to download it. */
-function containerUrl(manifest: ManifestShape, manifestUrl: string): string {
-  const metaData = manifest.metaData ?? {};
-  const publicPath = metaData.publicPath;
-  const base =
-    typeof publicPath === 'string' && /^https?:\/\//.test(publicPath)
-      ? publicPath.replace(/\/*$/, '/')
-      : stripQuery(manifestUrl).replace(/[^/]*$/, '');
-  const entryPath = metaData.remoteEntry?.path;
-  const entryName = metaData.remoteEntry?.name;
-  return `${base}${typeof entryPath === 'string' && entryPath ? `${entryPath}/` : ''}${String(entryName)}`;
 }
 
 /**
@@ -218,21 +200,17 @@ export function createEmbeddedRemotesPlugin(
     } catch {
       persisted = undefined;
     }
-    if (persisted) {
-      const hash = persisted.metaData?.buildInfo?.hash;
-      const cached = await refs
-        .hasCachedBundle?.(
-          containerUrl(persisted, manifestUrl),
-          typeof hash === 'string' ? hash : undefined
-        )
-        .catch(() => false);
-      if (cached) {
-        recovered.add(manifestUrl);
-        console.warn(
-          `${LOG_PREFIX} ${remote.name}: network unavailable; using the cached version`
-        );
-        return persisted;
-      }
+    // A version with some bundles missing from the cache would fail on those: the
+    // embedded copy is complete.
+    if (
+      persisted &&
+      (await refs.hasCachedManifest?.(manifestUrl, persisted).catch(() => false))
+    ) {
+      recovered.add(manifestUrl);
+      console.warn(
+        `${LOG_PREFIX} ${remote.name}: network unavailable; using the cached version`
+      );
+      return persisted;
     }
     return embeddedManifest(remote, manifestUrl);
   }

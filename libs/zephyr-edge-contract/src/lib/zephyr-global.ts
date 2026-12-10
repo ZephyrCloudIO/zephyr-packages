@@ -72,8 +72,8 @@ export interface ZephyrNativeCacheRefs {
   envStorage?: ZephyrNativeEnvStorage;
   /** UTF-8 text of a file in the app binary root; undefined when it is missing. */
   readBundledFile?: (name: string) => Promise<string | undefined>;
-  /** True when the bundle is cached (and matches `expectedHash` when given). */
-  hasCachedBundle?: (bundleUrl: string, expectedHash?: string) => Promise<boolean>;
+  /** True when every bundle the manifest lists with a hash is cached at that hash. */
+  hasCachedManifest?: (manifestUrl: string, manifest: unknown) => Promise<boolean>;
   /** Reports a bundle loaded from the copy embedded in the app. */
   recordEmbeddedLoad?: (bundleUrl: string) => void;
   [key: string]: unknown;

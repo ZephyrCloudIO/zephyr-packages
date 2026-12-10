@@ -174,16 +174,16 @@ export class BundleCacheLayer {
     );
   }
 
-  /** True when the bundle is cached, and its hash matches `expectedHash` when given. */
-  async hasCachedBundle(bundleUrl: string, expectedHash?: string): Promise<boolean> {
-    if (!NativeMFECache) return false;
+  /** True when every bundle is cached at its hash. No bundles is not a cached version. */
+  async hasCachedBundles(hashes: ReadonlyMap<string, string>): Promise<boolean> {
+    if (!NativeMFECache || hashes.size === 0) return false;
     try {
       await this.ensureInitialized();
-      const cached = await this.cacheManager!.getCachedBundle(bundleUrl);
-      return (
-        !!cached &&
-        (expectedHash === undefined || cached.metadata.bundleHash === expectedHash)
-      );
+      for (const [bundleUrl, hash] of hashes) {
+        const cached = await this.cacheManager!.getCachedBundle(bundleUrl);
+        if (cached?.metadata.bundleHash !== hash) return false;
+      }
+      return true;
     } catch {
       return false;
     }

@@ -138,28 +138,40 @@ describe('Metro', () => {
     });
   });
 
-  it('prefers the persisted manifest when its container is cached', async () => {
-    const persisted = {
-      metaData: {
-        publicPath: 'https://cdn.example/cart/v2/',
-        buildInfo: { hash: 'h2' },
-        remoteEntry: { name: 'remoteEntry.bundle', path: '' },
-      },
-    };
-    stored.set(`mf-manifest:${MANIFEST_URL}`, JSON.stringify(persisted));
-    const hasCachedBundle = rs.fn(async () => true);
+  const persistedManifest = {
+    metaData: {
+      publicPath: 'https://cdn.example/cart/v2/',
+      buildInfo: { hash: 'h2' },
+      remoteEntry: { name: 'remoteEntry.bundle', path: '' },
+    },
+  };
+
+  it('prefers the persisted manifest when all its bundles are cached', async () => {
+    stored.set(`mf-manifest:${MANIFEST_URL}`, JSON.stringify(persistedManifest));
+    const hasCachedManifest = rs.fn(async () => true);
     installNativeCache({
       readBundledFile: async () => '',
       envStorage: envStorage(),
-      hasCachedBundle,
+      hasCachedManifest,
     });
     const plugin = createEmbeddedRemotesPlugin([metroRemote()], { bundler: 'metro' });
 
-    expect(await plugin.errorLoadRemote?.(manifestFailure())).toEqual(persisted);
-    expect(hasCachedBundle).toHaveBeenCalledWith(
-      'https://cdn.example/cart/v2/remoteEntry.bundle',
-      'h2'
-    );
+    expect(await plugin.errorLoadRemote?.(manifestFailure())).toEqual(persistedManifest);
+    expect(hasCachedManifest).toHaveBeenCalledWith(MANIFEST_URL, persistedManifest);
+  });
+
+  it('uses the embedded copy when the persisted version is only partly cached', async () => {
+    stored.set(`mf-manifest:${MANIFEST_URL}`, JSON.stringify(persistedManifest));
+    installNativeCache({
+      readBundledFile: async () => '',
+      envStorage: envStorage(),
+      hasCachedManifest: async () => false,
+    });
+    const plugin = createEmbeddedRemotesPlugin([metroRemote()], { bundler: 'metro' });
+
+    expect(await plugin.errorLoadRemote?.(manifestFailure())).toMatchObject({
+      metaData: { publicPath: 'https://zephyr-embedded.invalid/cart/' },
+    });
   });
 
   it('persists manifests loaded from the network', async () => {

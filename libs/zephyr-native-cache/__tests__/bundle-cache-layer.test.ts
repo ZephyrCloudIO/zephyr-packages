@@ -102,6 +102,21 @@ describe('BundleCacheLayer.checkForUpdates', () => {
     expect(persistManifest).toHaveBeenCalledWith(MANIFEST_URL, {});
   });
 
+  it('counts a version as cached only when every bundle is cached at its hash', async () => {
+    const layer = await coldStart();
+
+    // Only the container has loaded.
+    expect(await layer.hasCachedBundles(manifestHashes)).toBe(false);
+    expect(await layer.hasCachedBundles(new Map([[CONTAINER_URL, 'container-v2']]))).toBe(
+      false
+    );
+
+    // The update check prefetches the lazy bundle.
+    await layer.checkForUpdates();
+
+    expect(await layer.hasCachedBundles(manifestHashes)).toBe(true);
+  });
+
   it('reports an update for a bundle that loaded through the network fallback', async () => {
     const layer = new BundleCacheLayer();
     manifestHashes = new Map([[CONTAINER_URL, 'container-v1']]);

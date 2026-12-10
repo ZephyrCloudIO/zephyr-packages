@@ -236,4 +236,26 @@ describe('remote Zephyr logging', () => {
     await expect(logEvent.flush()).resolves.toBeUndefined();
     expect(mocks.makeRequest).not.toHaveBeenCalled();
   });
+
+  it('does not let a rejected log upload invalidate the deployment credential', async () => {
+    mocks.makeRequest.mockResolvedValue([
+      false,
+      new ZephyrError(ZeErrors.ERR_AUTH_ERROR, { message: 'Unauthorized' }),
+    ]);
+
+    const logEvent = logger({
+      application_uid: 'app.project.org',
+      buildId: 'build-id',
+      git,
+    });
+
+    logEvent({ level: 'info', action: 'build:done', message: 'built' });
+
+    await rs.waitFor(() => expect(mocks.makeRequest).toHaveBeenCalledTimes(1));
+
+    // http-request enforces the cleanup rule; the logger's obligation is to never claim
+    // that a rejected log upload proves the credential is dead.
+    const [, options] = mocks.makeRequest.mock.calls[0];
+    expect(options).not.toMatchObject({ invalidateCredentialOn401: true });
+  });
 });

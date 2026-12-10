@@ -433,6 +433,7 @@ export class ZephyrEngine {
       const label_fallback = describeLabelFallback({
         dependency: dep.name,
         selector: requested,
+        declared: ze_dependency !== undefined,
         target: platform,
         resolved: tuple[1],
       });

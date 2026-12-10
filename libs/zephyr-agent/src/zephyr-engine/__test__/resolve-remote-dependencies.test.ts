@@ -94,11 +94,26 @@ describe('ZephyrEngine.resolve_remote_dependencies label fallback', () => {
     }));
   }
 
-  it('warns when the label resolves to the default environment', async () => {
+  /** An engine whose package.json declares `remote.project.org` in `zephyr:dependencies`. */
+  function declaring(version: string): ZephyrEngine {
+    const value = engine();
+    value.npmProperties = {
+      zephyrDependencies: {
+        'remote.project.org': {
+          version,
+          registry: 'zephyr',
+          app_uid: 'remote.project.org',
+        },
+      },
+    } as never;
+    return value;
+  }
+
+  it('warns when a zephyr:dependencies label resolves to the default environment', async () => {
     resolveTo('production');
 
-    await engine().resolve_remote_dependencies([
-      { name: 'remote.project.org', version: 'DEMO' },
+    await declaring('DEMO').resolve_remote_dependencies([
+      { name: 'remote.project.org', version: '*' },
     ]);
 
     expect(logFn).toHaveBeenCalledWith(
@@ -108,11 +123,39 @@ describe('ZephyrEngine.resolve_remote_dependencies label fallback', () => {
     );
   });
 
+  it('warns when a zephyr:-prefixed remote label falls back', async () => {
+    resolveTo('production');
+
+    await engine().resolve_remote_dependencies([
+      { name: 'remote.project.org', version: 'zephyr:remote.project.org@DEMO' },
+    ]);
+
+    expect(logFn).toHaveBeenCalledWith(
+      'warn',
+      expect.stringContaining('requested "DEMO" for target "ios"'),
+      'build:warn:dependency_resolution'
+    );
+  });
+
+  it.each([
+    [
+      'a URL-declared Module Federation remote',
+      'remote@http://localhost:3001/remoteEntry.js',
+    ],
+    ['a bare remote name', 'remote'],
+  ])('does not warn for %s', async (_, version) => {
+    resolveTo('production');
+
+    await engine().resolve_remote_dependencies([{ name: 'remote.project.org', version }]);
+
+    expect(logFn).not.toHaveBeenCalledWith('warn', expect.anything(), expect.anything());
+  });
+
   it('does not warn when the label matched', async () => {
     resolveTo('DEMO');
 
-    await engine().resolve_remote_dependencies([
-      { name: 'remote.project.org', version: 'DEMO' },
+    await declaring('DEMO').resolve_remote_dependencies([
+      { name: 'remote.project.org', version: '*' },
     ]);
 
     expect(logFn).not.toHaveBeenCalledWith('warn', expect.anything(), expect.anything());
@@ -121,8 +164,8 @@ describe('ZephyrEngine.resolve_remote_dependencies label fallback', () => {
   it('does not warn when an older resolver omits entity_name', async () => {
     resolveTo(undefined);
 
-    await engine().resolve_remote_dependencies([
-      { name: 'remote.project.org', version: 'DEMO' },
+    await declaring('DEMO').resolve_remote_dependencies([
+      { name: 'remote.project.org', version: '*' },
     ]);
 
     expect(logFn).not.toHaveBeenCalledWith('warn', expect.anything(), expect.anything());

@@ -3,8 +3,11 @@ import MagicString, { type SourceMap } from 'magic-string';
 import { createRequire } from 'node:module';
 
 export interface NativeEnvLookupOptions {
-  /** Zephyr application UID that scopes runtime overrides. */
-  applicationUid: string;
+  /**
+   * Zephyr application UID that scopes runtime overrides. Without it, reads compile to
+   * their build-time value: outside a Zephyr build nothing can override them.
+   */
+  applicationUid?: string;
   /** Build-time `ZE_PUBLIC_*` values compiled in as fallbacks. */
   buildEnv: Readonly<Record<string, string>>;
 }
@@ -203,8 +206,8 @@ export function hasNativeEnvReads(source: string): boolean {
  * Plans the native env rewrite of a parsed Babel-compatible program. Maps each
  * `process.env` / `import.meta.env` read of a `ZE_PUBLIC_*` key to a synchronous lookup
  * of `globalThis.__ZEPHYR__.runtime.env[applicationUid]` with the build-time value as
- * fallback. A destructured env object maps to an object literal providing those keys.
- * Writes are never planned.
+ * fallback, or to the build-time value alone without `applicationUid`. A destructured env
+ * object maps to an object literal providing those keys. Writes are never planned.
  *
  * Keys are the AST nodes to replace; values are JS expression sources.
  */
@@ -213,11 +216,12 @@ export function planNativeEnvRewrites(
   options: NativeEnvLookupOptions
 ): ReadonlyMap<object, string> {
   const { applicationUid, buildEnv } = options;
-  const uidLiteral = jsLiteral(applicationUid);
+  const uidLiteral = applicationUid === undefined ? undefined : jsLiteral(applicationUid);
   const lookup = (key: string): string => {
     const fallback = Object.prototype.hasOwnProperty.call(buildEnv, key)
       ? jsLiteral(buildEnv[key])
       : 'void 0';
+    if (uidLiteral === undefined) return fallback;
     return `globalThis.__ZEPHYR__?.runtime?.env?.[${uidLiteral}]?.[${jsLiteral(key)}] ?? ${fallback}`;
   };
 

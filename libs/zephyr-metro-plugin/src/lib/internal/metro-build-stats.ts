@@ -15,12 +15,13 @@ export async function createMinimalBuildStats(
 ): Promise<Partial<ZephyrBuildStats>> {
   const app = zephyr_engine.applicationProperties;
   const { git } = zephyr_engine.gitProperties;
-  const { isCI } = zephyr_engine.env;
+  const { isCI, env, target } = zephyr_engine.env;
 
   const version = (await zephyr_engine.snapshotId) || '0.0.0';
   const application_uid = zephyr_engine.application_uid;
   const buildId = (await zephyr_engine.build_id) || 'unknown';
-  const { EDGE_URL, PLATFORM, DELIMITER } = await zephyr_engine.application_configuration;
+  const { EDGE_URL, PLATFORM, DELIMITER, username } =
+    await zephyr_engine.application_configuration;
 
   return {
     id: application_uid,
@@ -29,12 +30,17 @@ export async function createMinimalBuildStats(
     project: app.name || 'unknown-project',
     app: Object.assign({}, app, { buildId }) as any,
     git,
-    context: { isCI },
+    context: {
+      isCI,
+      username,
+      env,
+      target,
+    },
     tags: [],
     edge: { url: EDGE_URL, delimiter: DELIMITER },
     platform: PLATFORM as any,
     type: 'app' as any,
-    environment: '',
+    environment: env ?? '',
     default: false,
     overrides: [],
     modules: [],

@@ -12,7 +12,7 @@ type BeforeInitArgs = Parameters<
 
 /**
  * MF runtime plugin that extracts bundle hashes from manifests during remote resolution
- * and feeds them to the cache layer for integrity verification and ETag polling.
+ * and feeds them to the cache layer for integrity verification and background polling.
  *
  * Add to `runtimePlugins` in your metro MF config:
  *

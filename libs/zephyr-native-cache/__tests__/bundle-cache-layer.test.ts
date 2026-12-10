@@ -14,7 +14,6 @@ const nativeCache = rs.hoisted(() => ({
 rs.mock('../src/NativeMFECache', () => ({ default: nativeCache }));
 
 import { BundleCacheLayer } from '../src/BundleCacheLayer';
-import { ensureZephyrRuntimeManifests } from '../src/zephyr-global';
 
 const MANIFEST_URL = 'https://edge.example/mf-manifest.json';
 const ZEPHYR_MANIFEST_URL = 'https://edge.example/zephyr-manifest.json';
@@ -26,6 +25,8 @@ describe('BundleCacheLayer.checkForUpdates', () => {
   let manifestHashes: Map<string, string>;
   // ETag served for zephyr-manifest.json; undefined answers 404 (no validator).
   let zephyrManifestEtag: string | undefined;
+  // Makes requests for zephyr-manifest.json fail, as when it can't be reached.
+  let zephyrManifestDown: boolean;
 
   function fetchCalls(url: string): number {
     return rs
@@ -38,9 +39,11 @@ describe('BundleCacheLayer.checkForUpdates', () => {
     nativeCache.fileExists.mockResolvedValue(false);
     (globalThis as { __ZEPHYR__?: unknown }).__ZEPHYR__ = undefined;
     zephyrManifestEtag = undefined;
+    zephyrManifestDown = false;
     globalThis.fetch = rs.fn(
       async (input: string | URL | Request, init?: RequestInit) => {
         if (String(input) !== ZEPHYR_MANIFEST_URL) return Response.json({});
+        if (zephyrManifestDown) throw new TypeError('Network request failed');
         if (!zephyrManifestEtag) return new Response('not found', { status: 404 });
         if (new Headers(init?.headers).get('If-None-Match') === zephyrManifestEtag) {
           return new Response(null, { status: 304 });
@@ -154,9 +157,68 @@ describe('BundleCacheLayer.checkForUpdates', () => {
     expect(onUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ oldHash: 'container-v1', newHash: 'container-v2' })
     );
-    expect(ensureZephyrRuntimeManifests()[ZEPHYR_MANIFEST_URL]).toEqual({
-      etag: 'W/"v2"',
-      manifest: { version: 'W/"v2"' },
-    });
+  });
+
+  it('retries a failed pre-download while the ETag is unchanged', async () => {
+    zephyrManifestEtag = 'W/"v1"';
+    const layer = await coldStart();
+    const onUpdate = rs.fn();
+    layer.events.on('update:available', onUpdate);
+    await layer.checkForUpdates();
+
+    zephyrManifestEtag = 'W/"v2"';
+    manifestHashes.set(CONTAINER_URL, 'container-v2');
+    nativeCache.downloadFile.mockRejectedValueOnce(new Error('connection lost'));
+    expect((await layer.checkForUpdates()).updated).toBe(0);
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    const retried = await layer.checkForUpdates();
+
+    expect(retried.updated).toBe(1);
+    expect(fetchCalls(MANIFEST_URL)).toBe(2);
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ oldHash: 'container-v1', newHash: 'container-v2' })
+    );
+  });
+
+  it('prefetches again after the cache is cleared', async () => {
+    zephyrManifestEtag = 'W/"v1"';
+    const layer = await coldStart();
+    await layer.checkForUpdates();
+
+    await layer.clearCache();
+    nativeCache.downloadFile.mockClear();
+    const result = await layer.checkForUpdates();
+
+    expect(result).toEqual({ updated: 0, checked: 2, applied: false });
+    expect(fetchCalls(MANIFEST_URL)).toBe(1);
+    expect(nativeCache.downloadFile).toHaveBeenCalledWith(LAZY_URL, expect.any(String));
+  });
+
+  it("checks the bundle manifest when zephyr-manifest.json can't be reached", async () => {
+    zephyrManifestEtag = 'W/"v1"';
+    zephyrManifestDown = true;
+    const layer = await coldStart();
+    manifestHashes.set(CONTAINER_URL, 'container-v2');
+
+    expect((await layer.checkForUpdates()).updated).toBe(1);
+    expect(fetchCalls(MANIFEST_URL)).toBe(1);
+
+    // Reachable again: the next check takes the ETag, the one after is validated by it.
+    zephyrManifestDown = false;
+    await layer.checkForUpdates();
+    expect(fetchCalls(MANIFEST_URL)).toBe(2);
+    await layer.checkForUpdates();
+    expect(fetchCalls(MANIFEST_URL)).toBe(2);
+  });
+
+  it('stops asking for zephyr-manifest.json once it answers without an ETag', async () => {
+    const layer = await coldStart();
+
+    await layer.checkForUpdates();
+    await layer.checkForUpdates();
+
+    expect(fetchCalls(ZEPHYR_MANIFEST_URL)).toBe(1);
+    expect(fetchCalls(MANIFEST_URL)).toBe(2);
   });
 });

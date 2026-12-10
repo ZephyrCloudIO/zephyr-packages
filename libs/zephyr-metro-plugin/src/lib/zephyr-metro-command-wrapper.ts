@@ -47,6 +47,27 @@ function warnNativeEnvSetup(): void {
 }
 
 /**
+ * Rejects a Metro config that `withZephyr` configured for another platform than the
+ * running command's. Node caches object- and promise-exported configs, so an evaluation
+ * from before this command started (or from a command for another platform in the same
+ * process) is reused as is.
+ */
+function assertMetroConfiguredFor(platform: NativeBuildTarget): void {
+  const configured = global.__ZEPHYR_METRO_CONFIGURED_TARGET__;
+  if (configured === undefined || configured === platform) {
+    return;
+  }
+  const reason =
+    configured === null
+      ? 'withZephyr() in metro.config.js ran before this Zephyr bundle command started and left Metro unconfigured'
+      : `withZephyr() in metro.config.js configured Metro for ${JSON.stringify(configured)}`;
+  // The command's catch reports it as a ZephyrError.
+  throw new Error(
+    `${reason}, and Node reused that evaluation for --platform ${JSON.stringify(platform)}. Load metro.config.js only through one Zephyr bundle command per process, or export a function from it so Metro evaluates it on each load.`
+  );
+}
+
+/**
  * Runs `bundle` while every Module Federation options object MF Metro publishes on
  * `global.__METRO_FEDERATION_CONFIG` receives Zephyr's overrides. MF's bundle commands
  * reload the Metro config; for function-exported configs that rebuilds the options object
@@ -90,6 +111,10 @@ export async function zephyrCommandWrapper(
     // before Metro config loading, dependency resolution, or asset publication.
     assertNativeBuildTarget(platform, 'Metro bundle platform', 'metro');
 
+    // withZephyr reads it while loadMetroConfig and MF's bundle command evaluate the
+    // Metro config.
+    const outerCommand = global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
+    global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = { platform };
     let zephyrMetroPlugin: ZephyrMetroPlugin | undefined;
     let wrapperOwnsRollback = false;
     try {
@@ -129,6 +154,7 @@ export async function zephyrCommandWrapper(
       if (!(global as any).__METRO_FEDERATION_CONFIG) {
         throw new ZephyrError(ERR_MISSING_METRO_FEDERATION_CONFIG);
       }
+      assertMetroConfiguredFor(platform);
       warnNativeEnvSetup();
 
       zephyrMetroPlugin = new ZephyrMetroPlugin({
@@ -173,6 +199,8 @@ export async function zephyrCommandWrapper(
       throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
         message: detail,
       });
+    } finally {
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = outerCommand;
     }
   };
 }

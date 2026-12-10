@@ -1,4 +1,3 @@
-import { ZE_ENV } from 'zephyr-edge-contract';
 import { ZephyrError } from '../lib/errors';
 import { type RequestIdentity, withRequestIdentity } from '../lib/http/request-identity';
 import type { LogContext, ZeLogger } from '../lib/logging/ze-log-event';
@@ -24,7 +23,7 @@ export function engineLogContext(zephyr_engine: ZephyrEngine): LogContext {
     node_version: process.versions.node,
     ci: zephyr_engine.env?.isCI,
     target: zephyr_engine.env?.target,
-    env: zephyr_engine.env?.env ?? ZE_ENV(),
+    env: zephyr_engine.env?.env,
   };
 }
 

@@ -41,6 +41,23 @@ describe('rewriteEnvReadsToNativeLookup', () => {
     ).toEqual(['build-a', 'build-b', undefined]);
   });
 
+  test('without an application UID, reads compile to their build-time values', () => {
+    const source = `const { ZE_PUBLIC_B } = process.env;\nmodule.exports = [process.env.ZE_PUBLIC_A, ZE_PUBLIC_B, import.meta.env.ZE_PUBLIC_C];`;
+    const result = rewriteEnvReadsToNativeLookup(source, {
+      filename: 'src/App.js',
+      buildEnv: { ZE_PUBLIC_A: 'build-a', ZE_PUBLIC_B: 'build-b' },
+    });
+    expect(result?.code).not.toContain('__ZEPHYR__');
+    const sandbox = {
+      module: { exports: undefined as unknown },
+      process: { env: {} },
+      // A runtime env, if one existed, would not apply to this bundle.
+      __ZEPHYR__: { version: 1, runtime: { env: { [UID]: { ZE_PUBLIC_A: 'runtime' } } } },
+    };
+    vm.runInNewContext(String(result?.code), sandbox);
+    expect(sandbox.module.exports).toEqual(['build-a', 'build-b', undefined]);
+  });
+
   test('runtime values for the own UID win, including empty strings', () => {
     const source = `module.exports = [process.env.ZE_PUBLIC_A, process.env.ZE_PUBLIC_B];`;
     expect(

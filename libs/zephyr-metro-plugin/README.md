@@ -63,6 +63,8 @@ For Metro configuration file integration:
 
 `withZephyr` is configuration-only. It does not register a CLI command or upload
 artifacts by itself. Register one of the command integrations below to publish.
+It configures Zephyr only inside those commands, for their `--platform`, or when
+`target` is set; see [Target platform](#target-platform).
 
 ```javascript
 // metro.config.js
@@ -73,7 +75,6 @@ const { withZephyr } = require('zephyr-metro-plugin');
 const baseConfig = getDefaultConfig(__dirname);
 
 module.exports = withZephyr({
-  target: 'ios', // or 'android'
   remotes: {
     SharedComponents: 'SharedComponents@http://localhost:9000/remoteEntry.js',
   },
@@ -103,6 +104,8 @@ Run a publication command with the target platform, for example:
 ```bash
 npx react-native bundle-mf-remote --platform <platform>
 ```
+
+`withZephyr` in `metro.config.js` follows the command's `--platform`.
 
 #### 3. Using Command Wrapper
 
@@ -156,7 +159,6 @@ const baseConfig = getDefaultConfig(__dirname);
 module.exports = (async () => {
   const zephyrConfig = await withZephyr({
     name: 'MobileHost',
-    target: 'ios', // or 'android'
     remotes: {
       MobileCart: 'MobileCart@http://localhost:9000/ios/MobileCart.bundle',
       MobileCheckout: 'MobileCheckout@http://localhost:9001/ios/MobileCheckout.bundle',
@@ -179,39 +181,50 @@ const baseConfig = getDefaultConfig(__dirname);
 module.exports = (async () => {
   const zephyrConfig = await withZephyr({
     name: 'MobileCart',
-    target: 'ios',
   })(baseConfig);
 
   return mergeConfig(baseConfig, zephyrConfig);
 })();
 ```
 
-### Platform-Specific Configuration
+### Target platform
 
 The plugin supports only native iOS and Android bundles. `target: 'tap-app'` is
 rejected before Metro resolves remotes or uploads assets, because Metro does not
 produce the generic ESM artifact that TAP apps require. Use an ESM-capable Zephyr
 adapter for TAP apps instead.
 
-Configure an iOS or Android target explicitly:
+`withZephyr` configures Metro only inside a Zephyr bundle command
+(`bundle-mf-host` or `bundle-mf-remote` from the command integrations above), for
+that command's `--platform`. One `metro.config.js` serves both platforms:
 
-```javascript
-// metro.config.js
-const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');
-const { withZephyr } = require('zephyr-metro-plugin');
-
-const baseConfig = getDefaultConfig(__dirname);
-const platform = process.env.PLATFORM || 'ios';
-
-module.exports = (async () => {
-  const zephyrConfig = await withZephyr({
-    name: 'MyApp',
-    target: platform,
-  })(baseConfig);
-
-  return mergeConfig(baseConfig, zephyrConfig);
-})();
+```bash
+npx react-native bundle-mf-remote --platform ios     # iOS remotes, iOS bundle
+npx react-native bundle-mf-remote --platform android # Android remotes, Android bundle
 ```
+
+Outside a Zephyr bundle command (`react-native start`, `expo start`, a plain
+`react-native bundle`) and without `target`, `withZephyr()` does not sign in,
+contact Zephyr, resolve remotes or write `assets/zephyr-manifest.json`, and the dev
+server keeps the remotes from your Metro config. It only installs the
+`ZE_PUBLIC_*` rewrite, with reads compiled to their build-time values (see
+[Environment Variables](#environment-variables)); that writes a transformer module
+under `node_modules/.zephyr-metro/`.
+
+`target` is optional:
+
+- Inside a Zephyr bundle command, `--platform` wins. A `target` that differs is
+  ignored with a warning naming both values, so a bundle never ships with the other
+  platform's remotes; remove `target` to silence it.
+- Outside one, it configures Metro for that platform: Zephyr signs in, resolves the
+  remotes, writes `assets/zephyr-manifest.json` and serves it at `manifestPath`
+  from the dev server.
+
+The bundle command hands its platform to `withZephyr` before it loads
+`metro.config.js`. Node evaluates an object or promise export once per process, so
+let only the bundle command load it, and run one bundle command per process: the
+command fails when it finds a config `withZephyr` evaluated before it started or for
+another platform. A function export is evaluated on every load.
 
 Hosts that consume per-platform remote environments can use the `${target}` selector
 placeholder, for example `"remote": "zephyr:remote.project.org@dev-${target}"` in
@@ -227,8 +240,8 @@ Add these scripts to your `package.json`:
   "scripts": {
     "ios": "react-native run-ios",
     "android": "react-native run-android",
-    "build:ios": "PLATFORM=ios NODE_ENV=production react-native bundle",
-    "build:android": "PLATFORM=android NODE_ENV=production react-native bundle"
+    "publish:ios": "react-native bundle-mf-remote --platform ios --dev false",
+    "publish:android": "react-native bundle-mf-remote --platform android --dev false"
   }
 }
 ```
@@ -258,14 +271,14 @@ Key OTA features:
 
 ## Environment Variables
 
-With `withZephyr` in `metro.config.js`, Zephyr rewrites `process.env.ZE_PUBLIC_*` and `import.meta.env.ZE_PUBLIC_*` reads in your app sources (not `node_modules`) into runtime lookups that fall back to the build-time value. `bundle-mf-host`/`bundle-mf-remote` inject a Module Federation runtime plugin that loads the `zephyr-manifest.json` next to each resolved remote and applies its environment values before the remote's code runs; no setup is needed. With `zephyr-native-cache` registered, the last loaded values are kept for offline starts.
+With `withZephyr` in `metro.config.js`, Zephyr rewrites `process.env.ZE_PUBLIC_*` and `import.meta.env.ZE_PUBLIC_*` reads in your app sources (not `node_modules`). Inside `bundle-mf-host`/`bundle-mf-remote` (or with `target` set) they become runtime lookups that fall back to the build-time value; `bundle-mf-host`/`bundle-mf-remote` inject a Module Federation runtime plugin that loads the `zephyr-manifest.json` next to each resolved remote and applies its environment values before the remote's code runs; no setup is needed. With `zephyr-native-cache` registered, the last loaded values are kept for offline starts. Elsewhere (dev server, debug builds, plain `react-native bundle`), and when Zephyr cannot be configured (the error is logged), reads compile to their build-time values, since no environment can override them there.
 
 ### Runtime manifest
 
 A shell app whose bundle ships inside the native binary can follow a Zephyr tag or environment instead of its build-time remotes. Set `runtimeManifest` to a selector in `zephyr:dependencies` syntax: `@label` for this app's own tag or environment, `app@label` for another app's, with `${target}` replaced by the build platform:
 
 ```js
-withZephyr({ target: 'ios', runtimeManifest: '@production-${target}' });
+withZephyr({ runtimeManifest: '@production-${target}' });
 ```
 
 It can also live in `zephyr.config.*` next to `appName` and `remoteDependencies`. Write the selector in plain quotes, not a template literal, so JavaScript does not interpolate `${target}`. The `withZephyr` option wins when both set it:
@@ -278,7 +291,22 @@ module.exports = {
 };
 ```
 
-`bundle-mf-host`/`bundle-mf-remote` resolve the label's alias URL (never a version URL) and fail when the label does not exist for that platform. At runtime, the app's first remote request applies the `zephyr-manifest.json` persisted by the previous launch (its remote overrides and `ZE_PUBLIC_*` values), then refreshes the stored copy in the background; changes made in the dashboard apply on the next launch or `ZephyrNativeCache.reloadApp()`. The first launch, and apps without `zephyr-native-cache` registered, keep the build-time remotes and values. Use separate iOS and Android labels.
+`bundle-mf-host`/`bundle-mf-remote` resolve the label's alias URL (never a version URL). The label must exist, but it needs no version yet: the build that uploads its first version for the platform binds it and warns that the label has no version yet. The build fails when the label does not exist or points at a version of another platform. Tags and environments belong to an application, so create a new application before its label, either with the API (`POST /v2/organization/{organization}/project/{project}/application`) or with one build without `runtimeManifest`. At runtime, the app's first remote request applies the `zephyr-manifest.json` persisted by the previous launch (its remote overrides and `ZE_PUBLIC_*` values), then refreshes the stored copy in the background; changes made in the dashboard apply on the next launch or `ZephyrNativeCache.reloadApp()`. The first launch, and apps without `zephyr-native-cache` registered, keep the build-time remotes and values. Use separate iOS and Android labels.
+
+### Build Env
+
+`buildEnv` is the config-file form of `ZE_ENV`: the Build Env of the upload, which a tag's **Build Env** condition matches. It is not the name of an application environment. Xcode, Gradle and EAS Build run the bundle command without your shell's variables, so set it in `zephyr.config.*` instead of prefixing commands with `ZE_ENV`. `${target}` is replaced with the build platform:
+
+```js
+// zephyr.config.cjs
+module.exports = {
+  buildEnv: 'production-${target}', // production-ios, production-android
+};
+```
+
+A non-empty `ZE_ENV` wins over the file, so CI can still pick the Build Env for a single run. The build log names the source: `Using build env: production-ios (from zephyr.config)`. Only the `${target}` placeholder is supported.
+
+The committed field applies to every upload, from any machine and branch, so a local Release build would move a tag whose only condition is "Build Env is `production-ios`". Give the tag an `isCI` or branch condition as well, or set it only for CI builds: `buildEnv: process.env.CI ? 'production-${target}' : undefined`.
 
 ## Embedded remotes (first-launch offline)
 
@@ -345,6 +373,10 @@ does not require those command-integration minimums.
 
 ### Custom Manifest Path
 
+`manifestPath` names the manifest file written under `assets/` and the dev-server
+endpoint that serves it. Zephyr writes and serves it only when it configures Metro:
+inside a `bundle-mf-*` command, or with `target` set outside one, as below.
+
 ```javascript
 // metro.config.js
 const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');
@@ -355,7 +387,7 @@ const baseConfig = getDefaultConfig(__dirname);
 module.exports = (async () => {
   const zephyrConfig = await withZephyr({
     name: 'MyApp',
-    target: 'ios',
+    target: 'ios', // serve the manifest from the dev server too
     manifestPath: '/custom-manifest.json', // Custom manifest endpoint
   })(baseConfig);
 
@@ -376,15 +408,18 @@ global.__METRO_FEDERATION_CONFIG = mfConfig;
 
 ### Platform-Specific Issues
 
-Make sure to specify the correct platform when building:
+`withZephyr` takes the platform from the Zephyr bundle command, so pass it there:
 
 ```bash
 # iOS
-PLATFORM=ios react-native bundle
+npx react-native bundle-mf-remote --platform ios
 
 # Android
-PLATFORM=android react-native bundle
+npx react-native bundle-mf-remote --platform android
 ```
+
+If the command warns that `withZephyr({ target })` differs from `--platform`, it
+bundled for `--platform`; remove `target` from `metro.config.js`.
 
 ### Asset Loading Issues
 
@@ -394,7 +429,6 @@ Ensure your Metro config is correctly set up:
 module.exports = (async () => {
   const zephyrConfig = await withZephyr({
     name: 'MyApp',
-    target: platform,
   })(baseConfig);
 
   return mergeConfig(baseConfig, zephyrConfig);
@@ -415,15 +449,15 @@ Main configuration wrapper for Metro config.
 
 **Options (`ZephyrMetroOptions`):**
 
-| Option                | Type                     | Description                                                      |
-| --------------------- | ------------------------ | ---------------------------------------------------------------- |
-| `name`                | `string`                 | Application name (optional)                                      |
-| `target`              | `'ios' \| 'android'`     | Target platform (optional)                                       |
-| `remotes`             | `Record<string, string>` | Remote module configurations (optional)                          |
-| `manifestPath`        | `string`                 | Custom manifest endpoint path (default: `/zephyr-manifest.json`) |
-| `entryFiles`          | `string[]`               | Custom entry file patterns for runtime injection (optional)      |
-| `failOnManifestError` | `boolean`                | Throw error if manifest generation fails (default: `false`)      |
-| `runtimeManifest`     | `string`                 | Tag or environment whose manifest the app follows at runtime     |
+| Option                | Type                     | Description                                                                                                                |
+| --------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `name`                | `string`                 | Application name (optional)                                                                                                |
+| `target`              | `'ios' \| 'android'`     | Platform outside a `bundle-mf-*` command (optional; inside one `--platform` wins, see [Target platform](#target-platform)) |
+| `remotes`             | `Record<string, string>` | Remote module configurations (optional)                                                                                    |
+| `manifestPath`        | `string`                 | Custom manifest endpoint path (default: `/zephyr-manifest.json`)                                                           |
+| `entryFiles`          | `string[]`               | Custom entry file patterns for runtime injection (optional)                                                                |
+| `failOnManifestError` | `boolean`                | Throw error if manifest generation fails (default: `false`)                                                                |
+| `runtimeManifest`     | `string`                 | Tag or environment whose manifest the app follows at runtime                                                               |
 
 **Returns:** Async function that takes Metro `ConfigT` and returns enhanced config
 
@@ -432,7 +466,6 @@ Main configuration wrapper for Metro config.
 ```javascript
 const enhancedConfig = await withZephyr({
   name: 'MyApp',
-  target: 'ios',
   remotes: {
     SharedUI: 'SharedUI@http://localhost:8081/remoteEntry.js',
   },

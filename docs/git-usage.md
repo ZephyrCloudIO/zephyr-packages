@@ -53,13 +53,14 @@ export default defineConfig({
     remote: 'zephyr:remote.remote-project.remote-org@latest',
   },
   dependencyUrlMode: 'version',
+  buildEnv: 'production-${target}',
 });
 ```
 
 The loader searches upward from the bundler's project context. The config is strict:
 only `org`, `project`, `appName`, `remoteDependencies`, `dependencyUrlMode`,
-`runtimeManifest`, and `embedRemotes` (Metro and Re.Pack only) are accepted, and invalid
-or ambiguous config files fail before a deployment starts.
+`runtimeManifest`, `buildEnv`, and `embedRemotes` (Metro and Re.Pack only) are accepted,
+and invalid or ambiguous config files fail before a deployment starts.
 
 New Zephyr options are added to this file rather than to plugin `withZephyr(...)`
 parameters. Each integration exports the type for its fields, e.g. `ZephyrMetroConfig`
@@ -71,15 +72,24 @@ Precedence is deterministic:
 2. Config `appName` overrides the nearest `package.json` name.
 3. Config remote entries override same-named `package.json` `zephyr:dependencies`;
    package-only entries remain.
+4. A non-empty `ZE_ENV` overrides config `buildEnv`.
 
 `dependencyUrlMode` defaults to `selector`. Set it to `version` to resolve the same
 tag, environment, workspace, or semver selector but embed immutable version URLs in the
 final Module Federation configuration.
 
-Zephyr does not read identity overrides from environment variables and never copies
-project config into `process.env`. The resolved config belongs to the application
-context and remains fixed for all client/server compilers and watch generations. Restart
-the bundler after changing it.
+`buildEnv` is the config-file form of `ZE_ENV`: the Build Env of the upload, which a
+tag's **Build Env** condition matches. It is not the name of an application
+environment. `${target}` is replaced with the build target (`production-ios`,
+`production-android`); no other placeholder is accepted. Write it in plain quotes, not
+a template literal. A committed value applies to every upload, from any machine and
+branch: give such tags an `isCI` or branch condition too, or set it only for CI builds
+with `buildEnv: process.env.CI ? 'production-${target}' : undefined`.
+
+Zephyr does not read identity overrides from environment variables (`ZE_ENV` overrides
+only `buildEnv`) and never copies project config into `process.env`. The resolved
+config belongs to the application context and remains fixed for all client/server
+compilers and watch generations. Restart the bundler after changing it.
 
 Azure DevOps SSH remotes are also supported:
 

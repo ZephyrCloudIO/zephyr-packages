@@ -18,10 +18,16 @@ fs.writeFileSync(
     extra: 'kept',
   };`
 );
-// Metro requires `babelTransformerPath` itself; this module hands it the transformer
-// under test.
+// Metro requires `babelTransformerPath` itself and caches it; this module hands each
+// call to the transformer under test at that moment.
 const workerTransformerPath = path.join(tmpDir, 'worker-transformer.js');
-fs.writeFileSync(workerTransformerPath, 'module.exports = globalThis.__zeTransformer;');
+fs.writeFileSync(
+  workerTransformerPath,
+  `module.exports = {
+    transform: (...args) => globalThis.__zeTransformer.transform(...args),
+    getCacheKey: (...args) => globalThis.__zeTransformer.getCacheKey(...args),
+  };`
+);
 
 const metroRequire = createRequire(require.resolve('metro/package.json'));
 const metroBabelTransformerPath = metroRequire.resolve('metro-babel-transformer');
@@ -55,11 +61,10 @@ function lastStubCall(): Record<string, unknown> | undefined {
 async function transformWithMetro(
   filename: string,
   src: string,
-  hermesParser = false
+  hermesParser = false,
+  envTransformer = create(metroBabelTransformerPath)
 ): Promise<{ code: string; map: unknown }> {
-  (globalThis as Record<string, unknown>)['__zeTransformer'] = create(
-    metroBabelTransformerPath
-  );
+  (globalThis as Record<string, unknown>)['__zeTransformer'] = envTransformer;
   const { getDefaultConfig } = require('metro-config');
   const { transform } = require('metro-transform-worker');
   const { transformer } = await getDefaultConfig(tmpDir);
@@ -161,6 +166,25 @@ describe('createZephyrEnvTransformer', () => {
 
     expect(code).toContain('globalThis.__ZEPHYR__?.runtime?.env?.["host.project.org"]');
     expect(code).not.toContain('process.env.ZE_PUBLIC_DEMO');
+  });
+
+  it('compiles reads to their build-time values without an application UID', async () => {
+    const src =
+      'module.exports = [process.env.ZE_PUBLIC_DEMO, process.env.ZE_PUBLIC_UNSET];';
+    const { code } = await transformWithMetro(
+      'src/App.js',
+      src,
+      false,
+      createZephyrEnvTransformer({
+        originalTransformerPath: metroBabelTransformerPath,
+        buildEnv: { ZE_PUBLIC_DEMO: 'build' },
+        cacheKey: 'no-uid',
+      })
+    );
+
+    expect(code).toContain('"build"');
+    expect(code).not.toContain('__ZEPHYR__');
+    expect(code).not.toContain('process.env.ZE_PUBLIC_');
   });
 });
 

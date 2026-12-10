@@ -40,6 +40,8 @@ const baseConfig = getDefaultConfig(__dirname);
 module.exports = (async () => {
   const zephyrConfig = await withZephyr({
     name: 'MetroHost',
+    // This guide checks Zephyr on the dev server, which is outside a bundle-mf-*
+    // command; `target` opts in there. Use the platform you run.
     target: 'ios',
     remotes: {
       MetroRemote: 'MetroRemote@http://localhost:9001/remoteEntry.js',
@@ -74,7 +76,7 @@ const baseConfig = getDefaultConfig(__dirname);
 module.exports = (async () => {
   const zephyrConfig = await withZephyr({
     name: 'MetroRemote',
-    target: 'ios',
+    target: 'ios', // dev-server opt-in, as in the Host
   })(baseConfig);
 
   return mergeConfig(baseConfig, zephyrConfig);
@@ -111,9 +113,7 @@ Run on simulator:
 npx react-native run-ios
 ```
 
-## 7. Deploy to Zephyr
-
-Build and deploy:
+## 7. Build a Release Bundle
 
 ```bash
 npx react-native bundle \
@@ -124,11 +124,10 @@ npx react-native bundle \
   --assets-dest dist/ios
 ```
 
-Check for:
-
-- `assets/zephyr-manifest.json` generated
-- Zephyr upload logs in console
-- Deployment URL displayed
+With `target` set, this writes `assets/zephyr-manifest.json`. It does not upload:
+publishing runs through the `bundle-mf-host` / `bundle-mf-remote` commands with
+Module Federation configured (see the README). Those commands take the platform
+from `--platform`, so they need no `target`.
 
 ## Verify Zephyr Integration
 
@@ -137,7 +136,6 @@ Check for:
 | Console shows `ZEPHYR` logs                               | Plugin initialized            |
 | `http://localhost:8081/zephyr-manifest.json` returns JSON | Manifest endpoint works       |
 | `assets/zephyr-manifest.json` exists after build          | Production manifest generated |
-| Build logs show upload progress                           | Zephyr deployment working     |
 
 ## Troubleshooting
 

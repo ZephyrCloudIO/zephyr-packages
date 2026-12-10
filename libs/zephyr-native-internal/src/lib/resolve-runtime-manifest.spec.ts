@@ -47,6 +47,27 @@ function resolved(overrides: Partial<ZeResolvedDependency> = {}): ZeResolvedDepe
   };
 }
 
+/**
+ * A failed lookup as `resolve_remote_dependency` reports it, with the resolver's reason
+ * code.
+ */
+function resolverFailure(code: string): Error {
+  return new actualAgent.ZephyrError(actualAgent.ZeErrors.ERR_RESOLVE_REMOTES, {
+    appUid: 'shell.project.org',
+    appName: 'shell',
+    projectName: 'project',
+    orgName: 'org',
+    version: 'production-ios',
+    data: {
+      url: 'https://api.zephyr.example/resolve/shell.project.org/production-ios',
+      error: {
+        message: 'Not found',
+        description: JSON.stringify({ context: 'Remote Dependency Resolution', code }),
+      },
+    },
+  });
+}
+
 describe('resolveRuntimeManifestUrl', () => {
   beforeEach(() => {
     mocks.resolve.mockReset();
@@ -70,6 +91,7 @@ describe('resolveRuntimeManifestUrl', () => {
         version: 'production-ios',
         platform: 'ios',
         dependencyUrlMode: 'selector',
+        labelAlias: true,
       })
     );
     expect(mocks.logFn).toHaveBeenCalledWith(
@@ -112,12 +134,70 @@ describe('resolveRuntimeManifestUrl', () => {
       resolved({ resolved_platform: 'web' }),
       'resolved to a web deployment',
     ],
+    [
+      "another platform's deployment",
+      resolved({ resolved_platform: 'android' }),
+      'resolved to a android deployment',
+    ],
   ])('rejects a selector that resolves to %s', async (_, response, message) => {
     mocks.resolve.mockResolvedValueOnce(response);
 
     await expect(
       resolveRuntimeManifestUrl(engine(), '@production-${target}')
     ).rejects.toThrow(message);
+  });
+
+  it('binds a label that has no version yet and says so', async () => {
+    mocks.resolve.mockResolvedValueOnce(resolved({ resolved_platform: null }));
+
+    const url = await resolveRuntimeManifestUrl(engine(), '@production-${target}');
+
+    expect(url).toBe(
+      'https://production-ios-shell-abc.zephyr.example/zephyr-manifest.json'
+    );
+    expect(mocks.logFn).toHaveBeenCalledWith(
+      'warn',
+      expect.stringContaining(
+        'environment "production-ios" of shell.project.org has no version yet'
+      )
+    );
+  });
+
+  it('says to create a label that does not exist', async () => {
+    mocks.resolve.mockRejectedValueOnce(resolverFailure('NOT_FOUND_LABEL'));
+
+    await expect(
+      resolveRuntimeManifestUrl(engine(), '@production-${target}')
+    ).rejects.toThrow(
+      'names no tag or environment of shell.project.org: create "production-ios" before building'
+    );
+  });
+
+  it('says how to create the app when it does not exist yet', async () => {
+    mocks.resolve.mockRejectedValueOnce(resolverFailure('NOT_FOUND_APPLICATION'));
+
+    await expect(
+      resolveRuntimeManifestUrl(engine(), '@production-${target}')
+    ).rejects.toThrow(
+      'Create the application (the createApplication API, or one build without runtimeManifest), create "production-ios"'
+    );
+  });
+
+  it('explains a label whose URL Zephyr cannot determine', async () => {
+    mocks.resolve.mockRejectedValueOnce(resolverFailure('LABEL_URL_UNAVAILABLE'));
+
+    await expect(
+      resolveRuntimeManifestUrl(engine(), '@production-${target}')
+    ).rejects.toThrow('whose URL Zephyr cannot determine yet: it is locked with no URL');
+  });
+
+  it('keeps other lookup failures as they are', async () => {
+    const failure = resolverFailure('NOT_FOUND_DEFAULT_ENV');
+    mocks.resolve.mockRejectedValueOnce(failure);
+
+    await expect(
+      resolveRuntimeManifestUrl(engine(), '@production-${target}')
+    ).rejects.toBe(failure);
   });
 
   it('warns when the API cannot confirm the matched label and platform', async () => {

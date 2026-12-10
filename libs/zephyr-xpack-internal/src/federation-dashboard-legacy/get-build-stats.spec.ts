@@ -88,6 +88,52 @@ describe('getModuleFederationBuildMetadata', () => {
     expect(result.modules).toEqual([]);
   });
 
+  it('labels webpack and rspack build stats with the engine Build Env', async () => {
+    const buildStats = async (environment: string | undefined) => {
+      const engine = {
+        application_uid: 'web.project.org',
+        applicationProperties: {
+          org: 'org',
+          project: 'project',
+          name: 'web',
+          version: '1.0.0',
+        },
+        gitProperties: {
+          git: {
+            name: 'Dev',
+            email: 'dev@example.test',
+            branch: 'main',
+            commit: 'abc123',
+          },
+        },
+        env: { isCI: false, target: 'web', env: environment },
+        snapshotId: Promise.resolve('snapshot-1'),
+        build_id: Promise.resolve('build-1'),
+        federated_dependencies: null,
+        zephyr_dependencies: {},
+      };
+      const stats = {
+        compilation: { name: 'web', options: { context: undefined }, chunks: new Set() },
+      };
+
+      return getBuildStats({
+        stats: stats as never,
+        stats_json: { modules: [], chunks: [], hash: 'hash', publicPath: '/' } as never,
+        pluginOptions: { zephyr_engine: engine as never, mfConfig: undefined },
+        EDGE_URL: 'https://edge.example.test',
+      });
+    };
+
+    const labeled = await buildStats('production-web');
+    expect(labeled.environment).toBe('production-web');
+    expect(labeled.context).toMatchObject({ env: 'production-web' });
+
+    // Without a resolved Build Env the legacy graph keeps its 'development' default.
+    const unlabeled = await buildStats(undefined);
+    expect(unlabeled.environment).toBe('development');
+    expect(unlabeled.context).toMatchObject({ env: undefined });
+  });
+
   it('keeps every container in multi-config graph processing without selecting the first', () => {
     const graph = resolveFederationGraphConfiguration(
       [

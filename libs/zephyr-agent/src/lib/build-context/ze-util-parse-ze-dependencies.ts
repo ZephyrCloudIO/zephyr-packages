@@ -21,7 +21,7 @@
 import type { ZephyrBuildTarget } from 'zephyr-edge-contract';
 import type { ZeDependency } from './ze-package-json.type';
 
-const ZE_TARGET_PLACEHOLDER = '${target}';
+export const ZE_TARGET_PLACEHOLDER = '${target}';
 
 /** Replaces every `${target}` placeholder in a dependency selector with the build target. */
 export function applyTargetPlaceholder(

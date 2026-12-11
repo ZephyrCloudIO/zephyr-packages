@@ -53,21 +53,125 @@ function dependency(name: string, manifestPath?: string): ZeResolvedDependency {
   };
 }
 
-function serveMetroRemote(name: string): void {
-  routes.set(`/${name}/mf-manifest.json`, {
+/**
+ * Serves a Metro remote under `/<dir>/`. `remotes` are the remotes it declares, as
+ * `[name, dir]`; Metro lists each URL in `federationContainerName`.
+ */
+function serveMetroRemote(
+  name: string,
+  remotes: ReadonlyArray<readonly [string, string]> = [],
+  dir = name
+): void {
+  routes.set(`/${dir}/mf-manifest.json`, {
     body: JSON.stringify({
+      name,
       metaData: {
         publicPath: 'auto',
         remoteEntry: { name: 'remoteEntry.bundle', path: '' },
       },
       exposes: [{ name: 'Card' }],
       shared: [{ assets: { js: { sync: ['shared/lodash.js'] } } }],
+      remotes: remotes.map(([remoteName, remoteDir]) => ({
+        federationContainerName: `${remoteName}@${origin}/${remoteDir}/mf-manifest.json`,
+        moduleName: remoteName,
+        alias: remoteName,
+        entry: '*',
+      })),
     }),
   });
-  routes.set(`/${name}/remoteEntry.bundle`, { body: 'container' });
-  routes.set(`/${name}/exposed/Card.bundle`, { body: 'card' });
-  routes.set(`/${name}/shared/lodash.bundle`, { body: 'lodash' });
+  routes.set(`/${dir}/remoteEntry.bundle`, { body: `container ${dir}` });
+  routes.set(`/${dir}/exposed/Card.bundle`, { body: 'card' });
+  routes.set(`/${dir}/shared/lodash.bundle`, { body: 'lodash' });
 }
+
+function manifestHits(dir: string): number {
+  return hits.filter((hit) => hit === `/${dir}/mf-manifest.json`).length;
+}
+
+describe('downloadEmbeddedRemotes with depth', () => {
+  function embed(declared: string[], depth: number, exclude: string[] = []) {
+    return downloadEmbeddedRemotes({
+      declared,
+      resolved: declared.map((name) => dependency(name, `/${name}/mf-manifest.json`)),
+      exclude,
+      depth,
+      bundler: 'metro',
+    });
+  }
+
+  it('embeds the remotes of embedded remotes up to the depth', async () => {
+    serveMetroRemote('cart', [['recs', 'recs']]);
+    serveMetroRemote('recs', [['reviews', 'reviews']]);
+    serveMetroRemote('reviews');
+
+    expect((await embed(['cart'], 1)).map((remote) => remote.runtime.name)).toEqual([
+      'cart',
+    ]);
+    expect(manifestHits('recs')).toBe(0);
+
+    const remotes = await embed(['cart'], 3);
+    expect(remotes.map((remote) => remote.runtime.name)).toEqual([
+      'cart',
+      'recs',
+      'reviews',
+    ]);
+    expect(remotes[1]?.runtime.manifestUrl).toBe(`${origin}/recs/mf-manifest.json`);
+  });
+
+  it('embeds each remote once through cycles and shared remotes', async () => {
+    serveMetroRemote('cart', [
+      ['shop', 'shop'],
+      ['lodash', 'lodash'],
+    ]);
+    serveMetroRemote('shop', [
+      ['cart', 'cart'],
+      ['lodash', 'lodash'],
+    ]);
+    serveMetroRemote('lodash');
+
+    const remotes = await embed(['cart'], 4);
+
+    expect(remotes.map((remote) => remote.runtime.name)).toEqual([
+      'cart',
+      'shop',
+      'lodash',
+    ]);
+    expect([manifestHits('cart'), manifestHits('shop'), manifestHits('lodash')]).toEqual([
+      1, 1, 1,
+    ]);
+  });
+
+  it('skips a deeper remote that cannot be embedded, and one that is excluded', async () => {
+    serveMetroRemote('cart', [
+      ['broken', 'broken'],
+      ['analytics', 'analytics'],
+    ]);
+    serveMetroRemote('analytics');
+
+    const remotes = await embed(['cart'], 2, ['analytics']);
+
+    expect(remotes.map((remote) => remote.runtime.name)).toEqual(['cart']);
+    expect(manifestHits('broken')).toBe(1);
+    expect(manifestHits('analytics')).toBe(0);
+  });
+
+  it('keeps remotes that share a name at different levels apart', async () => {
+    serveMetroRemote('cart', [['cart', 'legacy-cart']]);
+    serveMetroRemote('cart', [], 'legacy-cart');
+
+    const [outer, inner] = await embed(['cart'], 2);
+
+    expect(outer?.runtime.slug).toMatch(/^cart~[0-9a-f]{8}$/);
+    expect(inner?.runtime.slug).toMatch(/^cart~[0-9a-f]{8}$/);
+    expect(outer?.runtime.slug).not.toBe(inner?.runtime.slug);
+    expect(outer?.runtime.files['remoteEntry.bundle']).not.toBe(
+      inner?.runtime.files['remoteEntry.bundle']
+    );
+    expect(inner?.files.map((file) => file.content.toString())).toContain(
+      'container legacy-cart'
+    );
+  });
+});
 
 describe('downloadEmbeddedRemotes', () => {
   it('downloads the Metro container, exposes, and shared bundles', async () => {

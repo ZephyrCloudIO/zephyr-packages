@@ -51,7 +51,7 @@ export type ResolvedZephyrConfig = Readonly<
      * Parsed embedRemotes (typed for users as EmbedRemotesConfig in
      * zephyr-native-internal); present only when enabled.
      */
-    embedRemotes?: Readonly<{ exclude: readonly string[] }>;
+    embedRemotes?: EmbeddedRemotesSettings;
   }
 >;
 
@@ -277,24 +277,35 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
   });
 }
 
+/** Parsed `embedRemotes`. */
+export type EmbeddedRemotesSettings = Readonly<{
+  exclude: readonly string[];
+  /** Levels of remotes to embed: 1 is the host's own remotes, 2 adds theirs, and so on. */
+  depth: number;
+}>;
+
+const EMBED_REMOTES_FIELDS = new Set(['exclude', 'depth']);
+
 function readEmbedRemotes(
   value: unknown,
   configPath: string
-): Readonly<{ exclude: readonly string[] }> | undefined {
+): EmbeddedRemotesSettings | undefined {
   if (value === undefined || value === false) {
     return undefined;
   }
   if (value === true) {
-    return Object.freeze({ exclude: Object.freeze([]) });
+    return Object.freeze({ exclude: Object.freeze([]), depth: 1 });
   }
   if (!isObject(value)) {
     throwConfigError(
       configPath,
-      'embedRemotes must be true, false, or { exclude: string[] }'
+      'embedRemotes must be true, false, or { exclude?: string[], depth?: number }'
     );
   }
 
-  const unknownFields = Object.keys(value).filter((field) => field !== 'exclude');
+  const unknownFields = Object.keys(value).filter(
+    (field) => !EMBED_REMOTES_FIELDS.has(field)
+  );
   if (unknownFields.length > 0) {
     throwConfigError(
       configPath,
@@ -302,10 +313,12 @@ function readEmbedRemotes(
     );
   }
 
-  const exclude = value['exclude'];
-  if (exclude === undefined) {
-    return Object.freeze({ exclude: Object.freeze([]) });
+  const depth = value['depth'] ?? 1;
+  if (!Number.isInteger(depth) || (depth as number) < 1) {
+    throwConfigError(configPath, 'embedRemotes.depth must be a positive integer');
   }
+
+  const exclude = value['exclude'] ?? [];
   if (
     !Array.isArray(exclude) ||
     !exclude.every((name) => typeof name === 'string' && name.trim() !== '')
@@ -316,7 +329,7 @@ function readEmbedRemotes(
     );
   }
   const names = [...new Set((exclude as string[]).map((name) => name.trim()))];
-  return Object.freeze({ exclude: Object.freeze(names) });
+  return Object.freeze({ exclude: Object.freeze(names), depth: depth as number });
 }
 
 function readDependencyUrlMode(

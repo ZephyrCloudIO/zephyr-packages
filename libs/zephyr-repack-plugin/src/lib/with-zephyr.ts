@@ -127,6 +127,7 @@ async function _zephyr_configuration(
         declared: dependency_pairs.map((pair) => pair.name),
         resolved: resolved_dependency_pairs ?? [],
         exclude: embed.exclude,
+        depth: embed.depth,
         bundler: 'repack',
       });
     }

@@ -1,10 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@rstest/core';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, rs } from '@rstest/core';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import * as actualAgent from 'zephyr-agent' with { rstest: 'importActual' };
 import type { ZeResolvedDependency } from 'zephyr-agent';
+
+const mocks = rs.hoisted(() => ({ logFn: rs.fn() }));
+
+rs.mock('zephyr-agent', () => ({ ...actualAgent, logFn: mocks.logFn }));
 
 import { downloadEmbeddedRemotes, writeEmbeddedRemoteFiles } from './embed-remotes';
 
@@ -39,7 +44,14 @@ afterAll(async () => {
 beforeEach(() => {
   routes.clear();
   hits.length = 0;
+  mocks.logFn.mockReset();
 });
+
+function warnings(): string[] {
+  return mocks.logFn.mock.calls
+    .filter(([level]) => level === 'warn')
+    .map(([, message]) => String(message));
+}
 
 function dependency(name: string, manifestPath?: string): ZeResolvedDependency {
   return {
@@ -197,6 +209,28 @@ describe('downloadEmbeddedRemotes with depth', () => {
     expect(remotes.map((remote) => remote.runtime.name)).toEqual(['host', 'recs']);
     expect(remotes[1]?.runtime.manifestUrl).toBe(`${origin}/recs/mf-manifest.json`);
     expect(manifestHits('recs')).toBe(1);
+  });
+
+  it('warns once about a deeper remote listed without a URL, unless it is excluded', async () => {
+    serveMetroRemote('cart');
+    const manifest = JSON.parse(routes.get('/cart/mf-manifest.json')?.body ?? '{}');
+    // Two modules of `legacy` are consumed; neither entry carries a URL.
+    manifest.remotes = ['Widget', 'Badge'].map((moduleName) => ({
+      federationContainerName: 'legacy',
+      alias: 'legacy',
+      moduleName,
+      entry: '*',
+    }));
+    routes.set('/cart/mf-manifest.json', { body: JSON.stringify(manifest) });
+
+    await embed(['cart'], 2);
+    expect(warnings()).toEqual([
+      expect.stringContaining('"legacy" (a remote of "cart")'),
+    ]);
+
+    mocks.logFn.mockReset();
+    await embed(['cart'], 2, ['legacy']);
+    expect(warnings()).toEqual([]);
   });
 
   it('keeps remotes that share a name at different levels apart', async () => {

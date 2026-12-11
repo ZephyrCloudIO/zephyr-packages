@@ -32,6 +32,11 @@ export interface RepackScriptManager {
 
 export interface EmbeddedRemotesOptions {
   bundler: 'metro' | 'repack';
+  /**
+   * The app embeds remotes of remotes (`embedRemotes.depth` above 1): also answer the
+   * runtimes of other remotes.
+   */
+  nested?: boolean;
   /** Re.Pack only: the app's `ScriptManager.shared`. */
   getScriptManager?: () => RepackScriptManager;
 }
@@ -106,8 +111,8 @@ function warnEmbedded(name: string): void {
  * Re.Pack: a ScriptManager `load` hook loads the embedded files once a remote falls
  * back.
  *
- * It registers itself globally, so remotes that embedded remotes load (`depth` above 1)
- * fall back too: their requests go through the runtime of the remote that declares them.
+ * With `nested` it registers itself globally, so remotes that embedded remotes load fall
+ * back too: their requests go through the runtime of the remote that declares them.
  */
 export function createEmbeddedRemotesPlugin(
   remotes: EmbeddedRemoteRuntime[],
@@ -337,9 +342,11 @@ export function createEmbeddedRemotesPlugin(
   }
 
   plugin.beforeInit = (args: BeforeInitArgs) => {
-    // Remotes embedded remotes load are requested by those remotes' own runtimes.
+    // Remotes embedded remotes load are requested by those remotes' own runtimes. Only
+    // with `nested`: before runtime-core 2.5 the last `errorLoadRemote` plugin decides
+    // the result, so a global copy replaces the fallback a remote sets for itself.
     const federation = globalThis.__FEDERATION__;
-    if (federation) {
+    if (options.nested && federation) {
       federation.__GLOBAL_PLUGIN__ ??= [];
       if (!federation.__GLOBAL_PLUGIN__.some((global) => global.name === PLUGIN_NAME)) {
         const { errorLoadRemote, loadRemoteSnapshot } = plugin;

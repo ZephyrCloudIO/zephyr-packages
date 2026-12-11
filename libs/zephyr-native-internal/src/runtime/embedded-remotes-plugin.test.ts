@@ -291,6 +291,7 @@ describe('remotes of embedded remotes', () => {
     };
     const plugin = createEmbeddedRemotesPlugin([metroRemote(), recs], {
       bundler: 'metro',
+      nested: true,
     });
 
     plugin.beforeInit?.({} as never);
@@ -306,6 +307,15 @@ describe('remotes of embedded remotes', () => {
     ).toMatchObject({
       metaData: { publicPath: 'https://zephyr-embedded.invalid/recs/' },
     });
+  });
+
+  it('stays out of other runtimes when only the host remotes are embedded', () => {
+    installNativeCache({ readBundledFile: async () => '', envStorage: envStorage() });
+    const plugin = createEmbeddedRemotesPlugin([metroRemote()], { bundler: 'metro' });
+
+    plugin.beforeInit?.({} as never);
+
+    expect(globalThis.__FEDERATION__.__GLOBAL_PLUGIN__).toBeUndefined();
   });
 
   it('keeps remotes that share a name at different levels apart', async () => {

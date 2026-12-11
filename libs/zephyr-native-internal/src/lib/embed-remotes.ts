@@ -181,16 +181,15 @@ function hostRemote(
 
 /**
  * The remotes an embedded remote declares, from the `remotes` its `mf-manifest.json`
- * lists: the URLs its bundle requests at runtime.
+ * lists: the URLs its bundle requests at runtime. One listed without a manifest URL
+ * cannot be embedded.
  */
 function declaredRemotes(
   manifest: Record<string, unknown>,
-  via: string,
   bundler: Bundler
-): RemoteToEmbed[] {
-  const found: RemoteToEmbed[] = [];
-  const withoutUrl = new Set<string>();
+): Array<{ name: string; manifestUrl: string | undefined }> {
   // Rspack lists one entry per module the remote consumes, so a remote repeats.
+  const found = new Map<string, { name: string; manifestUrl: string | undefined }>();
   for (const item of itemsOf(manifest['remotes'])) {
     const container =
       typeof item['federationContainerName'] === 'string'
@@ -205,19 +204,9 @@ function declaredRemotes(
       .map((value) => (typeof value === 'string' ? stripRemoteNamePrefix(value) : ''))
       .find((value) => /^https?:\/\//.test(value));
     const manifestUrl = entry === undefined ? undefined : manifestUrlOf(entry, bundler);
-    if (manifestUrl === undefined) {
-      withoutUrl.add(name);
-    } else if (!found.some((remote) => remote.manifestUrl === manifestUrl)) {
-      found.push({ name, manifestUrl, via });
-    }
+    found.set(`${name}\0${manifestUrl ?? ''}`, { name, manifestUrl });
   }
-  for (const name of withoutUrl) {
-    logFn(
-      'warn',
-      `embedRemotes: "${name}" (a remote of "${via}") is not embedded: "${via}"'s mf-manifest.json lists no mf-manifest.json URL for it`
-    );
-  }
-  return found;
+  return [...found.values()];
 }
 
 async function downloadRemote(
@@ -387,13 +376,18 @@ export async function downloadEmbeddedRemotes(params: {
       if (result === undefined) continue;
       embedded.push(result.downloaded);
       if (current >= depth) continue;
-      for (const child of declaredRemotes(
-        result.manifest,
-        result.downloaded.runtime.name,
-        bundler
-      )) {
+      const via = result.downloaded.runtime.name;
+      for (const child of declaredRemotes(result.manifest, bundler)) {
         declaredNames.add(child.name);
-        if (!exclude.includes(child.name)) next.push(child);
+        if (exclude.includes(child.name)) continue;
+        if (child.manifestUrl === undefined) {
+          logFn(
+            'warn',
+            `embedRemotes: "${child.name}" (a remote of "${via}") is not embedded: "${via}"'s mf-manifest.json lists no mf-manifest.json URL for it`
+          );
+          continue;
+        }
+        next.push({ name: child.name, manifestUrl: child.manifestUrl, via });
       }
     }
     level = next;
@@ -442,20 +436,23 @@ export function writeEmbeddedRemoteFiles(
 
 /**
  * Writes the MF runtime plugin module that binds the embedded remotes' manifests and file
- * names to the embedded-remotes runtime plugin, and returns its absolute path.
+ * names to the embedded-remotes runtime plugin, and returns its absolute path. `depth` is
+ * the `embedRemotes.depth` the remotes were downloaded with.
  */
 export function writeEmbeddedRemotesRuntimePlugin(
   outDir: string,
   remotes: readonly DownloadedRemote[],
-  bundler: Bundler
+  bundler: Bundler,
+  depth: number
 ): string {
   // CJS build of src/runtime/embedded-remotes-plugin.ts (dist/lib → dist/runtime). An
   // absolute path, because under pnpm the app cannot resolve zephyr-native-internal.
   const runtimePath = path.join(__dirname, '..', 'runtime', 'embedded-remotes-plugin.js');
+  const nested = `nested: ${depth > 1}`;
   const options =
     bundler === 'metro'
-      ? "{ bundler: 'metro' }"
-      : "{ bundler: 'repack', getScriptManager: function () { return require('@callstack/repack/client').ScriptManager.shared; } }";
+      ? `{ bundler: 'metro', ${nested} }`
+      : `{ bundler: 'repack', ${nested}, getScriptManager: function () { return require('@callstack/repack/client').ScriptManager.shared; } }`;
   const source = `'use strict';\nvar createEmbeddedRemotesPlugin = require(${JSON.stringify(runtimePath)}).createEmbeddedRemotesPlugin;\nvar REMOTES = ${jsLiteral(remotes.map((remote) => remote.runtime))};\nmodule.exports = function zephyrEmbeddedRemotesPlugin() {\n  return createEmbeddedRemotesPlugin(REMOTES, ${options});\n};\n`;
   return writeGeneratedModule(outDir, 'embedded-remotes-plugin', source);
 }

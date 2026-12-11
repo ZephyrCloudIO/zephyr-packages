@@ -207,7 +207,8 @@ export class ZephyrMetroPlugin {
       const runtimePlugin = writeEmbeddedRemotesRuntimePlugin(
         path.join(context, 'node_modules', '.zephyr-metro'),
         downloaded,
-        'metro'
+        'metro',
+        embed.depth
       );
       this.#federationOverrides.runtimePlugins.push(
         runtimePlugin.split(path.sep).join('/')

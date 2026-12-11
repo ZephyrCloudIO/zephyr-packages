@@ -132,11 +132,12 @@ async function _zephyr_configuration(
       });
     }
     const embeddedRemotesPlugin =
-      embeddedRemotes.length > 0
+      embed && embeddedRemotes.length > 0
         ? writeEmbeddedRemotesRuntimePlugin(
             path.join(config.context ?? process.cwd(), 'node_modules', '.zephyr-repack'),
             embeddedRemotes,
-            'repack'
+            'repack',
+            embed.depth
           )
         : undefined;
     const runtimeManifest =

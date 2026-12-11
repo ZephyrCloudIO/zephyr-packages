@@ -209,7 +209,7 @@ export default { embedRemotes: true };
 
 `true` embeds every remote the host declares; `{ exclude: [...] }` leaves the named remotes out (they behave as today). `false` or no value turns it off, and nothing changes.
 
-**Remotes of remotes.** `depth` (default `1`) sets how many levels to embed: `1` embeds the remotes the host declares, `2` also embeds the remotes those remotes declare (read from their `mf-manifest.json`), and so on. A remote reached twice, shared by two remotes or in a cycle, is embedded once. `exclude` names remotes at any level. A remote below the first level that cannot be embedded is skipped with a build warning naming the remote that declares it, so a broken remote of a remote never fails the host's build. Each level adds its files to the app.
+**Remotes of remotes.** `depth` (default `1`) sets how many levels to embed: `1` embeds the remotes the host declares, `2` also embeds the remotes those remotes declare (read from their `mf-manifest.json`), and so on. A remote reached twice, shared by two remotes or in a cycle, is embedded once. `exclude` names remotes at any level. A remote below the first level that cannot be embedded is skipped with a build warning naming the remote that declares it, so a broken remote of a remote never fails the host's build. Each level adds its files to the app. On `@module-federation/runtime` older than 2.5, the last `errorLoadRemote` plugin decides the result, so with `depth` above 1 a remote that sets its own `errorLoadRemote` fallback loses it; use runtime 2.5 or newer.
 
 ```js
 // zephyr.config.cjs

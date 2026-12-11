@@ -61,7 +61,7 @@ function getAssetType(item: { fileName?: string; name?: string }): string {
  * automatically by ZephyrEngine via package.json and git info
  */
 export interface TanStackStartZephyrOptions {
-  /** Zephyr artifact family, including `tap-app` for TAP packages. */
+  /** Zephyr build target for the published snapshot. */
   target?: ZephyrBundlerBuildTarget;
   /** Every independently published Module Federation container. */
   mfConfigs?: ZephyrModuleFederationConfig[];
@@ -72,10 +72,7 @@ export interface TanStackStartZephyrOptions {
    * (TanStack Start default)
    */
   outputDir?: string;
-  /**
-   * Snapshot transport type. Ordinary TanStack Start deployments default to SSR; TAP
-   * packages default to CSR unless this is explicitly set to `ssr`.
-   */
+  /** Snapshot transport type (default: `ssr`). */
   snapshotType?: 'csr' | 'ssr';
   /**
    * Server entry file path for an SSR snapshot.
@@ -125,94 +122,9 @@ function normalizeEntrypoint(entrypoint: string): string {
   return segments.join('/');
 }
 
-function resolveSnapshotType(options: TanStackStartZephyrOptions): 'csr' | 'ssr' {
-  return options.snapshotType ?? (options.target === 'tap-app' ? 'csr' : 'ssr');
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-/**
- * TAP has no framework-owned Module Federation metadata source. Require callers to
- * provide the complete, paired snapshot and dashboard records rather than publishing a
- * package that the control plane cannot address deterministically.
- */
-function assertTapFederationMetadata(options: TanStackStartZephyrOptions): void {
-  if (options.target !== 'tap-app') {
-    return;
-  }
-
-  const { mfConfigs, federation } = options;
-  if (!Array.isArray(mfConfigs) || mfConfigs.length === 0) {
-    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-      message: 'tap-app metadata must include a non-empty mfConfigs array.',
-    });
-  }
-  if (!Array.isArray(federation) || federation.length === 0) {
-    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-      message: 'tap-app metadata must include a non-empty federation array.',
-    });
-  }
-  if (mfConfigs.length !== federation.length) {
-    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-      message:
-        'tap-app metadata must include the same number of mfConfigs and federation entries.',
-    });
-  }
-
-  const federationByName = new Map<string, ZephyrModuleFederationBuildMetadata>();
-  const federationRemotes = new Set<string>();
-  for (const entry of federation) {
-    const { name, remote } = entry;
-    if (!isNonEmptyString(name) || !isNonEmptyString(remote)) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message:
-          'tap-app federation metadata entries must each include a non-empty name and remote.',
-      });
-    }
-    if (federationByName.has(name) || federationRemotes.has(remote)) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message:
-          'tap-app federation metadata entries must have unique names and remotes.',
-      });
-    }
-    federationByName.set(name, entry);
-    federationRemotes.add(remote);
-  }
-
-  const configNames = new Set<string>();
-  const configFilenames = new Set<string>();
-  for (const config of mfConfigs) {
-    const { name, filename } = config;
-    if (!isNonEmptyString(name) || !isNonEmptyString(filename)) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message:
-          'tap-app mfConfigs entries must each include a non-empty name and filename.',
-      });
-    }
-    if (configNames.has(name) || configFilenames.has(filename)) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message: 'tap-app mfConfigs entries must have unique names and filenames.',
-      });
-    }
-    configNames.add(name);
-    configFilenames.add(filename);
-
-    const federationEntry = federationByName.get(name);
-    if (!federationEntry || federationEntry.remote !== filename) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message:
-          `tap-app metadata must pair mfConfigs entry ${JSON.stringify(name)} with a ` +
-          `federation entry using remote ${JSON.stringify(filename)}.`,
-      });
-    }
-  }
-}
-
 /**
  * Old consumers only understand one complete container. Keep that compatibility field
- * unambiguous while always retaining the full typed `mfConfigs` array for TAP.
+ * unambiguous while always retaining the full typed `mfConfigs` array.
  */
 function getLegacyModuleFederationConfig(
   mfConfigs: readonly ZephyrModuleFederationConfig[] | undefined
@@ -244,7 +156,6 @@ export function withZephyr(options: TanStackStartZephyrOptions = {}): Plugin {
   if (options.target !== undefined) {
     assertZephyrBundlerBuildTarget(options.target, 'withZephyr({ target })');
   }
-  assertTapFederationMetadata(options);
 
   // Skip mode: TanStack Start builds as it is. No engine, token, git information or request.
   if (isZephyrDisabled()) {
@@ -252,7 +163,7 @@ export function withZephyr(options: TanStackStartZephyrOptions = {}): Plugin {
   }
 
   const { zephyr_engine_defer, zephyr_defer_create } = ZephyrEngine.defer_create();
-  const snapshotType = resolveSnapshotType(options);
+  const snapshotType = options.snapshotType ?? 'ssr';
   let config: ResolvedConfig;
   let outputDir: string;
   let entrypoint: string | undefined;
@@ -324,10 +235,6 @@ export function withZephyr(options: TanStackStartZephyrOptions = {}): Plugin {
             prepare: ({ generation: nextGeneration }) =>
               nextGeneration === 0 ? undefined : zephyr_engine.start_new_build(),
             publish: async ({ assetsMap }) => {
-              // Options can be held by a user-owned config object until the framework
-              // finishes. Revalidate immediately before transport so a later mutation
-              // cannot turn a valid TAP setup into an incomplete publication.
-              assertTapFederationMetadata(options);
               const buildStats = await zeBuildDashData(zephyr_engine);
               const mfConfig = getLegacyModuleFederationConfig(options.mfConfigs);
               await zephyr_engine.upload_assets({
@@ -369,7 +276,7 @@ export function withZephyr(options: TanStackStartZephyrOptions = {}): Plugin {
           // Read from the shared output root only after every child compiler and the
           // framework's post-build hook have completed. This preserves client/, server/,
           // prerendered HTML, public files, and generated manifests as one snapshot.
-          const bundle = await loadTanStackOutput(outputDir, { target: options.target });
+          const bundle = await loadTanStackOutput(outputDir);
           const assetsMap = buildAssetsMap(bundle, extractBuffer, getAssetType);
           if (
             snapshotType === 'ssr' &&

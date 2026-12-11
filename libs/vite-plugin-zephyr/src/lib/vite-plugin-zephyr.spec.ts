@@ -9,8 +9,12 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before doing any work
+//
 //   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
+//     Given a caller passes target "web", "ios" or "android"
 //     Then the target guard does not throw
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
@@ -178,9 +182,20 @@ test('rejects the worker target and points to ze-cli', () => {
   expect(run).toThrow('ze-cli');
 });
 
-test('keeps accepting the web and tap-app targets', () => {
+test('rejects the retired tap-app target before Vite resolves configuration', () => {
+  expect(() => withZephyr({ target: 'tap-app' as never })).toThrow(
+    'withZephyr({ target }) must be one of'
+  );
+  expect(() => withZephyrPartial({ target: 'tap-app' as never })).toThrow(
+    'withZephyrPartial({ target }) must be one of'
+  );
+  expect(mocks.deferCreate).not.toHaveBeenCalled();
+});
+
+test('keeps accepting the web, ios and android targets', () => {
   expect(() => withZephyr({ target: 'web' })).not.toThrow();
-  expect(() => withZephyr({ target: 'tap-app' })).not.toThrow();
+  expect(() => withZephyr({ target: 'ios' })).not.toThrow();
+  expect(() => withZephyr({ target: 'android' })).not.toThrow();
 });
 
 test('withZephyrPartial rejects the worker target and unsupported targets', () => {
@@ -195,8 +210,8 @@ test('withZephyrPartial rejects the worker target and unsupported targets', () =
   expect(() => withZephyrPartial({ target: 'web' })).not.toThrow();
 });
 
-test('passes tap-app into the engine before resolving Vite remotes', async () => {
-  const plugin = withZephyr({ target: 'tap-app' })[0] as Plugin;
+test('passes the configured target into the engine before resolving Vite remotes', async () => {
+  const plugin = withZephyr({ target: 'android' })[0] as Plugin;
   await (plugin.configResolved as (config: ResolvedConfig) => void | Promise<void>)(
     resolvedConfig({})
   );
@@ -204,7 +219,7 @@ test('passes tap-app into the engine before resolving Vite remotes', async () =>
   expect(mocks.deferCreate).toHaveBeenCalledWith({
     builder: 'vite',
     context: '/repo',
-    target: 'tap-app',
+    target: 'android',
   });
 });
 
@@ -494,24 +509,21 @@ describe('vite-plugin-zephyr', () => {
   test('publishes serializable single-container MF metadata on direct uploads', async () => {
     mocks.federation.mockImplementation(() => []);
     const mfConfig = {
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
+      name: 'host',
+      filename: 'targets/host/remoteEntry.mjs',
       library: { type: 'module' },
-      manifest: { filePath: 'targets/desktop', fileName: 'mf-manifest' },
-      exposes: { './desktop': './src/desktop.ts' },
-      shared: { '@tap/sdk': { singleton: true } },
-      remotes: { shell: 'shell@https://sdk.example.test/remoteEntry.mjs' },
+      manifest: { filePath: 'targets/host', fileName: 'mf-manifest' },
+      exposes: { './host': './src/host.ts' },
+      shared: { react: { singleton: true } },
       getPublicPath: () => '/not-serializable',
     };
-    const plugin = withZephyr({ target: 'tap-app', mfConfig })[0] as Plugin;
+    const plugin = withZephyr({ mfConfig })[0] as Plugin;
     await (plugin.configResolved as (config: ResolvedConfig) => void | Promise<void>)(
       resolvedConfig(
         { client: { consumer: 'client', build: { outDir: 'dist/client' } } },
         true
       )
     );
-    expect(mfConfig.runtimePlugins).toBeUndefined();
-    expect(mocks.engine.resolve_remote_dependencies).not.toHaveBeenCalled();
 
     await writeBundleHandler(plugin).call(
       { environment: { name: 'client' } },
@@ -530,27 +542,30 @@ describe('vite-plugin-zephyr', () => {
     };
     expect(upload.mfConfig).toEqual(
       expect.objectContaining({
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'host',
+        filename: 'targets/host/remoteEntry.mjs',
       })
     );
     expect(upload.mfConfigs).toHaveLength(1);
     expect(upload.mfConfigs?.[0]).toEqual(
       expect.objectContaining({
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'host',
+        filename: 'targets/host/remoteEntry.mjs',
       })
     );
     expect(upload.mfConfigs?.[0]).not.toBe(mfConfig);
     expect(upload.mfConfigs?.[0]).not.toHaveProperty('getPublicPath');
+    expect(upload.mfConfigs?.[0]?.['runtimePlugins']).toEqual(
+      expect.arrayContaining(['virtual:zephyr-mf-runtime-plugin'])
+    );
     expect(upload.buildStats).toEqual(
       expect.objectContaining({
-        remote: 'targets/desktop/remoteEntry.mjs',
-        mf_manifest: 'targets/desktop/mf-manifest.json',
+        remote: 'targets/host/remoteEntry.mjs',
+        mf_manifest: 'targets/host/mf-manifest.json',
         federation: [
           expect.objectContaining({
-            name: 'desktop',
-            remote: 'targets/desktop/remoteEntry.mjs',
+            name: 'host',
+            remote: 'targets/host/remoteEntry.mjs',
             library_type: 'module',
           }),
         ],
@@ -558,50 +573,50 @@ describe('vite-plugin-zephyr', () => {
     );
   });
 
-  test('publishes every detected Vite MF container as a CSR TAP package', async () => {
-    const desktop = {
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
+  test('publishes every detected Vite MF container in one CSR snapshot', async () => {
+    const shell = {
+      name: 'shell',
+      filename: 'targets/shell/remoteEntry.mjs',
       library: { type: 'module' },
-      manifest: { filePath: 'targets/desktop', fileName: 'mf-manifest' },
-      exposes: { './desktop': './src/desktop.ts' },
+      manifest: { filePath: 'targets/shell', fileName: 'mf-manifest' },
+      exposes: { './shell': './src/shell.ts' },
     };
-    const worker = {
-      name: 'worker',
-      filename: 'targets/worker/remoteEntry.mjs',
+    const checkout = {
+      name: 'checkout',
+      filename: 'targets/checkout/remoteEntry.mjs',
       library: { type: 'module' },
-      manifest: { filePath: 'targets/worker', fileName: 'mf-manifest' },
-      exposes: { './worker': './src/worker.ts' },
+      manifest: { filePath: 'targets/checkout', fileName: 'mf-manifest' },
+      exposes: { './checkout': './src/checkout.ts' },
     };
-    const plugin = withZephyr({ target: 'tap-app' })[0] as Plugin;
+    const plugin = withZephyr()[0] as Plugin;
     const config = resolvedConfig({
-      desktop: { consumer: 'client', build: { outDir: 'dist/desktop' } },
-      worker: { consumer: 'server', build: { outDir: 'dist/worker' } },
+      shell: { consumer: 'client', build: { outDir: 'dist/shell' } },
+      checkout: { consumer: 'client', build: { outDir: 'dist/checkout' } },
     });
     config.plugins = [
-      { name: 'module-federation-vite', _options: desktop },
-      { name: 'module-federation-vite', _options: worker },
+      { name: 'module-federation-vite', _options: shell },
+      { name: 'module-federation-vite', _options: checkout },
     ] as unknown as Plugin[];
     await (plugin.configResolved as (config: ResolvedConfig) => void | Promise<void>)(
       config
     );
     internalClaims.push(
       claimed({
-        [environmentOutput('desktop')]: asset(
-          'targets/desktop/remoteEntry.mjs',
-          'desktop-entry'
+        [environmentOutput('shell')]: asset(
+          'targets/shell/remoteEntry.mjs',
+          'shell-entry'
         ),
-        [environmentOutput('worker')]: asset(
-          'targets/worker/remoteEntry.mjs',
-          'worker-entry'
+        [environmentOutput('checkout')]: asset(
+          'targets/checkout/remoteEntry.mjs',
+          'checkout-entry'
         ),
       })
     );
 
     await buildAppHandler(plugin)({
       environments: {
-        desktop: { isBuilt: true, config: { consumer: 'client' } },
-        worker: { isBuilt: true, config: { consumer: 'server' } },
+        shell: { isBuilt: true, config: { consumer: 'client' } },
+        checkout: { isBuilt: true, config: { consumer: 'client' } },
       },
       build: rs.fn(),
     });
@@ -619,27 +634,26 @@ describe('vite-plugin-zephyr', () => {
     expect(upload.mfConfig).toBeUndefined();
     expect(upload.mfConfigs).toEqual([
       expect.objectContaining({
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'shell',
+        filename: 'targets/shell/remoteEntry.mjs',
       }),
       expect.objectContaining({
-        name: 'worker',
-        filename: 'targets/worker/remoteEntry.mjs',
+        name: 'checkout',
+        filename: 'targets/checkout/remoteEntry.mjs',
       }),
     ]);
     expect(upload.buildStats.remote).toBeUndefined();
     expect(upload.snapshotType).toBe('csr');
-    expect(upload.entrypoint).toBeUndefined();
     expect(upload.buildStats.federation).toEqual([
       expect.objectContaining({
-        name: 'desktop',
-        remote: 'targets/desktop/remoteEntry.mjs',
-        mf_manifest: 'targets/desktop/mf-manifest.json',
+        name: 'shell',
+        remote: 'targets/shell/remoteEntry.mjs',
+        mf_manifest: 'targets/shell/mf-manifest.json',
       }),
       expect.objectContaining({
-        name: 'worker',
-        remote: 'targets/worker/remoteEntry.mjs',
-        mf_manifest: 'targets/worker/mf-manifest.json',
+        name: 'checkout',
+        remote: 'targets/checkout/remoteEntry.mjs',
+        mf_manifest: 'targets/checkout/mf-manifest.json',
       }),
     ]);
   });
@@ -720,50 +734,6 @@ describe('vite-plugin-zephyr', () => {
       expect.objectContaining({
         type: 'asset',
         fileName: 'zephyr-manifest.json',
-      })
-    );
-  });
-
-  test('keeps an SDK-owned TAP manifest from public/static output without regeneration', async () => {
-    const sdkStaticManifest = asset('zephyr-manifest.json', 'sdk-manifest-lock');
-    defined(sdkStaticManifest['sdk-manifest-lock'], 'sdk manifest asset').buffer =
-      '{"sdk":"locked"}';
-    const plugin = withZephyr({ target: 'tap-app' })[0] as Plugin;
-    const config = resolvedConfig(
-      { client: { consumer: 'client', build: { outDir: 'dist/client' } } },
-      true
-    );
-    config.plugins = [
-      {
-        name: 'module-federation-vite',
-        _options: {
-          name: 'desktop',
-          filename: 'targets/desktop/remoteEntry.mjs',
-        },
-      },
-    ] as unknown as Plugin[];
-    await (plugin.configResolved as (config: ResolvedConfig) => void | Promise<void>)(
-      config
-    );
-    mocks.extractAssets.mockResolvedValue(sdkStaticManifest);
-    const emitFile = rs.fn();
-
-    await (plugin.generateBundle as unknown as () => Promise<void>).call({ emitFile });
-    await writeBundleHandler(plugin).call(
-      { environment: { name: 'client' } },
-      { dir: '/repo/dist/client' },
-      {}
-    );
-
-    expect(emitFile).not.toHaveBeenCalled();
-    const upload = mocks.engine.upload_assets.mock.calls[0]?.[0] as {
-      assetsMap: ZeBuildAssetsMap;
-    };
-    expect(upload.assetsMap).toBe(sdkStaticManifest);
-    expect(upload.assetsMap['sdk-manifest-lock']).toEqual(
-      expect.objectContaining({
-        path: 'zephyr-manifest.json',
-        buffer: '{"sdk":"locked"}',
       })
     );
   });
@@ -853,8 +823,8 @@ describe('vite-plugin-zephyr', () => {
     expect(code).not.toContain("with { type: 'json' }");
   });
 
-  test('does not rewrite locked tap-app source or rendered chunks', async () => {
-    const plugin = withZephyr({ target: 'tap-app' })[0] as Plugin;
+  test('rewrites ZE_PUBLIC reads in app source but leaves node_modules untouched', async () => {
+    const plugin = await configuredPlugin({});
     const transform = (
       plugin.transform as {
         handler: (code: string, id: string) => Promise<{ code: string } | null>;
@@ -862,22 +832,10 @@ describe('vite-plugin-zephyr', () => {
     ).handler;
     const source = 'console.log(import.meta.env.ZE_PUBLIC_TOKEN);';
 
-    expect(await transform(source, '/repo/src/app.ts')).toBeNull();
+    const rewritten = await transform(source, '/repo/src/app.ts');
 
-    await (plugin.configResolved as (config: ResolvedConfig) => void | Promise<void>)(
-      resolvedConfig({})
-    );
-    await (plugin.resolveId as (source: string) => Promise<unknown>)('entry.js');
-    const renderChunk = (
-      plugin.renderChunk as {
-        handler: (code: string) => { code: string; map: null } | null;
-      }
-    ).handler;
-    const generated =
-      "import zephyrEnv from 'env:vars:org.project.vite';\nconsole.log(zephyrEnv);";
-
-    expect(renderChunk(generated)).toBeNull();
-    expect(generated).not.toContain("with { type: 'json' }");
+    expect(rewritten?.code).toContain('env:vars:org.project.vite');
+    expect(await transform(source, '/repo/node_modules/dependency/index.js')).toBeNull();
   });
 
   test('does not force a framework-owned subset of incomplete environments', async () => {
@@ -978,61 +936,10 @@ describe('vite-plugin-zephyr', () => {
     );
   });
 
-  test('preserves tap-app locked assets across separate environment output directories', async () => {
-    const environments = {
-      desktop: { consumer: 'client', build: { outDir: 'dist/tap/desktop' } },
-      worker: { consumer: 'client', build: { outDir: 'dist/tap/worker' } },
-    };
-    const [plugin, buildAppStart] = withZephyr({ target: 'tap-app' }) as Plugin[];
-    await (plugin.configResolved as (config: ResolvedConfig) => void | Promise<void>)(
-      resolvedConfig(environments)
-    );
-    await buildAppHandler(buildAppStart)({ environments: {}, build: rs.fn() });
-    const writeBundle = writeBundleHandler(plugin);
-    const desktopAssets = asset('sdk/desktop/runtime.js', 'desktop-sdk-lock');
-    const workerAssets = asset('sdk/worker/runtime.js', 'worker-sdk-lock');
-    defined(desktopAssets['desktop-sdk-lock'], 'desktop asset').buffer =
-      'desktop SDK bytes';
-    defined(workerAssets['worker-sdk-lock'], 'worker asset').buffer = 'worker SDK bytes';
-    mocks.extractAssets
-      .mockResolvedValueOnce(desktopAssets)
-      .mockResolvedValueOnce(workerAssets);
-
-    await writeBundle.call(
-      { environment: { name: 'desktop' } },
-      { dir: '/repo/dist/tap/desktop' },
-      {}
-    );
-    await writeBundle.call(
-      { environment: { name: 'worker' } },
-      { dir: '/repo/dist/tap/worker' },
-      {}
-    );
-
-    const persistedAssetsMaps = mocks.savePartialAssetMap.mock.calls.map(
-      (call) => call[2]
-    ) as ZeBuildAssetsMap[];
-    expect(persistedAssetsMaps).toEqual([desktopAssets, workerAssets]);
-    expect(persistedAssetsMaps[0]).toBe(desktopAssets);
-    expect(persistedAssetsMaps[1]).toBe(workerAssets);
-    expect(persistedAssetsMaps[0]?.['desktop-sdk-lock']).toEqual(
-      expect.objectContaining({
-        path: 'sdk/desktop/runtime.js',
-        buffer: 'desktop SDK bytes',
-      })
-    );
-    expect(persistedAssetsMaps[1]?.['worker-sdk-lock']).toEqual(
-      expect.objectContaining({
-        path: 'sdk/worker/runtime.js',
-        buffer: 'worker SDK bytes',
-      })
-    );
-  });
-
   test('prefixes generic multi-environment assets by their output directory', async () => {
     const plugin = await configuredPlugin({
-      desktop: { consumer: 'client', build: { outDir: 'dist/tap/desktop' } },
-      worker: { consumer: 'client', build: { outDir: 'dist/tap/worker' } },
+      desktop: { consumer: 'client', build: { outDir: 'dist/apps/desktop' } },
+      worker: { consumer: 'client', build: { outDir: 'dist/apps/worker' } },
     });
     const writeBundle = writeBundleHandler(plugin);
     mocks.extractAssets
@@ -1041,12 +948,12 @@ describe('vite-plugin-zephyr', () => {
 
     await writeBundle.call(
       { environment: { name: 'desktop' } },
-      { dir: '/repo/dist/tap/desktop' },
+      { dir: '/repo/dist/apps/desktop' },
       {}
     );
     await writeBundle.call(
       { environment: { name: 'worker' } },
-      { dir: '/repo/dist/tap/worker' },
+      { dir: '/repo/dist/apps/worker' },
       {}
     );
 
@@ -1534,32 +1441,28 @@ describe('withZephyrPartial', () => {
     );
   });
 
-  test('propagates tap-app target into an independent partial producer', async () => {
-    const seenOptions: Array<{ target?: string }> = [];
-    mocks.extractAssets.mockImplementation(async (_engine, options) => {
-      seenOptions.push(options);
-      return asset('targets/desktop/remoteEntry.mjs');
-    });
+  test('propagates the configured target into an independent partial producer', async () => {
+    mocks.extractAssets.mockResolvedValue(asset('assets/app.js'));
     const plugin = withZephyrPartial({
-      invocationId: 'tap-partial',
-      target: 'tap-app',
+      invocationId: 'ios-partial',
+      target: 'ios',
     });
     await (plugin.configResolved as (config: ResolvedConfig) => void | Promise<void>)(
       resolvedConfig({})
     );
 
     await writeBundleHandler(plugin).call(
-      { environment: { name: 'desktop' } },
-      { dir: '/repo/dist/desktop' },
+      { environment: { name: 'client' } },
+      { dir: '/repo/dist/client' },
       {}
     );
 
     expect(mocks.deferCreate).toHaveBeenCalledWith({
       builder: 'vite',
       context: '/repo',
-      target: 'tap-app',
+      target: 'ios',
     });
-    expect(seenOptions).toEqual([expect.objectContaining({ target: 'tap-app' })]);
+    expect(mocks.savePartialAssetMap).toHaveBeenCalledTimes(1);
   });
 
   test('propagates extraction failures when ZE_FAIL_BUILD is enabled', async () => {

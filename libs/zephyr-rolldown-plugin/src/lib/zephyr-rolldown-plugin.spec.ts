@@ -9,8 +9,12 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before doing any work
+//
 //   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
+//     Given a caller passes target "web", "ios" or "android"
 //     Then the target guard does not throw
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
@@ -24,7 +28,6 @@ const mocks = rs.hoisted(() => {
   const engine = {
     build_id: Promise.resolve('build-id'),
     buildProperties: {},
-    env: { target: 'web' },
     start_new_build: rs.fn(),
     upload_assets: rs.fn(),
     build_finished: rs.fn(),
@@ -40,12 +43,6 @@ const mocks = rs.hoisted(() => {
 rs.mock('zephyr-agent', () => ({
   assertZephyrBundlerBuildTarget: (rs.requireActual('zephyr-agent') as typeof ZephyrAgent)
     .assertZephyrBundlerBuildTarget,
-  ZeErrors: { ERR_DEPLOY_LOCAL_BUILD: 'ERR_DEPLOY_LOCAL_BUILD' },
-  ZephyrError: class extends Error {
-    constructor(_code: string, options?: { message?: string }) {
-      super(options?.message ?? _code);
-    }
-  },
   isZephyrDisabled: () => false,
   ZephyrEngine: {
     defer_create: () => ({
@@ -59,21 +56,21 @@ rs.mock('zephyr-agent', () => ({
 
 rs.mock('./internal/get-assets-map', () => ({ getAssetsMap: mocks.getAssetsMap }));
 
-function tapMetadata() {
+function federationMetadata() {
   const mfConfigs = [
-    { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
-    { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' },
+    { name: 'shell', filename: 'shell/remoteEntry.js' },
+    { name: 'checkout', filename: 'checkout/remoteEntry.js' },
   ];
   const federation = [
     {
-      name: 'desktop',
-      remote: 'targets/desktop/remoteEntry.mjs',
-      library_type: 'module',
+      name: 'shell',
+      remote: 'shell/remoteEntry.js',
+      library_type: 'var',
     },
     {
-      name: 'quickjs',
-      remote: 'targets/quickjs/remoteEntry.mjs',
-      library_type: 'module',
+      name: 'checkout',
+      remote: 'checkout/remoteEntry.js',
+      library_type: 'var',
     },
   ];
   return { mfConfigs, federation };
@@ -85,7 +82,6 @@ describe('Rolldown Zephyr lifecycle', () => {
     mocks.engine.start_new_build.mockResolvedValue(undefined);
     mocks.engine.upload_assets.mockResolvedValue(undefined);
     mocks.engine.build_finished.mockResolvedValue(undefined);
-    mocks.engine.env.target = 'web';
     mocks.engine.buildProperties = {};
     (zeBuildDashData as Mock).mockResolvedValue({});
   });
@@ -113,45 +109,19 @@ describe('Rolldown Zephyr lifecycle', () => {
     expect(mocks.engine.build_failed).toHaveBeenCalledTimes(1);
   });
 
-  it('passes tap-app into the engine before Rolldown starts a build', async () => {
-    const plugin = withZephyr({ target: 'tap-app', ...tapMetadata() });
+  it('passes the selected target into the engine before Rolldown starts a build', async () => {
+    const plugin = withZephyr({ target: 'ios' });
 
     await plugin.buildStart({ input: 'src/index.ts' } as never);
 
     expect(mocks.deferCreate).toHaveBeenCalledWith({
       builder: 'rolldown',
       context: 'src/index.ts',
-      target: 'tap-app',
+      target: 'ios',
     });
   });
 
-  it('preserves TAP SDK asset paths and bytes instead of prefixing the output directory', async () => {
-    const lockedAssets = {
-      'sdk-lock-hash': {
-        path: 'targets/desktop/remoteEntry.mjs',
-        hash: 'sdk-lock-hash',
-        extname: '.mjs',
-        size: 15,
-        buffer: Buffer.from('signed artifact'),
-      },
-    };
-    mocks.engine.env.target = 'tap-app';
-    mocks.engine.buildProperties.baseHref = 'stale-local-output';
-    mocks.getAssetsMap.mockReturnValue(lockedAssets);
-    const plugin = withZephyr({ target: 'tap-app', ...tapMetadata() });
-    await plugin.buildStart({ input: 'src/index.ts' } as never);
-
-    await plugin.writeBundle({ dir: '/repo/dist/targets/desktop' } as never, {} as never);
-
-    expect(mocks.engine.buildProperties.baseHref).toBe('');
-    expect(mocks.engine.upload_assets).toHaveBeenCalledWith(
-      expect.objectContaining({ assetsMap: lockedAssets })
-    );
-    expect(mocks.engine.upload_assets.mock.calls[0]?.[0].assetsMap).toBe(lockedAssets);
-    expect(lockedAssets['sdk-lock-hash'].buffer).toEqual(Buffer.from('signed artifact'));
-  });
-
-  it('retains output-directory base handling for non-TAP builds', async () => {
+  it('uses the output directory as the snapshot base', async () => {
     const plugin = withZephyr({ target: 'web' });
     await plugin.buildStart({ input: 'src/index.ts' } as never);
 
@@ -175,12 +145,20 @@ describe('Rolldown Zephyr lifecycle', () => {
     expect(run).toThrow('ze-cli');
   });
 
-  it('keeps accepting the web target (tap-app is covered by the metadata tests)', () => {
-    expect(() => withZephyr({ target: 'web' })).not.toThrow();
+  it('rejects the retired tap-app target before creating a Rolldown plugin', () => {
+    expect(() => withZephyr({ target: 'tap-app' as never })).toThrow(
+      'withZephyr({ target }) must be one of web, ios, android; received "tap-app".'
+    );
   });
 
-  it('publishes every TAP federation container without selecting a legacy first entry', async () => {
-    const { mfConfigs, federation } = tapMetadata();
+  it('keeps accepting the web, ios and android targets', () => {
+    for (const target of ['web', 'ios', 'android'] as const) {
+      expect(() => withZephyr({ target })).not.toThrow();
+    }
+  });
+
+  it('publishes every federation container without selecting a legacy first entry', async () => {
+    const { mfConfigs, federation } = federationMetadata();
     (zeBuildDashData as Mock).mockResolvedValue({
       remote: 'stale-legacy-entry.js',
       mf_manifest: 'stale-manifest.json',
@@ -188,8 +166,7 @@ describe('Rolldown Zephyr lifecycle', () => {
       exposes: { './stale': './stale.ts' },
       shared: { stale: {} },
     });
-    mocks.engine.env.target = 'tap-app';
-    const plugin = withZephyr({ target: 'tap-app', mfConfigs, federation });
+    const plugin = withZephyr({ target: 'web', mfConfigs, federation });
 
     await plugin.buildStart({ input: 'src/index.ts' } as never);
     await plugin.writeBundle({ dir: '/repo/dist' } as never, {});
@@ -213,19 +190,18 @@ describe('Rolldown Zephyr lifecycle', () => {
 
   it('derives legacy mfConfig only for one complete container', async () => {
     const mfConfig = {
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
+      name: 'shell',
+      filename: 'shell/remoteEntry.js',
     };
     const federation = [
       {
-        name: 'desktop',
-        remote: 'targets/desktop/remoteEntry.mjs',
-        library_type: 'module',
+        name: 'shell',
+        remote: 'shell/remoteEntry.js',
+        library_type: 'var',
       },
     ];
-    mocks.engine.env.target = 'tap-app';
     const plugin = withZephyr({
-      target: 'tap-app',
+      target: 'web',
       mfConfigs: [mfConfig],
       federation,
     });
@@ -240,38 +216,10 @@ describe('Rolldown Zephyr lifecycle', () => {
         mfConfigs: [mfConfig],
         buildStats: expect.objectContaining({
           federation,
-          remote: 'targets/desktop/remoteEntry.mjs',
-          library_type: 'module',
+          remote: 'shell/remoteEntry.js',
+          library_type: 'var',
         }),
       })
     );
-  });
-
-  it.each([
-    ['omits TAP metadata', undefined, undefined, 'mfConfigs must be a non-empty array'],
-    ['supplies empty TAP metadata arrays', [], [], 'mfConfigs must be a non-empty array'],
-    [
-      'supplies different numbers of config and federation entries',
-      [{ name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' }],
-      [
-        { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs' },
-        { name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs' },
-      ],
-      'must contain the same number of entries',
-    ],
-    [
-      'pairs a config with the wrong federation remote',
-      [{ name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' }],
-      [{ name: 'desktop', remote: 'targets/quickjs/remoteEntry.mjs' }],
-      'must pair with a federation remote',
-    ],
-  ])('fails closed when it %s', (_reason, mfConfigs, federation, expectedMessage) => {
-    expect(() =>
-      withZephyr({
-        target: 'tap-app',
-        mfConfigs: mfConfigs as never,
-        federation: federation as never,
-      })
-    ).toThrow(expectedMessage);
   });
 });

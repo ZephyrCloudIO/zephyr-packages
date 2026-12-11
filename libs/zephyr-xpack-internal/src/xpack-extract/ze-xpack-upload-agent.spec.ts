@@ -8,7 +8,7 @@ import {
   getModuleFederationConfigs,
 } from '../federation-dashboard-legacy/get-build-stats';
 import { emitDeploymentDone } from '../lifecycle-events/index';
-import { handleGlobalError, zeBuildAssets, ze_log } from 'zephyr-agent';
+import { handleGlobalError, ze_log } from 'zephyr-agent';
 
 rs.mock('./build-webpack-assets-map', () => ({
   buildWebpackAssetMap: rs.fn(),
@@ -46,8 +46,8 @@ describe('xpack_zephyr_agent', () => {
 
   it('preserves the legacy single config alongside the multi-config snapshot contract', async () => {
     const mfConfig = {
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
+      name: 'checkout',
+      filename: 'checkout/remoteEntry.js',
       library: { type: 'module' },
     };
     const uploadAssets = rs.fn().mockResolvedValue(undefined);
@@ -80,112 +80,58 @@ describe('xpack_zephyr_agent', () => {
     );
   });
 
-  it('preserves SDK-locked TAP paths, hashes, and bytes despite a compiler asset prefix', async () => {
-    const contribute = rs.fn().mockResolvedValue(false);
-    const prepareParticipant = rs.fn().mockResolvedValue(undefined);
-    const lockedAssets = {
-      'sdk-descriptor-hash': {
-        path: 'manifest.tap.json',
-        hash: 'sdk-descriptor-hash',
-        extname: '.json',
-        size: 20,
-        buffer: Buffer.from('{"locked":true}'),
-      },
-      'sdk-entry-hash': {
-        path: 'targets/desktop/remoteEntry.mjs',
-        hash: 'sdk-entry-hash',
-        extname: '.mjs',
-        size: 15,
-        buffer: Buffer.from('signed entry'),
-      },
-    };
-    const buildProperties = { output: './dist', baseHref: '/local-output/' };
-    (buildWebpackAssetMap as Mock).mockResolvedValue(lockedAssets);
-    (getBuildStats as Mock).mockResolvedValue({});
-
-    await xpack_zephyr_agent({
-      stats: {},
-      stats_json: {},
-      assets: {},
-      pluginOptions: {
-        zephyr_engine: {
-          env: { target: 'tap-app' },
-          buildProperties,
-          application_configuration: Promise.resolve({
-            EDGE_URL: 'edge',
-            PLATFORM: 'web',
-            DELIMITER: '.',
-          }),
+  it.each(['web', 'ios', 'android'] as const)(
+    'keeps the %s index.html waiter, base href and asset prefix on direct uploads',
+    async (target) => {
+      const assetsMap = {
+        original: {
+          path: 'app.js',
+          hash: 'original',
+          extname: '.js',
+          size: 1,
+          buffer: 'x',
         },
-        coordinator: { contribute, prepareParticipant },
-        participant: 'desktop',
-        assetPrefix: 'local-output/desktop',
-      },
-    } as never);
+      };
+      const uploadAssets = rs.fn().mockResolvedValue(undefined);
+      const buildProperties = { output: './dist', baseHref: '/docs/' };
+      (buildWebpackAssetMap as Mock).mockResolvedValue(assetsMap);
+      (getBuildStats as Mock).mockResolvedValue({});
 
-    expect(buildProperties.baseHref).toBe('');
-    expect(prepareParticipant).toHaveBeenCalledWith('desktop', undefined);
-    expect(contribute).toHaveBeenCalledWith(
-      expect.objectContaining({ assetsMap: lockedAssets })
-    );
-    expect(contribute.mock.calls[0]?.[0].assetsMap).toBe(lockedAssets);
-    expect(zeBuildAssets).not.toHaveBeenCalled();
-    expect(lockedAssets['sdk-descriptor-hash'].buffer).toEqual(
-      Buffer.from('{"locked":true}')
-    );
-    expect(lockedAssets['sdk-entry-hash'].buffer).toEqual(Buffer.from('signed entry'));
-  });
-
-  it('keeps direct TAP uploads package-relative without re-keying assets', async () => {
-    const lockedAssets = {
-      'sdk-lock-hash': {
-        path: 'targets/worker/remoteEntry.mjs',
-        hash: 'sdk-lock-hash',
-        extname: '.mjs',
-        size: 12,
-        buffer: Buffer.from('worker entry'),
-      },
-    };
-    const uploadAssets = rs.fn().mockResolvedValue(undefined);
-    const buildProperties = { output: './dist', baseHref: '/local-output/' };
-    (buildWebpackAssetMap as Mock).mockResolvedValue(lockedAssets);
-    (getBuildStats as Mock).mockResolvedValue({});
-
-    await xpack_zephyr_agent({
-      stats: {},
-      stats_json: {},
-      assets: {},
-      pluginOptions: {
-        zephyr_engine: {
-          env: { target: 'tap-app' },
-          buildProperties,
-          application_configuration: Promise.resolve({
-            EDGE_URL: 'edge',
-            PLATFORM: 'web',
-            DELIMITER: '.',
-          }),
-          upload_assets: uploadAssets,
-          build_finished: rs.fn().mockResolvedValue(undefined),
+      await xpack_zephyr_agent({
+        stats: {},
+        stats_json: {},
+        assets: {},
+        pluginOptions: {
+          zephyr_engine: {
+            env: { target },
+            buildProperties,
+            application_configuration: Promise.resolve({
+              EDGE_URL: 'edge',
+              PLATFORM: 'web',
+              DELIMITER: '.',
+            }),
+            upload_assets: uploadAssets,
+            build_finished: rs.fn().mockResolvedValue(undefined),
+          },
+          assetPrefix: 'client',
+          wait_for_index_html: true,
         },
-        assetPrefix: 'local-output/worker',
-        wait_for_index_html: true,
-      },
-    } as never);
+      } as never);
 
-    expect(buildWebpackAssetMap).toHaveBeenCalledWith(
-      {},
-      {
-        wait_for_index_html: false,
-        failOnUnsupportedSource: true,
-      }
-    );
-    expect(buildProperties.baseHref).toBe('');
-    expect(uploadAssets).toHaveBeenCalledWith(
-      expect.objectContaining({ assetsMap: lockedAssets })
-    );
-    expect(uploadAssets.mock.calls[0]?.[0].assetsMap).toBe(lockedAssets);
-    expect(zeBuildAssets).not.toHaveBeenCalled();
-  });
+      expect(buildWebpackAssetMap).toHaveBeenCalledWith(
+        {},
+        { wait_for_index_html: true }
+      );
+      expect(buildProperties.baseHref).toBe('/docs/');
+      expect(uploadAssets).toHaveBeenCalledWith(
+        expect.objectContaining({
+          assetsMap: {
+            'rehash:client/app.js': expect.objectContaining({ path: 'client/app.js' }),
+          },
+        })
+      );
+    }
+  );
 
   it('delegates failures to handleGlobalError', async () => {
     const error = new Error('upload failed');

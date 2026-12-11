@@ -59,7 +59,7 @@ const VITE_ENVIRONMENT_OUTPUT_PREFIX = 'vite-environment:';
 const runtimeRequire = createRequire(__filename);
 
 export interface WithZephyrOptions {
-  /** Zephyr build target, including the `tap-app` mini-app artifact family. */
+  /** Zephyr build target for the published snapshot. */
   target?: ZephyrBundlerBuildTarget;
   hooks?: ZephyrBuildHooks;
   /** One or more Module Federation containers emitted by this Vite build. */
@@ -347,9 +347,6 @@ function loadModuleFederationPlugin() {
 function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
   const { zephyr_engine_defer, zephyr_defer_create } = ZephyrEngine.defer_create();
   const hooks = options.hooks;
-  // TAP package descriptors lock artifact paths and hashes. Vite environment output
-  // directories are only local build details, so they must not become asset prefixes.
-  const preservesLockedArtifactPaths = options.target === 'tap-app';
   const buildInvocationId = `vite-${randomUUID()}`;
   // CI metadata is present for every ordinary Vite build in a workflow. Only use it
   // as a cross-process scope when the finalizer explicitly opts into partial output,
@@ -368,10 +365,8 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
 
   let cachedSpecifier: string | undefined;
   let entrypoint: string;
-  const configureModuleFederationRuntime = (config: ModuleFederationOptions) =>
-    preservesLockedArtifactPaths ? config : ensureRuntimePlugin(config);
   const mfConfigSources = toModuleFederationConfigArray(options.mfConfig).map(
-    configureModuleFederationRuntime
+    ensureRuntimePlugin
   );
   // When `mfConfig` is provided, `withZephyr()` injects the @module-federation/vite
   // plugin from that same config. That plugin later surfaces a normalized `_options`
@@ -426,7 +421,7 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
       if (identities.some((identity) => ownedConfigIdentities.has(identity))) {
         continue;
       }
-      const runtimeConfigured = configureModuleFederationRuntime(config);
+      const runtimeConfigured = ensureRuntimePlugin(config);
       if (!mfConfigSources.includes(runtimeConfigured)) {
         mfConfigSources.push(runtimeConfigured);
         for (const identity of getConfigIdentities(runtimeConfigured)) {
@@ -451,9 +446,10 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
       }
       const serverEntries = new Set<string>();
       const maps = outputs.map((output) => {
-        const prefix = preservesLockedArtifactPaths
-          ? undefined
-          : path.relative(outputRoot, output.directory).split(path.sep).join('/');
+        const prefix = path
+          .relative(outputRoot, output.directory)
+          .split(path.sep)
+          .join('/');
         for (const entry of output.entrypoints) {
           serverEntries.add(prefix ? `${prefix}/${entry}` : entry);
         }
@@ -477,10 +473,7 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
         ]);
       }
       const snapshotType =
-        options.snapshotType ??
-        (!preservesLockedArtifactPaths && outputs.some((output) => output.ssr)
-          ? 'ssr'
-          : 'csr');
+        options.snapshotType ?? (outputs.some((output) => output.ssr) ? 'ssr' : 'csr');
       const finalEntrypoint =
         snapshotType === 'ssr'
           ? options.entrypoint
@@ -488,9 +481,7 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
             : serverEntries.size === 1
               ? [...serverEntries][0]
               : undefined
-          : preservesLockedArtifactPaths
-            ? undefined
-            : entrypoint;
+          : entrypoint;
       if (
         snapshotType === 'ssr' &&
         (!finalEntrypoint ||
@@ -632,7 +623,6 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
         .map(({ outputDir }) => outputDir)
         .filter((value): value is string => !!value);
       sharedOutputRoot =
-        !preservesLockedArtifactPaths &&
         outputDirectories.length === environmentNames.length
           ? commonDirectory(outputDirectories)
           : undefined;
@@ -648,7 +638,6 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
         root,
         outDir: config.build?.outDir,
         publicDir: config.publicDir,
-        target: options.target,
       });
 
       registerModuleFederationConfigs(
@@ -657,7 +646,7 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
       const federationMetadata = getModuleFederationPublicationMetadata();
       const mfConfigs = federationMetadata.mfConfigs ?? [];
 
-      if (mfConfigs.length > 0 && !preservesLockedArtifactPaths) {
+      if (mfConfigs.length > 0) {
         try {
           // Resolve remotes early so zephyr-manifest.json includes runtime dependencies.
           const dependencyPairs = [
@@ -740,11 +729,6 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
         id: /\.(mjs|cjs|js|ts|jsx|tsx)/,
       },
       handler: async (code, id) => {
-        // TAP package descriptors lock finalized module bytes. ZE_PUBLIC rewrites are a
-        // web-runtime convenience and must not alter SDK-emitted source files.
-        if (preservesLockedArtifactPaths) {
-          return null;
-        }
         try {
           // Rewrite ZE_PUBLIC_* reads in app code; node_modules stay untouched.
           if (!id.includes('node_modules')) {
@@ -775,7 +759,7 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
     renderChunk: {
       order: 'post',
       handler(code) {
-        if (preservesLockedArtifactPaths || !cachedSpecifier) return null;
+        if (!cachedSpecifier) return null;
 
         // Rolldown exposes generated chunks as read-only objects. Use the transform
         // hook intended for chunk rewrites instead of mutating generateBundle output.
@@ -792,12 +776,6 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
     },
 
     generateBundle: async function () {
-      // TAP's SDK may have already emitted and locked this manifest from either the
-      // Rollup bundle or Vite's public/static assets. Let extraction carry those exact
-      // bytes through; upload_assets still supplies the ordinary fallback when absent.
-      if (preservesLockedArtifactPaths) {
-        return;
-      }
       try {
         const zephyr_engine = await zephyr_engine_defer;
         const dependencies = zephyr_engine.federated_dependencies || [];
@@ -977,11 +955,7 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
             });
           }
           let assetPrefix: string | undefined;
-          if (
-            coordinateWithBuildApp &&
-            isMultiEnvironment &&
-            !preservesLockedArtifactPaths
-          ) {
+          if (coordinateWithBuildApp && isMultiEnvironment) {
             if (!sharedOutputRoot) {
               throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
                 message:
@@ -1028,9 +1002,7 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
                 message: `Could not associate Vite output directory "${outputDirectory}" with an environment.`,
               });
             }
-            const persistedAssetsMap = preservesLockedArtifactPaths
-              ? assetsMap
-              : prefixAssetsMap(assetsMap, assetPrefix);
+            const persistedAssetsMap = prefixAssetsMap(assetsMap, assetPrefix);
             await savePartialAssetMap(
               zephyr_engine.application_uid,
               viteEnvironmentOutputKey(
@@ -1189,11 +1161,7 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
             )
             .map(([name]) => name);
           const inferredSsr = serverEnvironmentNames.length > 0;
-          // A TAP package can emit a desktop entry beside a QuickJS/worker target.
-          // Those are SDK-owned package artifacts, not an inferred Zephyr server entry.
-          const snapshotType =
-            options.snapshotType ??
-            (!preservesLockedArtifactPaths && inferredSsr ? 'ssr' : 'csr');
+          const snapshotType = options.snapshotType ?? (inferredSsr ? 'ssr' : 'csr');
           const finalEntrypoint =
             snapshotType === 'ssr'
               ? inferServerEntrypoint(
@@ -1201,9 +1169,7 @@ function withZephyrCore(options: WithZephyrOptions = {}): Plugin[] {
                   options.entrypoint,
                   serverEnvironmentNames
                 )
-              : preservesLockedArtifactPaths
-                ? undefined
-                : (options.entrypoint ?? entrypoint);
+              : (options.entrypoint ?? entrypoint);
           if (snapshotType === 'ssr' && !finalEntrypoint) {
             throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
               message:
@@ -1320,15 +1286,8 @@ export function withZephyr(options: WithZephyrOptions = {}): Plugin[] {
   const mfConfigs = toModuleFederationConfigArray(options.mfConfig);
   if (mfConfigs.length > 0) {
     const federation = loadModuleFederationPlugin();
-    const preservesLockedArtifactPaths = options.target === 'tap-app';
     for (const mfConfig of mfConfigs) {
-      plugins.push(
-        ...federation(
-          preservesLockedArtifactPaths || disabled
-            ? mfConfig
-            : ensureRuntimePlugin(mfConfig)
-        )
-      );
+      plugins.push(...federation(disabled ? mfConfig : ensureRuntimePlugin(mfConfig)));
     }
   }
 

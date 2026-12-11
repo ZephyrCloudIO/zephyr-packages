@@ -14,14 +14,6 @@ export function mutWebpackFederatedRemotesConfig<Compiler>(
   resolvedDependencyPairs: ZeResolvedDependency[] | null,
   delegate_module_template: () => unknown | undefined = xpack_delegate_module_template
 ): void {
-  // TAP packages are assembled and locked by the SDK. Rewriting a remote to a
-  // control-plane URL or injecting a runtime plugin would change signed output bytes.
-  // Metadata extraction still reads the original MF config later in the upload flow.
-  if (zephyr_engine.env?.target === 'tap-app') {
-    ze_log.remotes('Skipping Module Federation remote rewrites for tap-app output.');
-    return;
-  }
-
   if (!resolvedDependencyPairs?.length) {
     ze_log.remotes(`No resolved dependency pairs found, skipping...`);
     return;

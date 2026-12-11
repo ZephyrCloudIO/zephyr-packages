@@ -128,11 +128,6 @@
         },
         {
           "type": "json",
-          "path": "libs/zephyr-tap-runtime/package.json",
-          "jsonpath": "$.version"
-        },
-        {
-          "type": "json",
           "path": "libs/zephyr-webpack-plugin/package.json",
           "jsonpath": "$.version"
         },

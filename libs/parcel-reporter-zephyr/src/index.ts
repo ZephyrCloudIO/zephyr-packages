@@ -15,13 +15,10 @@ import type {
   ZephyrModuleFederationConfig,
 } from 'zephyr-edge-contract';
 import { onBuildStart } from './lib/on-build-start';
-import {
-  assertTapModuleFederationMetadata,
-  onBuildSuccess,
-} from './lib/on-build-success';
+import { onBuildSuccess } from './lib/on-build-success';
 
 export interface ZephyrParcelReporterOptions {
-  /** Zephyr artifact family, including `tap-app` for TAP packages. */
+  /** Zephyr build target: `web`, `ios` or `android`. */
   target?: ZephyrBundlerBuildTarget;
   hooks?: ZephyrBuildHooks;
   /** Every independently published Module Federation container in the snapshot. */
@@ -46,11 +43,6 @@ function createZephyrReporter(options?: ZephyrParcelReporterOptions) {
   if (options?.target !== undefined) {
     assertZephyrBundlerBuildTarget(options.target, 'createZephyrReporter({ target })');
   }
-  assertTapModuleFederationMetadata(
-    options?.target,
-    options?.mfConfigs,
-    options?.federation
-  );
 
   // Create the engine and assets map outside the reporter function
   // so they persist between calls

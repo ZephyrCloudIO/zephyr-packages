@@ -20,36 +20,32 @@ afterEach(async () => {
 const multiContainerSidecar = {
   mfConfigs: [
     {
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
-      library: { type: 'module' },
-      exposes: { './ui': './src/desktop.ts' },
+      name: 'host',
+      filename: 'host/remoteEntry.js',
+      exposes: { './App': './src/App.tsx' },
     },
     {
-      name: 'quickjs',
-      filename: 'targets/quickjs/remoteEntry.mjs',
-      library: { type: 'module' },
-      exposes: { './background': './src/quickjs.ts' },
+      name: 'checkout',
+      filename: 'checkout/remoteEntry.js',
+      exposes: { './Cart': './src/Cart.tsx' },
     },
   ],
   federation: [
     {
-      name: 'desktop',
-      remote: 'targets/desktop/remoteEntry.mjs',
-      mf_manifest: 'targets/desktop/mf-manifest.json',
-      library_type: 'module',
+      name: 'host',
+      remote: 'host/remoteEntry.js',
+      mf_manifest: 'host/mf-manifest.json',
     },
     {
-      name: 'quickjs',
-      remote: 'targets/quickjs/remoteEntry.mjs',
-      library_type: 'module',
+      name: 'checkout',
+      remote: 'checkout/remoteEntry.js',
     },
   ],
 };
 
-describe('TAP publication metadata sidecars', () => {
-  it('retains every SDK-produced container and does not choose a legacy first config', () => {
-    const metadata = parsePublicationMetadata(multiContainerSidecar, 'tap-app');
+describe('publication metadata sidecars', () => {
+  it('retains every container and does not choose a legacy first config', () => {
+    const metadata = parsePublicationMetadata(multiContainerSidecar);
 
     expect(metadata.mfConfigs).toEqual(multiContainerSidecar.mfConfigs);
     expect(metadata.federation).toEqual(multiContainerSidecar.federation);
@@ -57,57 +53,49 @@ describe('TAP publication metadata sidecars', () => {
   });
 
   it('derives the legacy field only for one unambiguous config', () => {
-    const metadata = parsePublicationMetadata(
-      {
-        mfConfigs: [multiContainerSidecar.mfConfigs[0]],
-        federation: [multiContainerSidecar.federation[0]],
-      },
-      'tap-app'
-    );
+    const metadata = parsePublicationMetadata({
+      mfConfigs: [multiContainerSidecar.mfConfigs[0]],
+    });
 
     expect(metadata.mfConfig).toMatchObject({
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
+      name: 'host',
+      filename: 'host/remoteEntry.js',
     });
   });
 
-  it('fails closed when TAP metadata omits one of the typed arrays', () => {
-    expect(() =>
-      parsePublicationMetadata(
-        { mfConfigs: [multiContainerSidecar.mfConfigs[0]] },
-        'tap-app'
-      )
-    ).toThrow('non-empty federation array');
-  });
-
-  it('fails closed when a config and build-stat entry disagree', () => {
-    expect(() =>
-      parsePublicationMetadata(
-        {
-          ...multiContainerSidecar,
-          federation: [
-            {
-              ...multiContainerSidecar.federation[0],
-              remote: 'targets/desktop/not-the-entry.mjs',
-            },
-            multiContainerSidecar.federation[1],
-          ],
-        },
-        'tap-app'
-      )
-    ).toThrow('must pair mfConfigs entry');
+  it('accepts a sidecar with only some of the metadata fields', () => {
+    expect(
+      parsePublicationMetadata({ federation: multiContainerSidecar.federation })
+    ).toEqual({ federation: multiContainerSidecar.federation });
+    expect(
+      parsePublicationMetadata({
+        mfConfig: { name: 'other', filename: 'other/remoteEntry.js' },
+        mfConfigs: multiContainerSidecar.mfConfigs,
+      }).mfConfig
+    ).toEqual({ name: 'other', filename: 'other/remoteEntry.js' });
   });
 
   it('rejects unsupported top-level metadata fields instead of silently dropping them', () => {
     expect(() =>
-      parsePublicationMetadata({ ...multiContainerSidecar, firstConfig: 0 }, 'tap-app')
+      parsePublicationMetadata({ ...multiContainerSidecar, firstConfig: 0 })
     ).toThrow('unsupported field');
   });
 
-  it('requires a sidecar for a TAP upload', async () => {
+  it('rejects two containers with the same name', () => {
+    expect(() =>
+      parsePublicationMetadata({
+        mfConfigs: [
+          multiContainerSidecar.mfConfigs[0],
+          { ...multiContainerSidecar.mfConfigs[1], name: 'host' },
+        ],
+      })
+    ).toThrow('more than one container named "host"');
+  });
+
+  it('publishes without metadata when no sidecar is given', async () => {
     await expect(
-      loadPublicationMetadata({ cwd: process.cwd(), target: 'tap-app' })
-    ).rejects.toThrow('requires --metadata');
+      loadPublicationMetadata({ cwd: process.cwd() })
+    ).resolves.toBeUndefined();
   });
 
   it('loads JSON sidecars relative to the CLI working directory', async () => {
@@ -117,7 +105,7 @@ describe('TAP publication metadata sidecars', () => {
     await writeFile(join(directory, metadataPath), JSON.stringify(multiContainerSidecar));
 
     await expect(
-      loadPublicationMetadata({ metadataPath, cwd: directory, target: 'tap-app' })
+      loadPublicationMetadata({ metadataPath, cwd: directory })
     ).resolves.toMatchObject({
       mfConfigs: multiContainerSidecar.mfConfigs,
       federation: multiContainerSidecar.federation,
@@ -131,7 +119,7 @@ describe('TAP publication metadata sidecars', () => {
     await writeFile(join(directory, metadataPath), '{not-json');
 
     await expect(
-      loadPublicationMetadata({ metadataPath, cwd: directory, target: 'tap-app' })
+      loadPublicationMetadata({ metadataPath, cwd: directory })
     ).rejects.toThrow('could not parse JSON');
   });
 });

@@ -126,10 +126,10 @@ const config: Configuration = {
   // ... other configuration
 };
 
-export default withZephyr({ target: 'tap-app' })(config);
+export default withZephyr()(config);
 ```
 
-The optional `target` accepts `web`, `ios`, `android`, or `tap-app`. Zephyr applies it
+The optional `target` accepts `web`, `ios`, or `android`. Zephyr applies it
 before resolving Module Federation remotes so target-specific deployments resolve
 consistently.
 

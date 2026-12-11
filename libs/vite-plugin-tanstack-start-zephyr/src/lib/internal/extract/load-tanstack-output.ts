@@ -3,27 +3,14 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import type { OutputAsset, OutputBundle, OutputChunk } from 'rollup';
-import { readDirRecursiveWithContents, type ZephyrBuildTarget } from 'zephyr-agent';
-
-export interface TanStackOutputLoadOptions {
-  target?: ZephyrBuildTarget;
-}
+import { readDirRecursiveWithContents } from 'zephyr-agent';
 
 /** Load files from directory into Rollup OutputBundle format */
-export async function loadFilesFromDirectory(
-  dir: string,
-  options: TanStackOutputLoadOptions = {}
-): Promise<OutputBundle> {
+export async function loadFilesFromDirectory(dir: string): Promise<OutputBundle> {
   const bundle: OutputBundle = {};
 
   try {
-    const files =
-      options.target === 'tap-app'
-        ? await readDirRecursiveWithContents(dir, {
-            includeIgnoredPaths: true,
-            failOnError: true,
-          })
-        : await readDirRecursiveWithContents(dir);
+    const files = await readDirRecursiveWithContents(dir);
 
     for (const file of files) {
       // Rollup bundle keys and Zephyr snapshot paths are POSIX-style on every host.
@@ -35,7 +22,7 @@ export async function loadFilesFromDirectory(
       // Determine if this is a code chunk or asset
       const isCode = ext === '.js' || ext === '.mjs' || ext === '.cjs';
 
-      if (isCode && options.target !== 'tap-app') {
+      if (isCode) {
         // Create OutputChunk for code files
         const chunk: OutputChunk = {
           type: 'chunk',
@@ -60,9 +47,7 @@ export async function loadFilesFromDirectory(
         };
         bundle[relativePath] = chunk;
       } else {
-        // TAP packages own byte-level hashes for every emitted file, including
-        // JavaScript. Keep code extensions as Buffer-backed assets so they are
-        // not decoded and re-encoded through OutputChunk.code.
+        // Create OutputAsset for non-code files
         const asset: OutputAsset = {
           type: 'asset',
           fileName: relativePath,
@@ -89,30 +74,21 @@ export async function loadFilesFromDirectory(
  * files from the output directory root, maintaining their natural paths (e.g.,
  * server/index.js, client/assets/main.js, favicon.ico)
  */
-export async function loadTanStackOutput(
-  outputDir: string,
-  options: TanStackOutputLoadOptions = {}
-): Promise<OutputBundle> {
+export async function loadTanStackOutput(outputDir: string): Promise<OutputBundle> {
   // Load from the root output directory to preserve natural structure
-  return loadFilesFromDirectory(outputDir, options);
+  return loadFilesFromDirectory(outputDir);
 }
 
 /** @deprecated Use loadTanStackOutput instead - this preserves the full structure */
-export async function loadServerOutput(
-  outputDir: string,
-  options: TanStackOutputLoadOptions = {}
-): Promise<OutputBundle> {
+export async function loadServerOutput(outputDir: string): Promise<OutputBundle> {
   const serverDir = path.join(outputDir, 'server');
-  return loadFilesFromDirectory(serverDir, options);
+  return loadFilesFromDirectory(serverDir);
 }
 
 /** @deprecated Use loadTanStackOutput instead - this preserves the full structure */
-export async function loadClientOutput(
-  outputDir: string,
-  options: TanStackOutputLoadOptions = {}
-): Promise<OutputBundle> {
+export async function loadClientOutput(outputDir: string): Promise<OutputBundle> {
   const clientDir = path.join(outputDir, 'client');
-  return loadFilesFromDirectory(clientDir, options);
+  return loadFilesFromDirectory(clientDir);
 }
 
 /** Check if TanStack Start output directory exists and is valid */

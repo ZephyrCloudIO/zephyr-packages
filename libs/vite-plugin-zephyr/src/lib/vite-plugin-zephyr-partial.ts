@@ -52,7 +52,6 @@ export function withZephyrPartial(options: VitePartialBuildOptions = {}): Plugin
         configFile: config.configFile,
         outDir: config.build.outDir,
         publicDir: config.publicDir,
-        target: options.target,
       });
     },
     // writeBundle is called after files are written to disk - safe to read from filesystem

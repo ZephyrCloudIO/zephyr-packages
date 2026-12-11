@@ -90,7 +90,7 @@ describe('Re.Pack native target boundaries', () => {
 
   it('rejects an explicit tap-app target before configuring Re.Pack', () => {
     expect(() => withZephyr({ target: 'tap-app' } as never)).toThrow(
-      'Re.Pack cannot publish tap-app artifacts.'
+      'must be "ios" or "android"; received "tap-app".'
     );
     expect(mocks.create).not.toHaveBeenCalled();
   });
@@ -101,7 +101,7 @@ describe('Re.Pack native target boundaries', () => {
 
     await expect(
       configure({ platform: 'tap-app' as never, mode: 'production' })
-    ).rejects.toThrow('Re.Pack cannot publish tap-app artifacts.');
+    ).rejects.toThrow('must be "ios" or "android"; received "tap-app".');
 
     expect(configFn).not.toHaveBeenCalled();
     expect(mocks.create).not.toHaveBeenCalled();
@@ -267,7 +267,7 @@ describe('Re.Pack native target boundaries', () => {
 
       await expect(
         withZephyr()(configFn)({ platform: 'tap-app' as never, mode: 'production' })
-      ).rejects.toThrow('Re.Pack cannot publish tap-app artifacts.');
+      ).rejects.toThrow('must be "ios" or "android"; received "tap-app".');
       expect(configFn).not.toHaveBeenCalled();
     });
 

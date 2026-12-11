@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.11.0 (2026-12-11)
+
+## What's Changed
+* fix(xpack): keep __webpack_require__ intact in the serialized remote delegate by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/818
+* fix(metro): forward ZE_ENV and build context in build stats by @zackarychapple in https://github.com/ZephyrCloudIO/zephyr-packages/pull/820
+* feat(agent): set the Build Env in zephyr.config by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/824
+* fix(metro): take withZephyr's target from the running bundle command by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/825
+* fix(agent): bind a runtimeManifest label before its first version for the platform by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/827
+* fix(zephyr-agent): warn when a label selector falls back to another tag or environment by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/778
+* fix(agent): stop optional log upload from invalidating auth on 401 by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/619
+* feat(native-cache): skip unchanged remotes in update checks via the zephyr-manifest.json ETag by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/467
+* ci(setup): drop unused npm auth config from setup-node by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/829
+* feat(native): embed remotes for first-launch offline by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/767
+* feat: export zephyr.config types from every bundler plugin by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/832
+* chore: use the shared org issue and PR templates by @viktoriialurie in https://github.com/ZephyrCloudIO/zephyr-packages/pull/782
+* chore(deps): update dependency @modern-js/runtime-utils>react-router to v7.18.5 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/806
+* chore(deps): update dependency @lynx-js/qrcode-rsbuild-plugin to v0.7.5 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/702
+* fix(astro): type the Vite plugin from Astro's Vite by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/833
+* chore(deps): update astro monorepo by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/771
+
+## New Contributors
+* @viktoriialurie made their first contribution in https://github.com/ZephyrCloudIO/zephyr-packages/pull/782
+
+**Full Changelog**: https://github.com/ZephyrCloudIO/zephyr-packages/compare/v1.10.0...v1.11.0
+
 ## 1.10.0 (2026-12-07)
 
 ## What's Changed

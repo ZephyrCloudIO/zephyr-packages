@@ -1,9 +1,15 @@
 import type { ZephyrEngine } from 'zephyr-agent';
 import { type ZeResolvedDependency } from 'zephyr-agent';
 
-declare const __webpack_require__: {
+// Stands in for the host bundle's `__webpack_require__` in the serialized template. The
+// template must not name `__webpack_require__` itself: the library build treats it as
+// its own runtime and rewrites it (rslib emits `__rspack_context.l` or an inlined
+// `loadScript`), which is undefined in the host bundle. `createMfRuntimeCode` swaps it back.
+declare const __ZE_WEBPACK_REQUIRE__: {
   l: (url: string, fn: (event?: unknown) => void, name: string, name2: string) => void;
 };
+
+const WEBPACK_REQUIRE_PLACEHOLDER = '__ZE_WEBPACK_REQUIRE__';
 
 const replaceRuntimeValue = (source: string, token: string, value: string): string =>
   source
@@ -39,7 +45,7 @@ export function createMfRuntimeCode(
     ['__LIBRARY_TYPE__', library_type],
   ].reduce(
     (source, [token, value]) => replaceRuntimeValue(source, token, value),
-    promiseNewPromise
+    promiseNewPromise.split(WEBPACK_REQUIRE_PLACEHOLDER).join('__webpack_require__')
   );
 }
 
@@ -146,13 +152,12 @@ export function xpack_delegate_module_template(): unknown {
 
         try {
           if (
-            typeof __webpack_require__ !== 'undefined' &&
-            typeof __webpack_require__.l === 'function' &&
+            typeof __ZE_WEBPACK_REQUIRE__.l === 'function' &&
             // @ts-expect-error - library_type is inherited enum type instead of string
             library_type !== 'module'
           ) {
             const loadedContainer = new Promise((resolveLoaded, rejectLoaded) => {
-              __webpack_require__.l(
+              __ZE_WEBPACK_REQUIRE__.l(
                 candidate.url,
                 () => {
                   const container = _win[candidate.name];

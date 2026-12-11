@@ -185,6 +185,8 @@ export function logger(props: LoggerOptions): ZeLogger {
                   Authorization: `Bearer ${token}`,
                   'Content-Type': 'application/json',
                 },
+                // Log upload is optional and its failure is swallowed, so a 401
+                // here must never invalidate the credential the deployment still needs.
                 credentialToken: token,
               },
               // The whole payload, including context, data and error, is redacted here.

@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, rs } from '@rstest/core';
+import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 import type { ZeApplicationConfig } from '../../lib/node-persist/upload-provider-options';
 import { ZeErrors, ZephyrError } from '../../lib/errors';
 import { getRequestIdentity } from '../../lib/http/request-identity';
 import { ApplicationContext, ZephyrEngine } from '../../index';
+import { create_dependency_build_context } from '../resolve_remote_dependency';
 
 const mocks = rs.hoisted(() => ({
   getBuildId: rs.fn(),
@@ -29,6 +30,7 @@ rs.mock('../../lib/logging', () => ({
     init: rs.fn(),
     app: rs.fn(),
     upload: rs.fn(),
+    config: rs.fn(),
   },
 }));
 rs.mock('../../lib/logging/ze-log-event', () => ({
@@ -89,6 +91,7 @@ function engine(): ZephyrEngine {
   value.application_configuration = Promise.resolve(appConfig());
   value.gitProperties = { git: {} } as never;
   value.env = { isCI: false, target: 'web', ssr: false };
+  value.zephyrConfig = {};
   value.builder = 'vite';
   value.federated_dependencies = null;
   return value;
@@ -144,6 +147,67 @@ describe('ZephyrEngine build lifecycle', () => {
       'configured-app.configured-project.configured-org'
     );
     value.build_failed();
+  });
+
+  describe('Build Env', () => {
+    const originalZeEnv = process.env['ZE_ENV'];
+
+    afterEach(() => {
+      if (originalZeEnv === undefined) delete process.env['ZE_ENV'];
+      else process.env['ZE_ENV'] = originalZeEnv;
+    });
+
+    async function createWithConfigBuildEnv(): Promise<ZephyrEngine> {
+      mocks.getZephyrConfig.mockReturnValue({ buildEnv: 'production-${target}' });
+      mocks.getPackageJson.mockResolvedValue({ name: 'app', version: '1.0.0' });
+      mocks.getGitInfo.mockResolvedValue({
+        app: { org: 'org', project: 'project' },
+        git: { name: 'Dev', email: 'dev@example.com', branch: 'main', commit: 'c0ffee' },
+      });
+      mocks.getApplicationConfiguration.mockResolvedValue(appConfig());
+      mocks.getBuildId.mockResolvedValue('7');
+      // Adapters such as Metro and Re.Pack learn the target after the engine exists.
+      return ZephyrEngine.create({ builder: 'metro', context: '/workspace/app' });
+    }
+
+    function loggedBuildEnv(): unknown {
+      return mocks.logEvent.mock.calls
+        .map(([event]) => event as { action?: string; message?: string })
+        .find((event) => event.action === 'build:info:env')?.message;
+    }
+
+    it('labels every consumer with the config Build Env for the final target', async () => {
+      delete process.env['ZE_ENV'];
+      const value = await createWithConfigBuildEnv();
+      expect(value.env.env).toBe('production-web');
+
+      value.env.target = 'ios';
+
+      expect(value.env.env).toBe('production-ios');
+      // xpack build stats send the env object itself as `context`.
+      expect(JSON.parse(JSON.stringify(value.env))).toMatchObject({
+        env: 'production-ios',
+      });
+      const buildContext = await create_dependency_build_context(value, 'ios');
+      expect(JSON.parse(Buffer.from(buildContext, 'base64').toString())).toMatchObject({
+        env: 'production-ios',
+      });
+
+      await value.build_finished();
+      expect(loggedBuildEnv()).toMatch(
+        /^Using build env: .*production-ios.*\(from zephyr\.config\)$/
+      );
+    });
+
+    it('lets a non-empty ZE_ENV win over the config Build Env', async () => {
+      process.env['ZE_ENV'] = 'other';
+      const value = await createWithConfigBuildEnv();
+      value.env.target = 'android';
+
+      expect(value.env.env).toBe('other');
+      await value.build_finished();
+      expect(loggedBuildEnv()).toMatch(/^Using build env: .*other.*\(from ZE_ENV\)$/);
+    });
   });
 
   it('identifies the builder and plugin on requests made before the build ID exists', async () => {

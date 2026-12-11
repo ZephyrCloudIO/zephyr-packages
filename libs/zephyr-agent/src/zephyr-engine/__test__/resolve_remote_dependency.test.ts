@@ -3,6 +3,7 @@ import type { Mocked } from '@rstest/core';
 
 import { describe, expect, rs, it } from '@rstest/core';
 import {
+  getResolveFailureCode,
   RESOLVE_REMOTE_DEPENDENCY_DEADLINE_MS,
   resolve_remote_dependency,
 } from '../resolve_remote_dependency';
@@ -117,6 +118,50 @@ describe('libs/zephyr-agent/src/zephyr-engine/resolve_remote_dependency.ts', () 
     await resolve_remote_dependency({ application_uid, version, build_context: 'local' });
 
     expect(requestedUrl().searchParams.has('url_mode')).toBe(false);
+  });
+
+  it('asks for the label alias only when requested', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { value: mock_api_response }));
+
+    await resolve_remote_dependency({
+      application_uid,
+      version,
+      build_context: 'local',
+      labelAlias: true,
+    });
+    await resolve_remote_dependency({ application_uid, version, build_context: 'local' });
+
+    expect(requestedUrl(0).searchParams.get('label_alias')).toBe('true');
+    expect(requestedUrl(1).searchParams.has('label_alias')).toBe(false);
+  });
+
+  it("reads the resolver's reason code from a failed lookup", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(404, {
+        message: "No tag or environment named 'production-ios' exists",
+        description: JSON.stringify({
+          context: 'Remote Dependency Resolution',
+          code: 'NOT_FOUND_LABEL',
+        }),
+      })
+    );
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, { message: 'Not found' }));
+
+    const withCode = await resolve_remote_dependency({
+      application_uid,
+      version,
+      build_context: 'local',
+      labelAlias: true,
+    }).catch((caught: unknown) => caught);
+    const withoutCode = await resolve_remote_dependency({
+      application_uid,
+      version,
+      build_context: 'local',
+    }).catch((caught: unknown) => caught);
+
+    expect(getResolveFailureCode(withCode)).toBe('NOT_FOUND_LABEL');
+    expect(getResolveFailureCode(withoutCode)).toBeUndefined();
+    expect(getResolveFailureCode(new Error('NOT_FOUND_LABEL'))).toBeUndefined();
   });
 
   it('rejects an unsupported target before making a dependency request', async () => {

@@ -64,29 +64,21 @@ jobs:
 
       - name: Patch versions
         run: |
-          echo "Fetching current canary tag for zephyr-agent..."
-
-          # Get the version behind the canary tag (e.g., 0.0.0-canary.42)
-          CURRENT_CANARY=$(npm dist-tag ls zephyr-agent 2>/dev/null \
-            | awk '/canary:/{print $2}')
-
-          # Extract numeric suffix or default to 0
-          HIGHEST_CANARY=$(echo "$CURRENT_CANARY" | grep -oE '[0-9]+$' || echo 0)
+          # Take the highest canary number any lib has ever published, not the
+          # canary dist-tag of one package: a failed run publishes some libs
+          # only, and npm never accepts a version number twice.
+          HIGHEST_CANARY=$(jq -r .name libs/*/package.json \
+            | xargs -P 8 -I{} npm view {} versions --json \
+            | jq -rs '[.[] | (if type == "array" then .[] else . end)
+                | capture("^0\\.0\\.0-canary\\.(?<n>[0-9]+)$") | .n | tonumber]
+                | max // 0')
           NEXT_CANARY=$((HIGHEST_CANARY + 1))
+          echo "Publishing 0.0.0-canary.$NEXT_CANARY"
 
           pnpm ze-version-patch "0.0.0-canary.$NEXT_CANARY"
 
       - name: Publish package on NPM 📦
-        # Sigstore's transparency log (Rekor) can fail transiently while pnpm
-        # attests provenance. `pnpm -r publish` skips versions already on the
-        # registry, so a retry resumes where the failed attempt stopped.
-        run: |
-          for attempt in 1 2 3; do
-            pnpm ze-publish --tag=canary && exit 0
-            echo "::warning::Publish attempt $attempt failed"
-            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
-          done
-          exit 1
+        run: pnpm ze-publish --tag=canary
 
       - name: Post Summary
         continue-on-error: true
@@ -154,14 +146,7 @@ jobs:
           pnpm ze-version-patch "$NEXT_VERSION"
 
       - name: Publish package on NPM 📦
-        # Retry transient provenance/registry failures; see publish-canary.
-        run: |
-          for attempt in 1 2 3; do
-            pnpm ze-publish --tag=next && exit 0
-            echo "::warning::Publish attempt $attempt failed"
-            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
-          done
-          exit 1
+        run: pnpm ze-publish --tag=next
 
       - name: Post Summary
         continue-on-error: true
@@ -207,14 +192,7 @@ jobs:
         run: pnpm publint
 
       - name: Publish packages to latest tag
-        # Retry transient provenance/registry failures; see publish-canary.
-        run: |
-          for attempt in 1 2 3; do
-            pnpm ze-publish --tag=latest && exit 0
-            echo "::warning::Publish attempt $attempt failed"
-            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
-          done
-          exit 1
+        run: pnpm ze-publish --tag=latest
 
       - name: Post Summary
         continue-on-error: true

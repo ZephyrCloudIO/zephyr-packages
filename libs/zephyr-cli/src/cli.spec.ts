@@ -76,6 +76,30 @@ describe('parseArgs build target', () => {
     );
   });
 
+  it('rejects the retired subcommand instead of running the system watch binary', () => {
+    expect(() =>
+      parseArgs([
+        'watch',
+        './dist',
+        '--target',
+        'tap-app',
+        '--metadata',
+        './metadata.json',
+      ])
+    ).toThrow('ze-cli watch was removed');
+    expect(() => parseArgs(['--verbose', 'watch', './dist'])).toThrow('watch mode');
+  });
+
+  it('passes watch scripts and bundler flags through to the build command', () => {
+    expect(parseArgs(['pnpm', 'run', 'watch'])).toMatchObject({
+      command: 'run',
+      commandLine: 'pnpm run watch',
+    });
+    expect(parseArgs(['rsbuild', 'build', '--watch']).commandLine).toBe(
+      'rsbuild build --watch'
+    );
+  });
+
   it('accepts a metadata sidecar before a run command and after a deploy directory', () => {
     expect(
       parseArgs(['--metadata', './dist/zephyr-publication.json', 'pnpm', 'build'])

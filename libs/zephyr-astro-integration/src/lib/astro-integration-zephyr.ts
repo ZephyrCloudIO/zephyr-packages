@@ -1,7 +1,4 @@
-import type { AstroIntegration, HookParameters } from 'astro' with {
-  'resolution-mode': 'import',
-};
-import type { Plugin, ResolvedConfig } from 'vite' with {
+import type { AstroIntegration, HookParameters, ViteUserConfig } from 'astro' with {
   'resolution-mode': 'import',
 };
 import { fileURLToPath } from 'node:url';
@@ -25,6 +22,16 @@ import {
   type ZephyrBuildTarget,
 } from 'zephyr-agent';
 import { extractAstroAssetsFromBuildHook } from './internal/extract-astro-assets-map';
+
+/**
+ * Vite plugin type from the Vite copy Astro resolves. Importing `Plugin` from `vite`
+ * directly breaks when Astro needs a newer Vite than this package: the two copies are
+ * compared structurally and TypeScript exceeds its stack depth (TS2321).
+ */
+type AstroVitePlugin = Extract<
+  NonNullable<ViteUserConfig['plugins']>[number],
+  { name: string }
+>;
 
 type AstroBuildDoneParams = HookParameters<'astro:build:done'> & {
   assets?: Record<string, unknown> | Map<string, unknown> | Array<unknown>;
@@ -164,11 +171,11 @@ export function withZephyr(options?: ZephyrAstroOptions): AstroIntegration {
     return cachedSpecifier;
   };
 
-  const viteZePublicPlugin: Plugin = {
+  const viteZePublicPlugin: AstroVitePlugin = {
     name: 'with-zephyr-astro-env',
     // Run before Vite replaces import.meta.env so ZE_PUBLIC_* reads stay dynamic.
     enforce: 'pre' as const,
-    configResolved: async (config: ResolvedConfig) => {
+    configResolved: async (config) => {
       if (preserveTapArtifactBytes) {
         return;
       }

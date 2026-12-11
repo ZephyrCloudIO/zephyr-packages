@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, rs } from '@rstest/core';
 import type { Mock } from '@rstest/core';
+import { resolve } from 'node:path';
 import { readDirRecursiveWithContents } from 'zephyr-agent';
 import { load_public_dir } from './load_public_dir';
 
@@ -26,19 +27,27 @@ describe('load_public_dir', () => {
   it('skips files inside outDir and normalizes Windows separators', async () => {
     mockReadDirRecursiveWithContents.mockResolvedValue([
       {
-        fullPath: '/repo/icons/logo.svg',
+        fullPath: resolve('/repo/icons/logo.svg'),
         relativePath: 'icons\\logo.svg',
         content: Buffer.from('<svg/>'),
       },
       {
-        fullPath: '/repo/dist/index.html',
+        fullPath: resolve('/repo/dist/index.html'),
         relativePath: 'dist/index.html',
         content: Buffer.from('<html/>'),
+      },
+      {
+        fullPath: resolve('/repo/dist-assets/icon.svg'),
+        relativePath: 'dist-assets/icon.svg',
+        content: Buffer.from('<svg/>'),
       },
     ]);
 
     const assets = await load_public_dir({ publicDir: '/repo', outDir: '/repo/dist' });
 
-    expect(assets.map((asset) => asset.fileName)).toEqual(['icons/logo.svg']);
+    expect(assets.map((asset) => asset.fileName)).toEqual([
+      'icons/logo.svg',
+      'dist-assets/icon.svg',
+    ]);
   });
 });

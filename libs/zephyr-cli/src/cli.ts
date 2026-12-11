@@ -114,6 +114,9 @@ export function parseArgs(args: string[]): CliOptions {
   }
 
   const firstArg = args[commandStartIndex];
+  if (firstArg === 'watch') {
+    throw new Error('ze-cli watch was removed. Use your bundler’s watch mode instead.');
+  }
 
   // Check if it's a directory-based subcommand.
   if (firstArg === 'doctor') {

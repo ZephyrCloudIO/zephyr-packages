@@ -110,4 +110,8 @@ function createZephyrReporter(options?: ZephyrParcelReporterOptions) {
 
 export { createZephyrReporter };
 export type { ZephyrBuildHooks, DeploymentInfo } from 'zephyr-agent';
+
+// zephyr.config.* types
+export type { ZephyrConfig } from 'zephyr-agent';
+
 export default createZephyrReporter();

@@ -11,7 +11,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const RETRY_DELAYS_SECONDS = [30, 60, 120, 240];
+const RETRY_DELAYS_SECONDS = [10, 20, 40];
 const VERSION_TAKEN = /Cannot publish over (the )?previously (published|staged) version/;
 
 const { name, version, private: isPrivate } = JSON.parse(readFileSync('package.json', 'utf8'));

@@ -64,16 +64,15 @@ jobs:
 
       - name: Patch versions
         run: |
-          # Take the highest canary number any lib has ever published, not the
-          # canary dist-tag of one package: a failed run publishes some libs
-          # only, and npm never accepts a version number twice.
-          HIGHEST_CANARY=$(jq -r .name libs/*/package.json \
-            | xargs -P 8 -I{} npm view {} versions --json \
-            | jq -rs '[.[] | (if type == "array" then .[] else . end)
-                | capture("^0\\.0\\.0-canary\\.(?<n>[0-9]+)$") | .n | tonumber]
-                | max // 0')
+          echo "Fetching current canary tag for zephyr-agent..."
+
+          # Get the version behind the canary tag (e.g., 0.0.0-canary.42)
+          CURRENT_CANARY=$(npm dist-tag ls zephyr-agent 2>/dev/null \
+            | awk '/canary:/{print $2}')
+
+          # Extract numeric suffix or default to 0
+          HIGHEST_CANARY=$(echo "$CURRENT_CANARY" | grep -oE '[0-9]+$' || echo 0)
           NEXT_CANARY=$((HIGHEST_CANARY + 1))
-          echo "Publishing 0.0.0-canary.$NEXT_CANARY"
 
           pnpm ze-version-patch "0.0.0-canary.$NEXT_CANARY"
 

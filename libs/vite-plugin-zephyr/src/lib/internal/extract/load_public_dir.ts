@@ -1,4 +1,4 @@
-import { basename, resolve } from 'node:path';
+import { basename, resolve, sep } from 'node:path';
 import { readDirRecursiveWithContents } from 'zephyr-agent';
 import type { ZephyrOutputAsset } from '../types/zephyr-output';
 import { normalizeVitePath } from '../utils/normalize-vite-path';
@@ -14,14 +14,14 @@ export async function load_public_dir({
 }: LoadPublicDirOptions): Promise<ZephyrOutputAsset[]> {
   const files = await readDirRecursiveWithContents(publicDir);
   const normalizedOutDir = resolve(outDir);
+  const outDirPrefix = normalizedOutDir + sep;
 
   return files
     .filter(
       (file) =>
         // Skip outDir and its contents to avoid including build outputs as public assets
         // (e.g., when publicDir = '/project' and outDir = '/project/dist')
-        file.fullPath !== normalizedOutDir &&
-        !file.fullPath.startsWith(normalizedOutDir + '/')
+        file.fullPath !== normalizedOutDir && !file.fullPath.startsWith(outDirPrefix)
     )
     .map((file) => {
       const fileName = basename(file.fullPath);

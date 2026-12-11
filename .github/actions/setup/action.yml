@@ -28,9 +28,6 @@ runs:
     # below so parallel jobs on the same OS can use distinct keys and never race
     # to reserve the same cache entry (which causes a guaranteed save failure for
     # one of them and a cold install on every subsequent run).
-    # No `registry-url`: it writes an .npmrc with `_authToken=${NODE_AUTH_TOKEN}`,
-    # which nothing sets because publishing uses npm trusted publishing (OIDC),
-    # so every pnpm command warned "Failed to replace env in config".
     - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
       with:
         node-version: ${{ inputs.node-version }}

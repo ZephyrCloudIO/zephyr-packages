@@ -32,6 +32,11 @@ export interface RepackScriptManager {
 
 export interface EmbeddedRemotesOptions {
   bundler: 'metro' | 'repack';
+  /**
+   * The app embeds remotes of remotes (`embedRemotes.depth` above 1): also answer the
+   * runtimes of other remotes.
+   */
+  nested?: boolean;
   /** Re.Pack only: the app's `ScriptManager.shared`. */
   getScriptManager?: () => RepackScriptManager;
 }
@@ -105,14 +110,17 @@ function warnEmbedded(name: string): void {
  * whose bundle URLs zephyr-native-cache hands to `__ZEPHYR__.runtime.embeddedRemotes`.
  * Re.Pack: a ScriptManager `load` hook loads the embedded files once a remote falls
  * back.
+ *
+ * With `nested` it registers itself globally, so remotes that embedded remotes load fall
+ * back too: their requests go through the runtime of the remote that declares them.
  */
 export function createEmbeddedRemotesPlugin(
   remotes: EmbeddedRemoteRuntime[],
   options: EmbeddedRemotesOptions
 ): ModuleFederationRuntimePlugin {
-  const byName = new Map(remotes.map((remote) => [remote.name, remote]));
-  /** Remote names now served from the embedded copy. */
-  const embeddedMode = new Set<string>();
+  const bySlug = new Map(remotes.map((remote) => [remote.slug, remote]));
+  /** Remotes now served from the embedded copy. */
+  const embeddedMode = new Set<EmbeddedRemoteRuntime>();
   /** Manifest URLs answered from a fallback; they are not persisted. */
   const recovered = new Set<string>();
   /** Manifest URLs of the embedded remotes this session resolved. */
@@ -131,9 +139,21 @@ export function createEmbeddedRemotesPlugin(
       });
   }
 
-  function findRemote(name: unknown): EmbeddedRemoteRuntime | undefined {
-    if (typeof name !== 'string') return undefined;
-    return byName.get(name) ?? remotes.find((remote) => remote.globalName === name);
+  /**
+   * The embedded remote a request is for: by manifest URL, else by name when exactly one
+   * embedded remote has it (a runtime-core before 2.5 that passes no URL, or a remote
+   * override that changed the URL).
+   */
+  function findRemote(
+    manifestUrl: unknown,
+    name: unknown
+  ): EmbeddedRemoteRuntime | undefined {
+    const byUrl = remotes.find((remote) => remote.manifestUrl === manifestUrl);
+    if (byUrl || typeof name !== 'string') return byUrl;
+    const byName = remotes.filter(
+      (remote) => remote.name === name || remote.globalName === name
+    );
+    return byName.length === 1 ? byName[0] : undefined;
   }
 
   ensureRuntimeNamespace().embeddedRemotes = {
@@ -141,9 +161,11 @@ export function createEmbeddedRemotesPlugin(
     async load(bundleUrl) {
       const remainder = stripQuery(bundleUrl.slice(EMBEDDED_ORIGIN.length));
       const slash = remainder.indexOf('/');
-      const name = decodeURIComponent(slash < 0 ? remainder : remainder.slice(0, slash));
+      const slug = decodeURIComponent(slash < 0 ? remainder : remainder.slice(0, slash));
       const relativePath = slash < 0 ? '' : remainder.slice(slash + 1);
-      const flat = byName.get(name)?.files[relativePath];
+      const remote = bySlug.get(slug);
+      const name = remote?.name ?? slug;
+      const flat = remote?.files[relativePath];
       if (flat === undefined) {
         throw new Error(
           `${LOG_PREFIX} ${name}: ${relativePath} is not embedded in the app`
@@ -165,11 +187,11 @@ export function createEmbeddedRemotesPlugin(
   function embeddedManifest(remote: EmbeddedRemoteRuntime, manifestUrl: string): unknown {
     const copy = JSON.parse(JSON.stringify(remote.manifest)) as ManifestShape;
     if (options.bundler === 'metro' && copy.metaData) {
-      copy.metaData.publicPath = `${EMBEDDED_ORIGIN}${encodeURIComponent(remote.name)}/`;
+      copy.metaData.publicPath = `${EMBEDDED_ORIGIN}${encodeURIComponent(remote.slug)}/`;
       delete copy.metaData.getPublicPath;
     }
     recovered.add(manifestUrl);
-    embeddedMode.add(remote.name);
+    embeddedMode.add(remote);
     warnEmbedded(remote.name);
     return copy;
   }
@@ -246,7 +268,7 @@ export function createEmbeddedRemotesPlugin(
         )?.[1];
       if (!remote || flat === undefined) {
         // A remote on its embedded copy takes no file from the network: versions would mix.
-        if (remote && embeddedMode.has(remote.name)) {
+        if (remote && embeddedMode.has(remote)) {
           throw new Error(
             `${LOG_PREFIX} ${remote.name}: ${basename} is not embedded in the app`
           );
@@ -263,7 +285,7 @@ export function createEmbeddedRemotesPlugin(
         headers: undefined,
         body: undefined,
       };
-      if (!embeddedMode.has(remote.name)) {
+      if (!embeddedMode.has(remote)) {
         try {
           await loadScript();
           return true;
@@ -271,7 +293,7 @@ export function createEmbeddedRemotesPlugin(
           // Only a container switches a remote to its embedded copy: a chunk of a remote
           // loaded from the network must not mix in embedded files.
           if (load.caller !== undefined) throw error;
-          embeddedMode.add(remote.name);
+          embeddedMode.add(remote);
           warnEmbedded(remote.name);
         }
       }
@@ -294,10 +316,8 @@ export function createEmbeddedRemotesPlugin(
       ) {
         return undefined;
       }
-      // runtime-core before 2.5 does not pass `remote` here: match the manifest URL.
-      const remote =
-        findRemote(args.remote?.name) ??
-        remotes.find((candidate) => candidate.manifestUrl === args.id);
+      // runtime-core before 2.5 does not pass `remote` here; `id` is the manifest URL.
+      const remote = findRemote(args.id, args.remote?.name);
       if (!remote) return undefined;
       return options.bundler === 'metro'
         ? metroFallback(remote, args.id)
@@ -311,7 +331,7 @@ export function createEmbeddedRemotesPlugin(
       if (
         args.from === 'manifest' &&
         url !== undefined &&
-        findRemote(args.moduleInfo.name)
+        findRemote(url, args.moduleInfo.name)
       ) {
         manifestUrls.add(url);
         // A manifest answered from a fallback is not what the network serves.
@@ -319,12 +339,27 @@ export function createEmbeddedRemotesPlugin(
       }
       return args;
     };
-  } else {
-    plugin.beforeInit = (args: BeforeInitArgs) => {
-      installRepackHook();
-      return args;
-    };
   }
+
+  plugin.beforeInit = (args: BeforeInitArgs) => {
+    // Remotes embedded remotes load are requested by those remotes' own runtimes. Only
+    // with `nested`: before runtime-core 2.5 the last `errorLoadRemote` plugin decides
+    // the result, so a global copy replaces the fallback a remote sets for itself.
+    const federation = globalThis.__FEDERATION__;
+    if (options.nested && federation) {
+      federation.__GLOBAL_PLUGIN__ ??= [];
+      if (!federation.__GLOBAL_PLUGIN__.some((global) => global.name === PLUGIN_NAME)) {
+        const { errorLoadRemote, loadRemoteSnapshot } = plugin;
+        federation.__GLOBAL_PLUGIN__.push({
+          name: PLUGIN_NAME,
+          errorLoadRemote,
+          ...(loadRemoteSnapshot ? { loadRemoteSnapshot } : {}),
+        });
+      }
+    }
+    if (options.bundler === 'repack') installRepackHook();
+    return args;
+  };
 
   return plugin;
 }

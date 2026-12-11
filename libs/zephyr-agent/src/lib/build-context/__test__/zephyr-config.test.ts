@@ -69,7 +69,7 @@ describe('zephyr config', () => {
       },
       dependencyUrlMode: 'version',
       runtimeManifest: '@dev-${target}',
-      embedRemotes: { exclude: ['analytics'] },
+      embedRemotes: { exclude: ['analytics'], depth: 1 },
       buildEnv: 'production-${target}',
     });
     expect(Object.isFrozen(config)).toBe(true);
@@ -83,7 +83,7 @@ describe('zephyr config', () => {
       join(enabled, 'zephyr.config.ts'),
       'export default { embedRemotes: true }'
     );
-    expect(getZephyrConfig(enabled)).toEqual({ embedRemotes: { exclude: [] } });
+    expect(getZephyrConfig(enabled)).toEqual({ embedRemotes: { exclude: [], depth: 1 } });
 
     const disabled = createRoot('disabled');
     writeFileSync(
@@ -91,6 +91,15 @@ describe('zephyr config', () => {
       'export default { embedRemotes: false }'
     );
     expect(getZephyrConfig(disabled)).toEqual({});
+  });
+
+  it('reads the embedRemotes depth', () => {
+    const root = createRoot('depth');
+    writeFileSync(
+      join(root, 'zephyr.config.ts'),
+      'export default { embedRemotes: { depth: 3 } }'
+    );
+    expect(getZephyrConfig(root)).toEqual({ embedRemotes: { exclude: [], depth: 3 } });
   });
 
   it('supports TypeScript and JavaScript ESM and CommonJS extensions', () => {
@@ -187,6 +196,22 @@ describe('zephyr config', () => {
       [
         'export default { embedRemotes: { only: [] } }',
         /embedRemotes has unknown field: only/,
+      ],
+      [
+        'export default { embedRemotes: { depth: 0 } }',
+        /embedRemotes.depth must be a positive integer/,
+      ],
+      [
+        'export default { embedRemotes: { depth: null } }',
+        /embedRemotes.depth must be a positive integer/,
+      ],
+      [
+        'export default { embedRemotes: { exclude: null } }',
+        /embedRemotes.exclude must be an array of non-empty strings/,
+      ],
+      [
+        "export default { embedRemotes: { depth: '2' } }",
+        /embedRemotes.depth must be a positive integer/,
       ],
       ["export default { buildEnv: '  ' }", /buildEnv must not be empty/],
       ['export default { buildEnv: 42 }', /buildEnv must be a string/],

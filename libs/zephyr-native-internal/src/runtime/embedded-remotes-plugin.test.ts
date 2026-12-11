@@ -26,6 +26,7 @@ let warn: ReturnType<typeof rs.spyOn>;
 function metroRemote(): EmbeddedRemoteRuntime {
   return {
     name: 'cart',
+    slug: 'cart',
     globalName: 'cart',
     manifestUrl: MANIFEST_URL,
     manifest: {
@@ -48,6 +49,7 @@ function metroRemote(): EmbeddedRemoteRuntime {
 function repackRemote(): EmbeddedRemoteRuntime {
   return {
     name: 'cart',
+    slug: 'cart',
     globalName: 'cart',
     manifestUrl: MANIFEST_URL,
     manifest: { metaData: { publicPath: 'auto' }, exposes: [], shared: [] },
@@ -246,6 +248,8 @@ describe('Metro', () => {
         {
           ...metroRemote(),
           name: 'shop',
+          slug: 'shop',
+          manifestUrl: 'https://cdn.example/shop/mf-manifest.json',
           files: { 'remoteEntry.bundle': 'zephyr-remote-bb-remoteEntry.bundle' },
         },
       ],
@@ -262,6 +266,87 @@ describe('Metro', () => {
     expect('__METRO_GLOBAL_PREFIX__' in scope).toBe(false);
     Reflect.deleteProperty(globalThis, '__readCart');
     Reflect.deleteProperty(globalThis, '__readShop');
+  });
+});
+
+describe('remotes of embedded remotes', () => {
+  const NESTED_URL = 'https://cdn.example/recs/v3/mf-manifest.json';
+
+  function nestedFailure(id: string, name: string): ErrorLoadRemoteArgs {
+    return {
+      ...manifestFailure(),
+      id,
+      remote: { name, entry: id },
+    } as unknown as ErrorLoadRemoteArgs;
+  }
+
+  it('registers globally once, so the runtimes of embedded remotes fall back too', async () => {
+    installNativeCache({ readBundledFile: async () => '', envStorage: envStorage() });
+    const recs = {
+      ...metroRemote(),
+      name: 'recs',
+      slug: 'recs',
+      globalName: 'recs',
+      manifestUrl: NESTED_URL,
+    };
+    const plugin = createEmbeddedRemotesPlugin([metroRemote(), recs], {
+      bundler: 'metro',
+      nested: true,
+    });
+
+    plugin.beforeInit?.({} as never);
+    plugin.beforeInit?.({} as never);
+    const globals = globalThis.__FEDERATION__.__GLOBAL_PLUGIN__ ?? [];
+    expect(globals.map((global) => global.name)).toEqual([
+      'zephyr-embedded-remotes-plugin',
+    ]);
+
+    // The request comes from the embedded `cart` runtime, which has only global plugins.
+    expect(
+      await globals[0]?.errorLoadRemote?.(nestedFailure(NESTED_URL, 'recs'))
+    ).toMatchObject({
+      metaData: { publicPath: 'https://zephyr-embedded.invalid/recs/' },
+    });
+  });
+
+  it('stays out of other runtimes when only the host remotes are embedded', () => {
+    installNativeCache({ readBundledFile: async () => '', envStorage: envStorage() });
+    const plugin = createEmbeddedRemotesPlugin([metroRemote()], { bundler: 'metro' });
+
+    plugin.beforeInit?.({} as never);
+
+    expect(globalThis.__FEDERATION__.__GLOBAL_PLUGIN__).toBeUndefined();
+  });
+
+  it('keeps remotes that share a name at different levels apart', async () => {
+    const readBundledFile = rs.fn(async (_name: string) => '');
+    installNativeCache({ readBundledFile, envStorage: envStorage() });
+    const deepCart = {
+      ...metroRemote(),
+      slug: 'cart~0a1b2c3d',
+      manifestUrl: 'https://cdn.example/other-cart/mf-manifest.json',
+      files: { 'exposed/Card.bundle': 'zephyr-remote-deep-Card.bundle' },
+    };
+    const plugin = createEmbeddedRemotesPlugin([metroRemote(), deepCart], {
+      bundler: 'metro',
+    });
+
+    expect(
+      await plugin.errorLoadRemote?.(nestedFailure(deepCart.manifestUrl, 'cart'))
+    ).toMatchObject({
+      metaData: { publicPath: 'https://zephyr-embedded.invalid/cart~0a1b2c3d/' },
+    });
+    await globalThis.__ZEPHYR__?.runtime.embeddedRemotes?.load(
+      'https://zephyr-embedded.invalid/cart~0a1b2c3d/exposed/Card.bundle'
+    );
+    expect(readBundledFile).toHaveBeenCalledWith('zephyr-remote-deep-Card.bundle');
+
+    // Neither URL matches and the name is ambiguous: no guess.
+    expect(
+      await plugin.errorLoadRemote?.(
+        nestedFailure('https://cdn.example/moved/mf-manifest.json', 'cart')
+      )
+    ).toBeUndefined();
   });
 });
 

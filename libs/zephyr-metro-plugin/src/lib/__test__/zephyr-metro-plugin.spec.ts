@@ -448,7 +448,7 @@ describe('ZephyrMetroPlugin', () => {
         builder: 'metro',
         context: '/project',
       } as never);
-      engine.zephyrConfig = { embedRemotes: { exclude: ['analytics'] } };
+      engine.zephyrConfig = { embedRemotes: { exclude: ['analytics'], depth: 2 } };
       embedMocks.download.mockResolvedValue(downloaded);
       const mfConfig = { name: 'TestApp', remotes: {}, plugins: [] as string[] };
       try {
@@ -476,6 +476,7 @@ describe('ZephyrMetroPlugin', () => {
         declared: ['RemoteApp'],
         resolved: [expect.objectContaining({ name: 'RemoteApp' })],
         exclude: ['analytics'],
+        depth: 2,
         bundler: 'metro',
       });
       expect(embedMocks.writeFiles).toHaveBeenCalledWith(

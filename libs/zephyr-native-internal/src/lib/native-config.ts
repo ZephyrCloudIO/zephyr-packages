@@ -7,8 +7,14 @@ import type { ZephyrConfig } from 'zephyr-agent';
 export type EmbedRemotesConfig =
   | boolean
   | {
-      /** Remote names (as declared by the host) that are not embedded. */
+      /** Remote names, at any level, that are not embedded. */
       exclude?: string[];
+      /**
+       * Levels of remotes to embed. 1 (the default) embeds the remotes the host declares,
+       * 2 also embeds the remotes those remotes declare, and so on. A remote reached
+       * twice is embedded once, so cycles end.
+       */
+      depth?: number;
     };
 
 /** Fields of `zephyr.config.*` that the React Native integrations (Metro, Re.Pack) accept. */

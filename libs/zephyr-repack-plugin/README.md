@@ -209,13 +209,20 @@ export default { embedRemotes: true };
 
 `true` embeds every remote the host declares; `{ exclude: [...] }` leaves the named remotes out (they behave as today). `false` or no value turns it off, and nothing changes.
 
+**Remotes of remotes.** `depth` (default `1`) sets how many levels to embed: `1` embeds the remotes the host declares, `2` also embeds the remotes those remotes declare (read from their `mf-manifest.json`), and so on. A remote reached twice, shared by two remotes or in a cycle, is embedded once. `exclude` names remotes at any level. A remote below the first level that cannot be embedded is skipped with a build warning naming the remote that declares it, so a broken remote of a remote never fails the host's build. Each level adds its files to the app. On `@module-federation/runtime` older than 2.5, the last `errorLoadRemote` plugin decides the result, so with `depth` above 1 a remote that sets its own `errorLoadRemote` fallback loses it; use runtime 2.5 or newer.
+
+```js
+// zephyr.config.cjs
+module.exports = { embedRemotes: { depth: 2 } };
+```
+
 - **Production builds only.** Other modes skip it.
 - **Requires `@callstack/repack` 5.1 or newer**: the runtime loads embedded files through `ScriptManager` hooks. The build fails on older versions. `zephyr-native-cache` is not needed.
 - **Same version as the build.** Each remote is downloaded as the build resolved it for the target platform (the `${target}` selector included): its `mf-manifest.json` and every JS file it lists for its container, exposed modules, and shared modules. The files are written where Re.Pack copies local chunks (`--assets-dest` on iOS, the `--bundle-output` directory on Android), so the native build packages them. Each build replaces the files an earlier build left there.
 - **The build fails** with `ZE10039` naming the remote when a remote did not resolve, one of its files cannot be downloaded, or two of its files share a name (Re.Pack loads local files by name). Fix it, or add the remote to `exclude`.
 - **Do not add your own `ScriptManager.shared.hooks.load` tap.** The plugin loads every script through that hook, and Re.Pack stops at the first tap that loads a script: a tap added before the plugin's turns the embedded fallback off, and one added after it never runs. The other `ScriptManager` hooks are unaffected.
 
-At runtime the embedded copy is the last resort, decided per remote: when the network cannot serve a remote's manifest (or its container), the app logs `[zephyr-embed] <remote>: network unavailable; using the copy embedded in the app` and loads every file of that remote from the app. Versions never mix within a remote. When a remote's manifest loads from the network but one of its chunks fails later, there is no embedded fallback. Remotes loaded by other remotes (nested remotes), and chunks a remote creates that its `mf-manifest.json` does not list, are not embedded.
+At runtime the embedded copy is the last resort, decided per remote: when the network cannot serve a remote's manifest (or its container), the app logs `[zephyr-embed] <remote>: network unavailable; using the copy embedded in the app` and loads every file of that remote from the app. Versions never mix within a remote. When a remote's manifest loads from the network but one of its chunks fails later, there is no embedded fallback. Remotes below `depth`, and chunks a remote creates that its `mf-manifest.json` does not list, are not embedded.
 
 ## Creation command
 

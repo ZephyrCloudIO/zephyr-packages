@@ -6,8 +6,13 @@ import { jsLiteral, writeGeneratedModule } from './generated-module';
 
 /** What the embedded-remotes runtime plugin knows about one embedded remote. */
 export interface EmbeddedRemoteRuntime {
-  /** Remote name as the host declares it. */
+  /** Remote name as the app that declares it names it. */
   name: string;
+  /**
+   * Path segment of the remote's embedded URLs: its name, or name and manifest hash when
+   * two embedded remotes share a name.
+   */
+  slug: string;
   /** Module Federation global name of the remote's container. */
   globalName: string;
   /** `mf-manifest.json` URL the build resolved. */
@@ -26,10 +31,27 @@ export interface DownloadedRemote {
 
 type Bundler = 'metro' | 'repack';
 
+/** A remote to embed: one the host declares, or one an embedded remote declares. */
+interface RemoteToEmbed {
+  name: string;
+  manifestUrl: string;
+  /** Name of the embedded remote that declares it; undefined for the host's own. */
+  via?: string;
+}
+
 const FETCH_TIMEOUT_MS = 60_000;
 
+/** One remote cannot be embedded. The host's own remotes turn it into ERR_EMBED_REMOTES. */
+class EmbedFailure extends Error {}
+
 function fail(detail: string): never {
-  throw new ZephyrError(ZeErrors.ERR_EMBED_REMOTES, { detail });
+  throw new EmbedFailure(detail);
+}
+
+function toBuildError(error: unknown): unknown {
+  return error instanceof EmbedFailure
+    ? new ZephyrError(ZeErrors.ERR_EMBED_REMOTES, { detail: error.message })
+    : error;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -51,14 +73,17 @@ function directoryOf(url: string): string {
 
 const EMBEDDED_FILE_PREFIX = 'zephyr-remote-';
 
-/** File name in the app binary root: Re.Pack and the native reader look files up by name. */
-function embeddedFileName(remoteName: string, relativePath: string): string {
-  const digest = createHash('sha256')
-    .update(`${remoteName}\0${relativePath}`)
-    .digest('hex')
-    .slice(0, 16);
+function digestOf(text: string, length = 16): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, length);
+}
+
+/**
+ * File name in the app binary root: Re.Pack and the native reader look files up by name.
+ * Keyed by manifest URL, so remotes that share a name at different levels stay apart.
+ */
+function embeddedFileName(manifestUrl: string, relativePath: string): string {
   const base = path.posix.basename(relativePath).replace(/[^A-Za-z0-9._-]/g, '_');
-  return `${EMBEDDED_FILE_PREFIX}${digest}-${base}`;
+  return `${EMBEDDED_FILE_PREFIX}${digestOf(`${manifestUrl}\0${relativePath}`)}-${base}`;
 }
 
 /** Whether a file in a build output directory is an embedded remote file. */
@@ -136,20 +161,59 @@ function manifestFiles(
   return [...new Set(files.map((file) => file.replace(/^(?:\.\/|\/)+/, '')))];
 }
 
-async function downloadRemote(
+/** `mf-manifest.json` URL of a remote entry; Re.Pack also accepts a container URL. */
+function manifestUrlOf(entry: string, bundler: Bundler): string | undefined {
+  if (/\.json(?:[?#]|$)/.test(entry)) return entry;
+  return bundler === 'repack' ? `${directoryOf(entry)}mf-manifest.json` : undefined;
+}
+
+function hostRemote(
   name: string,
   dependency: ZeResolvedDependency,
   bundler: Bundler
-): Promise<DownloadedRemote> {
-  let manifestUrl: string;
-  if (dependency.manifest_url) {
-    manifestUrl = stripRemoteNamePrefix(dependency.manifest_url);
-  } else if (bundler === 'repack') {
-    manifestUrl = `${directoryOf(stripRemoteNamePrefix(dependency.remote_entry_url))}mf-manifest.json`;
-  } else {
-    fail(`remote "${name}" has no mf-manifest.json URL`);
-  }
+): RemoteToEmbed {
+  const manifestUrl = dependency.manifest_url
+    ? stripRemoteNamePrefix(dependency.manifest_url)
+    : manifestUrlOf(stripRemoteNamePrefix(dependency.remote_entry_url), bundler);
+  if (!manifestUrl) fail(`remote "${name}" has no mf-manifest.json URL`);
+  return { name, manifestUrl };
+}
 
+/**
+ * The remotes an embedded remote declares, from the `remotes` its `mf-manifest.json`
+ * lists: the URLs its bundle requests at runtime. One listed without a manifest URL
+ * cannot be embedded.
+ */
+function declaredRemotes(
+  manifest: Record<string, unknown>,
+  bundler: Bundler
+): Array<{ name: string; manifestUrl: string | undefined }> {
+  // Rspack lists one entry per module the remote consumes, so a remote repeats.
+  const found = new Map<string, { name: string; manifestUrl: string | undefined }>();
+  for (const item of itemsOf(manifest['remotes'])) {
+    const container =
+      typeof item['federationContainerName'] === 'string'
+        ? item['federationContainerName']
+        : '';
+    const name = [item['alias'], container.split('@')[0]].find(
+      (value): value is string => typeof value === 'string' && value !== ''
+    );
+    if (name === undefined) continue;
+    // Metro lists the URL in `federationContainerName` (`name@url`), Rspack in `entry`.
+    const entry = [item['entry'], container]
+      .map((value) => (typeof value === 'string' ? stripRemoteNamePrefix(value) : ''))
+      .find((value) => /^https?:\/\//.test(value));
+    const manifestUrl = entry === undefined ? undefined : manifestUrlOf(entry, bundler);
+    found.set(`${name}\0${manifestUrl ?? ''}`, { name, manifestUrl });
+  }
+  return [...found.values()];
+}
+
+async function downloadRemote(
+  remote: RemoteToEmbed,
+  bundler: Bundler
+): Promise<{ downloaded: DownloadedRemote; manifest: Record<string, unknown> }> {
+  const { name, manifestUrl, via } = remote;
   const manifestBytes = await download(name, manifestUrl);
   let manifest: unknown;
   try {
@@ -195,7 +259,7 @@ async function downloadRemote(
   const files = await Promise.all(
     relativePaths.map(async (relativePath) => ({
       relativePath,
-      fileName: embeddedFileName(name, relativePath),
+      fileName: embeddedFileName(manifestUrl, relativePath),
       content: await download(name, `${base}${relativePath}`),
     }))
   );
@@ -209,51 +273,139 @@ async function downloadRemote(
   const bytes = files.reduce((total, file) => total + file.content.length, 0);
   logFn(
     'info',
-    `Embedded remote "${name}": ${files.length} files, ${Math.round(bytes / 1024)} KB`
+    `Embedded remote "${name}"${via === undefined ? '' : ` (a remote of "${via}")`}: ${files.length} files, ${Math.round(bytes / 1024)} KB`
   );
 
   return {
-    runtime: {
-      name,
-      globalName,
-      manifestUrl,
-      manifest,
-      files: Object.fromEntries(files.map((file) => [file.relativePath, file.fileName])),
+    manifest,
+    downloaded: {
+      runtime: {
+        name,
+        slug: name,
+        globalName,
+        manifestUrl,
+        manifest,
+        files: Object.fromEntries(
+          files.map((file) => [file.relativePath, file.fileName])
+        ),
+      },
+      files: files.map(({ fileName, content }) => ({ fileName, content })),
     },
-    files: files.map(({ fileName, content }) => ({ fileName, content })),
   };
 }
 
 /**
  * Downloads every declared remote, as the build resolved it, with the files its
- * `mf-manifest.json` lists. Fails with ERR_EMBED_REMOTES naming the remote when one
- * cannot be embedded.
+ * `mf-manifest.json` lists. With `depth` above 1 it also downloads the remotes those
+ * remotes declare, level by level. A remote reached twice (shared by two remotes, or in a
+ * cycle) is downloaded once.
+ *
+ * A remote the host declares fails the build with ERR_EMBED_REMOTES naming it. A deeper
+ * remote that cannot be embedded is skipped with a warning: the host's team may not
+ * control it.
  */
 export async function downloadEmbeddedRemotes(params: {
   declared: readonly string[];
   resolved: readonly ZeResolvedDependency[];
   exclude: readonly string[];
+  depth: number;
   bundler: Bundler;
 }): Promise<DownloadedRemote[]> {
-  const { declared, resolved, exclude, bundler } = params;
-  for (const name of exclude) {
-    if (!declared.includes(name)) {
-      logFn('warn', `embedRemotes.exclude: "${name}" is not a remote of this app`);
-    }
-  }
+  const { declared, resolved, exclude, depth, bundler } = params;
+  /** Names of the remotes declared at the levels walked. */
+  const declaredNames = new Set(declared);
+  /** Manifest URLs downloaded, or tried. */
+  const downloadedUrls = new Set<string>();
+  const embedded: DownloadedRemote[] = [];
 
-  const names = [...new Set(declared)].filter((name) => !exclude.includes(name));
-  return Promise.all(
-    names.map((name) => {
-      const dependency = resolved.find((candidate) => candidate.name === name);
-      if (!dependency) {
-        fail(
-          `remote "${name}" did not resolve to a Zephyr deployment; fix it or add it to embedRemotes.exclude`
+  const warnUnusedExcludes = (): void => {
+    for (const name of exclude) {
+      if (!declaredNames.has(name)) {
+        logFn(
+          'warn',
+          depth === 1
+            ? `embedRemotes.exclude: "${name}" is not a remote of this app`
+            : `embedRemotes.exclude: "${name}" is not a remote of this app or of the remotes it embeds`
         );
       }
-      return downloadRemote(name, dependency, bundler);
-    })
-  );
+    }
+  };
+  // With one level every name is known now, and a failed remote must not hide a typo.
+  if (depth === 1) warnUnusedExcludes();
+
+  let level: RemoteToEmbed[];
+  try {
+    level = [...declaredNames]
+      .filter((name) => !exclude.includes(name))
+      .map((name) => {
+        const dependency = resolved.find((candidate) => candidate.name === name);
+        if (!dependency) {
+          fail(
+            `remote "${name}" did not resolve to a Zephyr deployment; fix it or add it to embedRemotes.exclude`
+          );
+        }
+        return hostRemote(name, dependency, bundler);
+      });
+  } catch (error) {
+    throw toBuildError(error);
+  }
+
+  for (let current = 1; level.length > 0; current += 1) {
+    const pending = level.filter((remote) => {
+      if (downloadedUrls.has(remote.manifestUrl)) return false;
+      downloadedUrls.add(remote.manifestUrl);
+      return true;
+    });
+    const results = await Promise.all(
+      pending.map((remote) =>
+        downloadRemote(remote, bundler).catch((error: unknown) => {
+          if (remote.via === undefined || !(error instanceof EmbedFailure)) {
+            throw toBuildError(error);
+          }
+          logFn(
+            'warn',
+            `embedRemotes: "${remote.name}" (a remote of "${remote.via}") is not embedded: ${error.message}`
+          );
+          return undefined;
+        })
+      )
+    );
+
+    const next: RemoteToEmbed[] = [];
+    for (const result of results) {
+      if (result === undefined) continue;
+      embedded.push(result.downloaded);
+      if (current >= depth) continue;
+      const via = result.downloaded.runtime.name;
+      for (const child of declaredRemotes(result.manifest, bundler)) {
+        declaredNames.add(child.name);
+        if (exclude.includes(child.name)) continue;
+        if (child.manifestUrl === undefined) {
+          logFn(
+            'warn',
+            `embedRemotes: "${child.name}" (a remote of "${via}") is not embedded: "${via}"'s mf-manifest.json lists no mf-manifest.json URL for it`
+          );
+          continue;
+        }
+        next.push({ name: child.name, manifestUrl: child.manifestUrl, via });
+      }
+    }
+    level = next;
+  }
+
+  if (depth > 1) warnUnusedExcludes();
+
+  // Embedded URLs name the remote; two remotes sharing a name also get their manifest hash.
+  for (const { runtime } of embedded) {
+    if (
+      embedded.some(
+        (other) => other.runtime !== runtime && other.runtime.name === runtime.name
+      )
+    ) {
+      runtime.slug = `${runtime.name}~${digestOf(runtime.manifestUrl, 8)}`;
+    }
+  }
+  return embedded;
 }
 
 /**
@@ -284,20 +436,23 @@ export function writeEmbeddedRemoteFiles(
 
 /**
  * Writes the MF runtime plugin module that binds the embedded remotes' manifests and file
- * names to the embedded-remotes runtime plugin, and returns its absolute path.
+ * names to the embedded-remotes runtime plugin, and returns its absolute path. `depth` is
+ * the `embedRemotes.depth` the remotes were downloaded with.
  */
 export function writeEmbeddedRemotesRuntimePlugin(
   outDir: string,
   remotes: readonly DownloadedRemote[],
-  bundler: Bundler
+  bundler: Bundler,
+  depth: number
 ): string {
   // CJS build of src/runtime/embedded-remotes-plugin.ts (dist/lib → dist/runtime). An
   // absolute path, because under pnpm the app cannot resolve zephyr-native-internal.
   const runtimePath = path.join(__dirname, '..', 'runtime', 'embedded-remotes-plugin.js');
+  const nested = `nested: ${depth > 1}`;
   const options =
     bundler === 'metro'
-      ? "{ bundler: 'metro' }"
-      : "{ bundler: 'repack', getScriptManager: function () { return require('@callstack/repack/client').ScriptManager.shared; } }";
+      ? `{ bundler: 'metro', ${nested} }`
+      : `{ bundler: 'repack', ${nested}, getScriptManager: function () { return require('@callstack/repack/client').ScriptManager.shared; } }`;
   const source = `'use strict';\nvar createEmbeddedRemotesPlugin = require(${JSON.stringify(runtimePath)}).createEmbeddedRemotesPlugin;\nvar REMOTES = ${jsLiteral(remotes.map((remote) => remote.runtime))};\nmodule.exports = function zephyrEmbeddedRemotesPlugin() {\n  return createEmbeddedRemotesPlugin(REMOTES, ${options});\n};\n`;
   return writeGeneratedModule(outDir, 'embedded-remotes-plugin', source);
 }

@@ -127,15 +127,17 @@ async function _zephyr_configuration(
         declared: dependency_pairs.map((pair) => pair.name),
         resolved: resolved_dependency_pairs ?? [],
         exclude: embed.exclude,
+        depth: embed.depth,
         bundler: 'repack',
       });
     }
     const embeddedRemotesPlugin =
-      embeddedRemotes.length > 0
+      embed && embeddedRemotes.length > 0
         ? writeEmbeddedRemotesRuntimePlugin(
             path.join(config.context ?? process.cwd(), 'node_modules', '.zephyr-repack'),
             embeddedRemotes,
-            'repack'
+            'repack',
+            embed.depth
           )
         : undefined;
     const runtimeManifest =

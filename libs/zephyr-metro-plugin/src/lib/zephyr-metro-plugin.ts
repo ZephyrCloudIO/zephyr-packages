@@ -192,6 +192,7 @@ export class ZephyrMetroPlugin {
       declared: dependency_pairs.map((pair) => pair.name),
       resolved: resolved_dependency_pairs ?? [],
       exclude: embed.exclude,
+      depth: embed.depth,
       bundler: 'metro',
     });
     // Where the RN build packages files next to the bundle: the Xcode bundle phase copies
@@ -206,7 +207,8 @@ export class ZephyrMetroPlugin {
       const runtimePlugin = writeEmbeddedRemotesRuntimePlugin(
         path.join(context, 'node_modules', '.zephyr-metro'),
         downloaded,
-        'metro'
+        'metro',
+        embed.depth
       );
       this.#federationOverrides.runtimePlugins.push(
         runtimePlugin.split(path.sep).join('/')

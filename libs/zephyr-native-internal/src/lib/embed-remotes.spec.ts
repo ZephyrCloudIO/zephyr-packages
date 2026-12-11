@@ -155,6 +155,50 @@ describe('downloadEmbeddedRemotes with depth', () => {
     expect(manifestHits('analytics')).toBe(0);
   });
 
+  it('reads the remotes an Rspack manifest lists, one entry per consumed module', async () => {
+    const repackManifest = (name: string, remotes: unknown[]): Route => ({
+      body: JSON.stringify({
+        name,
+        metaData: {
+          publicPath: 'auto',
+          remoteEntry: { name: `${name}.container.js.bundle`, path: '' },
+        },
+        exposes: [],
+        shared: [],
+        remotes,
+      }),
+    });
+    const recs = {
+      federationContainerName: 'recs',
+      alias: 'recs',
+      entry: `${origin}/recs/recs.container.js.bundle`,
+    };
+    routes.set(
+      '/host/mf-manifest.json',
+      repackManifest('host', [
+        { ...recs, moduleName: 'Carousel' },
+        { ...recs, moduleName: 'Badge' },
+        // Declared by version, without a URL: it cannot be embedded.
+        { federationContainerName: 'legacy', alias: 'legacy', moduleName: 'Widget' },
+      ])
+    );
+    routes.set('/host/host.container.js.bundle', { body: 'host' });
+    routes.set('/recs/mf-manifest.json', repackManifest('recs', []));
+    routes.set('/recs/recs.container.js.bundle', { body: 'recs' });
+
+    const remotes = await downloadEmbeddedRemotes({
+      declared: ['host'],
+      resolved: [dependency('host')],
+      exclude: [],
+      depth: 2,
+      bundler: 'repack',
+    });
+
+    expect(remotes.map((remote) => remote.runtime.name)).toEqual(['host', 'recs']);
+    expect(remotes[1]?.runtime.manifestUrl).toBe(`${origin}/recs/mf-manifest.json`);
+    expect(manifestHits('recs')).toBe(1);
+  });
+
   it('keeps remotes that share a name at different levels apart', async () => {
     serveMetroRemote('cart', [['cart', 'legacy-cart']]);
     serveMetroRemote('cart', [], 'legacy-cart');
@@ -181,6 +225,7 @@ describe('downloadEmbeddedRemotes', () => {
       declared: ['cart'],
       resolved: [dependency('cart', '/cart/mf-manifest.json')],
       exclude: [],
+      depth: 1,
       bundler: 'metro',
     });
 
@@ -207,6 +252,7 @@ describe('downloadEmbeddedRemotes', () => {
       declared: ['cart'],
       resolved: [dependency('cart', '/cart/mf-manifest.json')],
       exclude: [],
+      depth: 1,
       bundler: 'metro',
     });
 
@@ -219,6 +265,7 @@ describe('downloadEmbeddedRemotes', () => {
         declared: ['cart'],
         resolved: [],
         exclude: [],
+        depth: 1,
         bundler: 'metro',
       })
     ).rejects.toThrow(/remote "cart" did not resolve/);
@@ -235,6 +282,7 @@ describe('downloadEmbeddedRemotes', () => {
         dependency('analytics', '/analytics/mf-manifest.json'),
       ],
       exclude: ['analytics'],
+      depth: 1,
       bundler: 'metro',
     });
 
@@ -261,6 +309,7 @@ describe('downloadEmbeddedRemotes', () => {
         declared: ['mini'],
         resolved: [dependency('mini')],
         exclude: [],
+        depth: 1,
         bundler: 'repack',
       })
     ).rejects.toThrow(/files "a\/chunk.bundle" and "b\/chunk.bundle" share a name/);

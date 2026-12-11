@@ -202,6 +202,14 @@ describe('zephyr config', () => {
         /embedRemotes.depth must be a positive integer/,
       ],
       [
+        'export default { embedRemotes: { depth: null } }',
+        /embedRemotes.depth must be a positive integer/,
+      ],
+      [
+        'export default { embedRemotes: { exclude: null } }',
+        /embedRemotes.exclude must be an array of non-empty strings/,
+      ],
+      [
         "export default { embedRemotes: { depth: '2' } }",
         /embedRemotes.depth must be a positive integer/,
       ],

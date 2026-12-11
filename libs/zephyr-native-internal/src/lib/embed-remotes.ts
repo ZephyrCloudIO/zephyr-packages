@@ -48,7 +48,7 @@ function fail(detail: string): never {
   throw new EmbedFailure(detail);
 }
 
-function buildError(error: unknown): unknown {
+function toBuildError(error: unknown): unknown {
   return error instanceof EmbedFailure
     ? new ZephyrError(ZeErrors.ERR_EMBED_REMOTES, { detail: error.message })
     : error;
@@ -73,8 +73,8 @@ function directoryOf(url: string): string {
 
 const EMBEDDED_FILE_PREFIX = 'zephyr-remote-';
 
-function digestOf(text: string): string {
-  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+function digestOf(text: string, length = 16): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, length);
 }
 
 /**
@@ -189,12 +189,14 @@ function declaredRemotes(
   bundler: Bundler
 ): RemoteToEmbed[] {
   const found: RemoteToEmbed[] = [];
+  const withoutUrl = new Set<string>();
+  // Rspack lists one entry per module the remote consumes, so a remote repeats.
   for (const item of itemsOf(manifest['remotes'])) {
     const container =
       typeof item['federationContainerName'] === 'string'
         ? item['federationContainerName']
         : '';
-    const name = [item['alias'], item['moduleName'], container.split('@')[0]].find(
+    const name = [item['alias'], container.split('@')[0]].find(
       (value): value is string => typeof value === 'string' && value !== ''
     );
     if (name === undefined) continue;
@@ -204,13 +206,16 @@ function declaredRemotes(
       .find((value) => /^https?:\/\//.test(value));
     const manifestUrl = entry === undefined ? undefined : manifestUrlOf(entry, bundler);
     if (manifestUrl === undefined) {
-      logFn(
-        'warn',
-        `embedRemotes: "${name}" (a remote of "${via}") is not embedded: "${via}"'s mf-manifest.json lists no mf-manifest.json URL for it`
-      );
-      continue;
+      withoutUrl.add(name);
+    } else if (!found.some((remote) => remote.manifestUrl === manifestUrl)) {
+      found.push({ name, manifestUrl, via });
     }
-    found.push({ name, manifestUrl, via });
+  }
+  for (const name of withoutUrl) {
+    logFn(
+      'warn',
+      `embedRemotes: "${name}" (a remote of "${via}") is not embedded: "${via}"'s mf-manifest.json lists no mf-manifest.json URL for it`
+    );
   }
   return found;
 }
@@ -314,17 +319,34 @@ export async function downloadEmbeddedRemotes(params: {
   declared: readonly string[];
   resolved: readonly ZeResolvedDependency[];
   exclude: readonly string[];
-  depth?: number;
+  depth: number;
   bundler: Bundler;
 }): Promise<DownloadedRemote[]> {
-  const { declared, resolved, exclude, depth = 1, bundler } = params;
-  const seen = new Set(declared);
-  const visited = new Set<string>();
+  const { declared, resolved, exclude, depth, bundler } = params;
+  /** Names of the remotes declared at the levels walked. */
+  const declaredNames = new Set(declared);
+  /** Manifest URLs downloaded, or tried. */
+  const downloadedUrls = new Set<string>();
   const embedded: DownloadedRemote[] = [];
+
+  const warnUnusedExcludes = (): void => {
+    for (const name of exclude) {
+      if (!declaredNames.has(name)) {
+        logFn(
+          'warn',
+          depth === 1
+            ? `embedRemotes.exclude: "${name}" is not a remote of this app`
+            : `embedRemotes.exclude: "${name}" is not a remote of this app or of the remotes it embeds`
+        );
+      }
+    }
+  };
+  // With one level every name is known now, and a failed remote must not hide a typo.
+  if (depth === 1) warnUnusedExcludes();
 
   let level: RemoteToEmbed[];
   try {
-    level = [...seen]
+    level = [...declaredNames]
       .filter((name) => !exclude.includes(name))
       .map((name) => {
         const dependency = resolved.find((candidate) => candidate.name === name);
@@ -336,20 +358,20 @@ export async function downloadEmbeddedRemotes(params: {
         return hostRemote(name, dependency, bundler);
       });
   } catch (error) {
-    throw buildError(error);
+    throw toBuildError(error);
   }
 
   for (let current = 1; level.length > 0; current += 1) {
     const pending = level.filter((remote) => {
-      if (visited.has(remote.manifestUrl)) return false;
-      visited.add(remote.manifestUrl);
+      if (downloadedUrls.has(remote.manifestUrl)) return false;
+      downloadedUrls.add(remote.manifestUrl);
       return true;
     });
     const results = await Promise.all(
       pending.map((remote) =>
         downloadRemote(remote, bundler).catch((error: unknown) => {
           if (remote.via === undefined || !(error instanceof EmbedFailure)) {
-            throw buildError(error);
+            throw toBuildError(error);
           }
           logFn(
             'warn',
@@ -370,23 +392,14 @@ export async function downloadEmbeddedRemotes(params: {
         result.downloaded.runtime.name,
         bundler
       )) {
-        seen.add(child.name);
+        declaredNames.add(child.name);
         if (!exclude.includes(child.name)) next.push(child);
       }
     }
     level = next;
   }
 
-  for (const name of exclude) {
-    if (!seen.has(name)) {
-      logFn(
-        'warn',
-        depth === 1
-          ? `embedRemotes.exclude: "${name}" is not a remote of this app`
-          : `embedRemotes.exclude: "${name}" is not a remote of this app or of the remotes it embeds`
-      );
-    }
-  }
+  if (depth > 1) warnUnusedExcludes();
 
   // Embedded URLs name the remote; two remotes sharing a name also get their manifest hash.
   for (const { runtime } of embedded) {
@@ -395,7 +408,7 @@ export async function downloadEmbeddedRemotes(params: {
         (other) => other.runtime !== runtime && other.runtime.name === runtime.name
       )
     ) {
-      runtime.slug = `${runtime.name}~${digestOf(runtime.manifestUrl).slice(0, 8)}`;
+      runtime.slug = `${runtime.name}~${digestOf(runtime.manifestUrl, 8)}`;
     }
   }
   return embedded;

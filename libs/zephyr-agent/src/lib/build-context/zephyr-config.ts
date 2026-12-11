@@ -51,9 +51,16 @@ export type ResolvedZephyrConfig = Readonly<
      * Parsed embedRemotes (typed for users as EmbedRemotesConfig in
      * zephyr-native-internal); present only when enabled.
      */
-    embedRemotes?: EmbeddedRemotesSettings;
+    embedRemotes?: ResolvedEmbedRemotes;
   }
 >;
+
+/** Parsed `embedRemotes`. */
+type ResolvedEmbedRemotes = Readonly<{
+  exclude: readonly string[];
+  /** Levels of remotes to embed: 1 is the host's own remotes, 2 adds theirs, and so on. */
+  depth: number;
+}>;
 
 const CONFIG_FILE_NAMES = [
   'zephyr.config.ts',
@@ -277,19 +284,12 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
   });
 }
 
-/** Parsed `embedRemotes`. */
-export type EmbeddedRemotesSettings = Readonly<{
-  exclude: readonly string[];
-  /** Levels of remotes to embed: 1 is the host's own remotes, 2 adds theirs, and so on. */
-  depth: number;
-}>;
-
 const EMBED_REMOTES_FIELDS = new Set(['exclude', 'depth']);
 
 function readEmbedRemotes(
   value: unknown,
   configPath: string
-): EmbeddedRemotesSettings | undefined {
+): ResolvedEmbedRemotes | undefined {
   if (value === undefined || value === false) {
     return undefined;
   }
@@ -313,12 +313,12 @@ function readEmbedRemotes(
     );
   }
 
-  const depth = value['depth'] ?? 1;
+  const depth = value['depth'] === undefined ? 1 : value['depth'];
   if (!Number.isInteger(depth) || (depth as number) < 1) {
     throwConfigError(configPath, 'embedRemotes.depth must be a positive integer');
   }
 
-  const exclude = value['exclude'] ?? [];
+  const exclude = value['exclude'] === undefined ? [] : value['exclude'];
   if (
     !Array.isArray(exclude) ||
     !exclude.every((name) => typeof name === 'string' && name.trim() !== '')

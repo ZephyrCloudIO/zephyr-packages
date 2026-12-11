@@ -77,7 +77,16 @@ jobs:
           pnpm ze-version-patch "0.0.0-canary.$NEXT_CANARY"
 
       - name: Publish package on NPM 📦
-        run: pnpm ze-publish --tag=canary
+        # Sigstore's transparency log (Rekor) can fail transiently while pnpm
+        # attests provenance. `pnpm -r publish` skips versions already on the
+        # registry, so a retry resumes where the failed attempt stopped.
+        run: |
+          for attempt in 1 2 3; do
+            pnpm ze-publish --tag=canary && exit 0
+            echo "::warning::Publish attempt $attempt failed"
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Post Summary
         continue-on-error: true
@@ -145,7 +154,14 @@ jobs:
           pnpm ze-version-patch "$NEXT_VERSION"
 
       - name: Publish package on NPM 📦
-        run: pnpm ze-publish --tag=next
+        # Retry transient provenance/registry failures; see publish-canary.
+        run: |
+          for attempt in 1 2 3; do
+            pnpm ze-publish --tag=next && exit 0
+            echo "::warning::Publish attempt $attempt failed"
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Post Summary
         continue-on-error: true
@@ -191,7 +207,14 @@ jobs:
         run: pnpm publint
 
       - name: Publish packages to latest tag
-        run: pnpm ze-publish --tag=latest
+        # Retry transient provenance/registry failures; see publish-canary.
+        run: |
+          for attempt in 1 2 3; do
+            pnpm ze-publish --tag=latest && exit 0
+            echo "::warning::Publish attempt $attempt failed"
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Post Summary
         continue-on-error: true

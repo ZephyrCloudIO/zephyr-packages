@@ -8,8 +8,8 @@ import {
 export interface ZephyrEnvTransformerOptions {
   /** Absolute path of the Babel transformer Metro was configured with. */
   originalTransformerPath: string;
-  /** Zephyr application UID that scopes runtime overrides. */
-  applicationUid: string;
+  /** Zephyr application UID that scopes runtime overrides; absent outside Zephyr builds. */
+  applicationUid?: string;
   /** Build-time `ZE_PUBLIC_*` values compiled in as fallbacks. */
   buildEnv: Record<string, string>;
   /** Folded into Metro's transform cache key so env or UID changes invalidate it. */

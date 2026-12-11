@@ -3,9 +3,12 @@
 // edge api
 export {
   assertZephyrBuildTarget,
+  assertZephyrBundlerBuildTarget,
   isZephyrBuildTarget,
   ZEPHYR_BUILD_TARGETS,
+  ZEPHYR_BUNDLER_BUILD_TARGETS,
   type ZephyrBuildTarget,
+  type ZephyrBundlerBuildTarget,
 } from './lib/build-target';
 export type {
   GatewayPublishRequest,
@@ -17,6 +20,14 @@ export type {
   PublishTargets,
   StageZeroPublishRequest,
 } from './lib/edge-api/publish-request';
+export type {
+  BuildStatsResponse,
+  DeniedEnvironment,
+  EnvironmentDeniedResponse,
+  IgnoredEnv,
+  PublishOutcome,
+  UploadDeniedEnvironment,
+} from './lib/edge-api/publish-outcome';
 export type { ZeEnvs, ZeUploadBuildStats } from './lib/edge-api/ze-envs-request';
 
 export type { ZephyrPluginOptions } from './lib/plugin-options/zephyr-webpack-plugin-options';
@@ -26,7 +37,12 @@ export type {
   ZephyrLegacyModuleFederationConfig,
 } from './lib/module-federation';
 export * as ZeUtils from './lib/promise';
-export type { Snapshot, SnapshotAsset, SnapshotMetadata } from './lib/snapshot';
+export type {
+  Snapshot,
+  SnapshotAsset,
+  SnapshotAssetStore,
+  SnapshotMetadata,
+} from './lib/snapshot';
 export { createApplicationUid } from './lib/utils/create-application-uid';
 export { createSnapshotId, flatCreateSnapshotId } from './lib/utils/create-snapshot-id';
 export { normalize_js_var_name as normalize_app_name } from './lib/utils/normalize-js-var-name';
@@ -50,6 +66,7 @@ export type {
   ZeUploadAssetsOptions,
 } from './lib/zephyr-edge-contract';
 export type {
+  ZephyrEmbeddedRemotes,
   ZephyrGlobalNamespace,
   ZephyrNativeCacheControls,
   ZephyrNativeCacheNamespace,

@@ -2,14 +2,16 @@ import {
   safe_json_parse,
   ZE_API_ENDPOINT_HOST,
   ZE_IS_PREVIEW,
+  ze_api_gateway,
   ZEPHYR_API_ENDPOINT,
 } from 'zephyr-edge-contract';
+import { environmentDeniedError } from '../deployment/deploy-denied';
 import { ZeErrors, ZephyrError } from '../errors';
 import { ze_log } from '../logging/debug';
 import { cleanTokens } from '../node-persist/token';
 import { redactString, redactUrl, safeStringifyForLogging } from '../security/redaction';
 import { fetchWithRetries } from './fetch-with-retries';
-import { createHttpResponseError } from './http-failure';
+import { createHttpResponseError, NOT_IMPLEMENTED_MESSAGE } from './http-failure';
 
 /** Http request wrapper that returns a tuple with the response data or an error. */
 export type HttpResponse<T> =
@@ -24,8 +26,21 @@ export interface HttpRequestOptions extends RequestInit {
    * header; omitting it falls back to invalidating all stored authentication.
    */
   credentialToken?: string;
-  /** Internal requests which are themselves refreshing credentials must not recurse. */
-  skipTokenCleanup?: boolean;
+  /**
+   * Whether a 401 from this endpoint proves the credential itself is dead.
+   *
+   * Only endpoints that authoritatively validate the credential may opt in, because
+   * invalidation deletes persisted authentication for every later request in the process.
+   * An endpoint can reject an otherwise-valid credential for its own reasons — it is not
+   * authorized for that route, the route is misconfigured, the route is unavailable on
+   * that deployment — and optional work such as log upload must never turn that into a
+   * failed deployment.
+   *
+   * Leaving this off is safe: `checkAuth` invalidates expired credentials by expiry
+   * before any request runs, and `/application-config` and `/user-info` — which every
+   * deployment reaches — invalidate revoked ones.
+   */
+  invalidateCredentialOn401?: boolean;
 }
 
 export type UrlString =
@@ -90,11 +105,17 @@ export async function makeHttpRequest<T = void>(
   data?: string | Buffer
 ): Promise<HttpResponse<T>> {
   const startTime = Date.now();
-  const { credentialToken, skipTokenCleanup = false, ...requestOptions } = options;
+  const {
+    credentialToken,
+    invalidateCredentialOn401 = false,
+    ...requestOptions
+  } = options;
 
   try {
+    // TODO(ZephyrCloudIO/zephyr-cloud-io#4595): propagate trace context (ST-16 OpenTelemetry).
     const response = await fetchWithRetries(url, {
       ...requestOptions,
+      // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): a typed body instead of a cast.
       body: data as BodyInit | null | undefined,
     });
 
@@ -105,7 +126,7 @@ export async function makeHttpRequest<T = void>(
         message: 'The request authentication is invalid or expired.',
       });
 
-      if (!skipTokenCleanup) {
+      if (invalidateCredentialOn401) {
         try {
           await cleanTokens(credentialToken);
         } catch (error) {
@@ -117,6 +138,14 @@ export async function makeHttpRequest<T = void>(
     }
 
     if (response.status === 403) {
+      // A permission profile refused the write: report the denied environments, not a
+      // generic access error (ZephyrCloudIO/zephyr-cloud-io#4005).
+      const denied = environmentDeniedError(safe_json_parse<unknown>(resText));
+      if (denied) {
+        throw denied;
+      }
+
+      // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): read the Problem Details of other 403s.
       throw new ZephyrError(ZeErrors.ERR_AUTH_FORBIDDEN_ERROR, {
         message: 'The authenticated account does not have access to this target.',
       });
@@ -126,11 +155,12 @@ export async function makeHttpRequest<T = void>(
 
     if (resText.trim() === 'Not Implemented') {
       throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
-        message: 'Not implemented yet. Please get in contact with our support.',
+        message: NOT_IMPLEMENTED_MESSAGE,
       });
     }
 
-    if (!url.pathname.includes('application/logs')) {
+    // Log upload is itself triggered by logging, so tracing it would recurse.
+    if (!url.pathname.endsWith(ze_api_gateway.logs)) {
       ze_log.http(message);
     }
 
@@ -149,6 +179,8 @@ export async function makeHttpRequest<T = void>(
       });
     }
 
+    // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): parse with the caller's parser, not a
+    // cast; wrap a thrown non-Error value.
     return [true, null, resData as T];
   } catch (error) {
     return [false, error as Error];

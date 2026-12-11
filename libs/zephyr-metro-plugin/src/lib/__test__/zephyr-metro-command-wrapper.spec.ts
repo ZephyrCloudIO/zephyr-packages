@@ -11,14 +11,18 @@ const { mockLogZephyrDisabled } = rs.hoisted(() => ({
 rs.mock('zephyr-agent', () => ({
   isZephyrDisabled: () => process.env['ZE_DISABLED'] === 'true',
   logZephyrDisabled: mockLogZephyrDisabled,
-  ZephyrError: rs.fn().mockImplementation((error, options) => {
-    const err = new Error(options?.message || error);
-    (err as any).code = error;
-    return err;
-  }),
+  ZephyrError: Object.assign(
+    rs.fn().mockImplementation((error, options) => {
+      const err = new Error(options?.message || error);
+      (err as any).code = error;
+      return err;
+    }),
+    { is: (error: unknown, code: string) => (error as any)?.code === code }
+  ),
   ZeErrors: {
     ERR_UNKNOWN: 'ERR_UNKNOWN',
     ERR_INVALID_MF_CONFIG: 'ERR_INVALID_MF_CONFIG',
+    ERR_EMBED_REMOTES: 'ERR_EMBED_REMOTES',
   },
   collectZEPublicVars: rs.fn().mockReturnValue({}),
   ze_log: { app: rs.fn() },
@@ -79,6 +83,8 @@ describe('zephyrCommandWrapper', () => {
 
   afterEach(() => {
     delete (global as any).__METRO_FEDERATION_CONFIG;
+    delete global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
+    delete global.__ZEPHYR_METRO_CONFIGURED_TARGET__;
   });
   it('applies Zephyr overrides to federation options MF rebuilds during bundling', async () => {
     const reloaded = { name: 'TestApp', remotes: {}, plugins: ['core'] };
@@ -256,6 +262,86 @@ describe('zephyrCommandWrapper', () => {
     });
   });
 
+  describe('platform handoff to withZephyr', () => {
+    it('publishes the platform while the Metro config loads and bundles, then clears it', async () => {
+      const seen: unknown[] = [];
+      mockLoadMetroConfig.mockImplementationOnce(async () => {
+        seen.push(global.__ZEPHYR_METRO_BUNDLE_COMMAND__?.platform);
+        return {};
+      });
+      mockBundleFederatedRemote.mockImplementationOnce(async () => {
+        // MF's bundle command loads the config again.
+        seen.push(global.__ZEPHYR_METRO_BUNDLE_COMMAND__?.platform);
+        return { success: true };
+      });
+      const wrapper = await zephyrCommandWrapper(
+        mockBundleFederatedRemote,
+        mockLoadMetroConfig,
+        mockUpdateManifest
+      );
+
+      await wrapper(...createMockArgs({ platform: 'android' }));
+
+      expect(seen).toEqual(['android', 'android']);
+      expect(global.__ZEPHYR_METRO_BUNDLE_COMMAND__).toBeUndefined();
+    });
+
+    it('restores the outer value when the command fails', async () => {
+      const outer = { platform: 'android' as const };
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__ = outer;
+      mockLoadMetroConfig.mockRejectedValueOnce(new Error('config failed'));
+      const wrapper = await zephyrCommandWrapper(
+        mockBundleFederatedRemote,
+        mockLoadMetroConfig,
+        mockUpdateManifest
+      );
+
+      await expect(wrapper(...createMockArgs({ platform: 'ios' }))).rejects.toThrow(
+        'config failed'
+      );
+      expect(global.__ZEPHYR_METRO_BUNDLE_COMMAND__).toBe(outer);
+    });
+
+    it('bundles with a config withZephyr configured for the same platform', async () => {
+      mockLoadMetroConfig.mockImplementationOnce(async () => {
+        global.__ZEPHYR_METRO_CONFIGURED_TARGET__ = 'ios';
+        return {};
+      });
+      const wrapper = await zephyrCommandWrapper(
+        mockBundleFederatedRemote,
+        mockLoadMetroConfig,
+        mockUpdateManifest
+      );
+
+      await wrapper(...createMockArgs({ platform: 'ios' }));
+
+      expect(mockBeforeBuild).toHaveBeenCalledTimes(1);
+      expect(mockAfterBuild).toHaveBeenCalledTimes(1);
+    });
+
+    for (const [cached, expected] of [
+      [null, 'ran before this Zephyr bundle command started'],
+      ['ios', 'configured Metro for "ios"'],
+    ] as const) {
+      it(`rejects a cached config withZephyr evaluated ${cached ? 'for another platform' : 'before the command'}`, async () => {
+        const { ZephyrMetroPlugin } = require('../zephyr-metro-plugin');
+        // An object- or promise-exported config Node had already evaluated.
+        global.__ZEPHYR_METRO_CONFIGURED_TARGET__ = cached;
+        const wrapper = await zephyrCommandWrapper(
+          mockBundleFederatedRemote,
+          mockLoadMetroConfig,
+          mockUpdateManifest
+        );
+
+        await expect(wrapper(...createMockArgs({ platform: 'android' }))).rejects.toThrow(
+          expected
+        );
+        expect(ZephyrMetroPlugin).not.toHaveBeenCalled();
+        expect(mockBundleFederatedRemote).not.toHaveBeenCalled();
+      });
+    }
+  });
+
   describe('mode handling', () => {
     for (const [dev, expectedMode] of [
       [true, 'development'],
@@ -356,6 +442,21 @@ describe('zephyrCommandWrapper', () => {
       );
 
       await expect(wrapper(...createMockArgs())).rejects.toThrow();
+    });
+
+    it('keeps the embedRemotes error code that names the remote', async () => {
+      const embedError = Object.assign(new Error('remote "cart" did not resolve'), {
+        code: 'ERR_EMBED_REMOTES',
+      });
+      mockBeforeBuild.mockRejectedValue(embedError);
+
+      const wrapper = await zephyrCommandWrapper(
+        mockBundleFederatedRemote,
+        mockLoadMetroConfig,
+        mockUpdateManifest
+      );
+
+      await expect(wrapper(...createMockArgs())).rejects.toBe(embedError);
     });
 
     it('should throw ZephyrError when afterBuild fails', async () => {

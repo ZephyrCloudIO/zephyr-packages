@@ -1,6 +1,7 @@
 import { CacheManager } from './CacheManager';
 import { CacheEvents } from './events';
 import NativeMFECache from './NativeMFECache';
+import type { BundleLoadEvent } from './events/types';
 import type {
   BundleMetadata,
   CacheStatusListener,
@@ -9,14 +10,21 @@ import type {
   CheckForUpdatesResult,
   MFECacheConfig,
   UpdatePolicy,
+  ZephyrVersionInfo,
 } from './types';
 import { ensureZephyrNativeCacheRefs } from './zephyr-global';
 import { getBundleCacheKey } from './cache-key';
+import { COLD_LOAD_VERSION_INFO_TIMEOUT_MS } from './version-info';
 
 const LOG_PREFIX = '[MFE-Cache]';
 
 interface ManifestSource {
   extractHashes: (manifest: any, manifestUrl: string) => Map<string, string>;
+  // Hashes of the last bundle manifest read (bundle URL → hash) and the
+  // zephyr-manifest.json ETag they were read under; reused while that ETag holds.
+  validated?: { etag: string; hashes: Map<string, string> };
+  // The remote's zephyr-manifest.json answered without an ETag: stop asking.
+  noValidator?: true;
 }
 
 export class BundleCacheLayer {
@@ -37,6 +45,11 @@ export class BundleCacheLayer {
     string,
     Promise<{ status: 'cache-hit' | 'downloaded' | 'skipped' }>
   >();
+
+  // Bundles evaluated in this JS session: canonical bundle URL → hash. Only these can be
+  // "updated"; prefetching a never-loaded bundle is not an update. `undefined` marks a
+  // bundle evaluated through the network fallback, whose hash is not known yet.
+  private loadedHashes = new Map<string, string | undefined>();
 
   // Polling state
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -81,9 +94,12 @@ export class BundleCacheLayer {
     manifestUrl: string,
     extractHashes: (manifest: any, manifestUrl: string) => Map<string, string>
   ): void {
-    this.manifestSources.set(manifestUrl, {
-      extractHashes,
-    });
+    const existing = this.manifestSources.get(manifestUrl);
+    if (existing) {
+      existing.extractHashes = extractHashes;
+      return;
+    }
+    this.manifestSources.set(manifestUrl, { extractHashes });
   }
 
   // --- Core loading ---
@@ -135,6 +151,7 @@ export class BundleCacheLayer {
         bundleUrl,
         this.inferRemoteName(bundleUrl),
         'skipped',
+        undefined,
         undefined
       );
       return { status: 'skipped' };
@@ -144,9 +161,39 @@ export class BundleCacheLayer {
         bundleUrl,
         this.inferRemoteName(bundleUrl),
         'skipped',
+        undefined,
         undefined
       );
       return { status: 'skipped' };
+    }
+  }
+
+  /**
+   * Reports a bundle loaded from the copy embedded in the app (`embedRemotes`), keyed
+   * like the other statuses by the bundle URL path.
+   */
+  recordEmbeddedLoad(bundleUrl: string): void {
+    this.recordBundleLoad(
+      bundleUrl,
+      this.inferRemoteName(bundleUrl),
+      'embedded',
+      undefined,
+      undefined
+    );
+  }
+
+  /** True when every bundle is cached at its hash. No bundles is not a cached version. */
+  async hasCachedBundles(hashes: ReadonlyMap<string, string>): Promise<boolean> {
+    if (!NativeMFECache || hashes.size === 0) return false;
+    try {
+      await this.ensureInitialized();
+      for (const [bundleUrl, hash] of hashes) {
+        const cached = await this.cacheManager!.getCachedBundle(bundleUrl);
+        if (cached?.metadata.bundleHash !== hash) return false;
+      }
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -181,50 +228,9 @@ export class BundleCacheLayer {
 
       for (const [manifestUrl, source] of this.manifestSources) {
         try {
-          const controller = new AbortController();
-          const timeout = setTimeout(
-            () => controller.abort(),
-            BundleCacheLayer.MANIFEST_FETCH_TIMEOUT_MS
-          );
-          let resp: Response;
-          try {
-            resp = await fetch(manifestUrl, { signal: controller.signal });
-          } finally {
-            clearTimeout(timeout);
-          }
-          if (!resp.ok) {
-            console.warn(
-              `${LOG_PREFIX} manifest fetch failed: ${manifestUrl} → HTTP ${resp.status}`
-            );
-            continue;
-          }
-          const manifest = await resp.json();
-
-          // Extract all bundle URLs (container + exposed + shared) from manifest
-          const newHashes = source.extractHashes(manifest, manifestUrl);
-
-          for (const [bundleUrl, newHash] of newHashes) {
-            checked++;
-
-            // Update hash map so subsequent loadBundle() calls use the latest hash.
-            // loadBundle() uses the same canonical content-sensitive key.
-            this.bundleHashMap[getBundleCacheKey(bundleUrl)] = newHash;
-
-            const remoteName = this.inferRemoteName(bundleUrl);
-            const didUpdate = await this.cacheManager!.preDownloadBundle(
-              bundleUrl,
-              newHash
-            );
-            if (didUpdate) {
-              updated++;
-              this.events.emitUpdateAvailable(bundleUrl, remoteName, undefined, newHash);
-              if (!this.status.pendingUpdates.includes(remoteName)) {
-                this.status.pendingUpdates = [...this.status.pendingUpdates, remoteName];
-                this.notifyStatusChange();
-              }
-              this.events.emitUpdateDownloaded(bundleUrl, remoteName, newHash);
-            }
-          }
+          const result = await this.checkManifestSource(manifestUrl, source);
+          checked += result.checked;
+          updated += result.updated;
         } catch (manifestError) {
           console.warn(`${LOG_PREFIX} manifest error for ${manifestUrl}`, manifestError);
           // Non-critical: network error for this manifest, continue with others
@@ -250,6 +256,154 @@ export class BundleCacheLayer {
     }
 
     return { updated, checked, applied };
+  }
+
+  /**
+   * Check one remote: pre-download the bundles missing from the cache and report those
+   * that replace a loaded bundle.
+   *
+   * The remote's zephyr-manifest.json is revalidated with `If-None-Match` first. While
+   * its ETag is unchanged the hashes of the last bundle manifest read still hold, so the
+   * bundle manifest is not fetched again. Without a validator it is read on every check.
+   */
+  private async checkManifestSource(
+    manifestUrl: string,
+    source: ManifestSource
+  ): Promise<{ checked: number; updated: number }> {
+    const etag = await this.fetchValidator(manifestUrl, source);
+    const validated =
+      etag !== undefined && source.validated?.etag === etag
+        ? source.validated
+        : undefined;
+    const fetched = validated
+      ? undefined
+      : await this.fetchBundleManifest(manifestUrl, source);
+    const newHashes = validated?.hashes ?? fetched?.hashes;
+    if (!newHashes) return { checked: 0, updated: 0 };
+
+    let checked = 0;
+    let updated = 0;
+    for (const [bundleUrl, newHash] of newHashes) {
+      checked++;
+
+      // Update hash map so subsequent loadBundle() calls use the latest hash.
+      // loadBundle() uses the same canonical content-sensitive key.
+      const key = getBundleCacheKey(bundleUrl);
+      this.bundleHashMap[key] = newHash;
+
+      // A fallback-loaded bundle takes the first manifest hash seen as its
+      // baseline, so only later changes count as updates.
+      if (this.loadedHashes.has(key) && this.loadedHashes.get(key) === undefined) {
+        this.loadedHashes.set(key, newHash);
+      }
+
+      const remoteName = this.inferRemoteName(bundleUrl);
+      const didDownload = await this.cacheManager!.preDownloadBundle(bundleUrl, newHash);
+      if (!didDownload) continue;
+
+      const loadedHash = this.loadedHashes.get(key);
+      if (loadedHash === undefined || loadedHash === newHash) {
+        console.info(`${LOG_PREFIX} prefetched bundle: ${bundleUrl}`);
+        continue;
+      }
+
+      updated++;
+      console.info(`${LOG_PREFIX} update available: ${bundleUrl}`);
+      this.events.emitUpdateAvailable(bundleUrl, remoteName, loadedHash, newHash);
+      if (!this.status.pendingUpdates.includes(remoteName)) {
+        this.status.pendingUpdates = [...this.status.pendingUpdates, remoteName];
+        this.notifyStatusChange();
+      }
+      this.events.emitUpdateDownloaded(bundleUrl, remoteName, newHash);
+    }
+
+    if (fetched) {
+      // Its bundles are cached now: with embedRemotes, a launch without network uses
+      // them instead of the copy embedded in the app.
+      globalThis.__ZEPHYR__?.runtime?.embeddedRemotes?.persistManifest?.(
+        manifestUrl,
+        fetched.manifest
+      );
+
+      // Bundles whose bytes didn't change may now belong to a newer version.
+      this.applyRefreshedVersions(
+        await this.cacheManager!.refreshVersions(
+          manifestUrl,
+          newHashes,
+          source.extractHashes
+        )
+      );
+      source.validated = etag === undefined ? undefined : { etag, hashes: newHashes };
+    }
+
+    return { checked, updated };
+  }
+
+  /**
+   * Current ETag of the remote's zephyr-manifest.json, or undefined when it can't serve
+   * as a validator. A missing file or a response without an ETag settles that for the
+   * session; a request that fails or answers with another error is tried again on the
+   * next check.
+   */
+  private async fetchValidator(
+    manifestUrl: string,
+    source: ManifestSource
+  ): Promise<string | undefined> {
+    if (source.noValidator) return undefined;
+
+    const known = source.validated?.etag;
+    let resp: Response;
+    try {
+      resp = await this.fetchManifest(
+        // Published next to the bundle manifest. Rewritten by hand: React Native's URL
+        // polyfill doesn't implement the setters.
+        manifestUrl.replace(/\/[^/?#]*(?:[?#].*)?$/, '/zephyr-manifest.json'),
+        known ? { 'If-None-Match': known } : undefined
+      );
+    } catch {
+      return undefined;
+    }
+    if (resp.status === 304) return known;
+    if (!resp.ok && resp.status !== 404) return undefined;
+
+    const etag = (resp.ok && resp.headers.get('ETag')) || undefined;
+    if (!etag) source.noValidator = true;
+    return etag;
+  }
+
+  /**
+   * Read a remote's bundle manifest, with the hash of each bundle URL (container +
+   * exposed + shared). Undefined when the manifest could not be fetched.
+   */
+  private async fetchBundleManifest(
+    manifestUrl: string,
+    source: ManifestSource
+  ): Promise<{ manifest: unknown; hashes: Map<string, string> } | undefined> {
+    const resp = await this.fetchManifest(manifestUrl);
+    if (!resp.ok) {
+      console.warn(
+        `${LOG_PREFIX} manifest fetch failed: ${manifestUrl} → HTTP ${resp.status}`
+      );
+      return undefined;
+    }
+    const manifest: unknown = await resp.json();
+    return { manifest, hashes: source.extractHashes(manifest, manifestUrl) };
+  }
+
+  private async fetchManifest(
+    url: string,
+    headers?: Record<string, string>
+  ): Promise<Response> {
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      BundleCacheLayer.MANIFEST_FETCH_TIMEOUT_MS
+    );
+    try {
+      return await fetch(url, { headers, signal: controller.signal });
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   startPolling(intervalMs?: number): void {
@@ -337,16 +491,25 @@ export class BundleCacheLayer {
   private recordBundleLoad(
     bundleUrl: string,
     remoteName: string,
-    status: 'cache-hit' | 'downloaded' | 'skipped',
-    hash: string | undefined
+    status: BundleLoadEvent['status'],
+    hash: string | undefined,
+    version: ZephyrVersionInfo | undefined
   ): void {
     this.status.remotes[remoteName] = {
       remoteName,
       bundleUrl,
       status,
       hash,
+      version,
       loadedAt: Date.now(),
     };
+    // 'skipped' bundles are still evaluated, through the network fallback in register.ts,
+    // and 'embedded' ones from the copy in the app; neither hash is known yet.
+    if (status === 'skipped' || status === 'embedded') {
+      this.loadedHashes.set(getBundleCacheKey(bundleUrl), undefined);
+    } else if (hash) {
+      this.loadedHashes.set(getBundleCacheKey(bundleUrl), hash);
+    }
     if (status === 'cache-hit' || status === 'downloaded') {
       this.status.pendingUpdates = this.status.pendingUpdates.filter(
         (name) => name !== remoteName
@@ -354,6 +517,26 @@ export class BundleCacheLayer {
     }
     this.notifyStatusChange();
     this.events.emitBundleLoad(bundleUrl, remoteName, status, hash);
+  }
+
+  /**
+   * Relabeled bundles run the same bytes as before, so loaded entries with those bytes
+   * take the new version right away.
+   */
+  private applyRefreshedVersions(relabeled: BundleMetadata[]): void {
+    let changed = false;
+    for (const meta of relabeled) {
+      for (const entry of Object.values(this.status.remotes)) {
+        if (
+          entry.hash === meta.bundleHash &&
+          getBundleCacheKey(entry.bundleUrl) === meta.bundleUrl
+        ) {
+          entry.version = meta.version;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.notifyStatusChange();
   }
 
   private applyDownloadedUpdates(): boolean {
@@ -387,7 +570,8 @@ export class BundleCacheLayer {
         bundleUrl,
         this.inferRemoteName(bundleUrl),
         'cache-hit',
-        expectedHash
+        expectedHash,
+        cached.metadata.version
       );
       return { status: 'cache-hit' };
     }
@@ -399,24 +583,31 @@ export class BundleCacheLayer {
       bundleUrl,
       expectedHash
     );
-    const { sha256 } = await NativeMFECache!.downloadFile(bundleUrl, destPath);
+    const downloaded = await this.cacheManager!.downloadVerifiedBundle(
+      bundleUrl,
+      destPath,
+      expectedHash,
+      COLD_LOAD_VERSION_INFO_TIMEOUT_MS
+    );
 
-    if (sha256 !== expectedHash) {
-      try {
-        await NativeMFECache!.deleteFile(destPath);
-      } catch {
-        /* ok */
-      }
-      this.recordBundleLoad(bundleUrl, remoteName, 'skipped', undefined);
+    if (!downloaded) {
+      this.recordBundleLoad(bundleUrl, remoteName, 'skipped', undefined, undefined);
       return { status: 'skipped' };
     }
 
     await this.cacheManager!.saveBundleToCache(remoteName, destPath, {
       bundleUrl,
-      bundleHash: sha256,
+      bundleHash: expectedHash,
+      version: downloaded.version,
     });
     await this.evalFromFile(destPath);
-    this.recordBundleLoad(bundleUrl, remoteName, 'downloaded', sha256);
+    this.recordBundleLoad(
+      bundleUrl,
+      remoteName,
+      'downloaded',
+      expectedHash,
+      downloaded.version
+    );
     return { status: 'downloaded' };
   }
 

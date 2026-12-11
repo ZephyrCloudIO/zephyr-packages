@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.10.0 (2026-12-07)
+
+## What's Changed
+* fix(agent): open the browser directly when the login prompt cannot be seen by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/760
+* feat(zephyr-native-cache): record the Zephyr version of each cached bundle by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/759
+* fix(zephyr-native-cache): don't report prefetched never-loaded bundles as updates by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/777
+* ci(publish): name runs by release tag or canary branch by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/798
+* feat(agent): fail the build when an upload's deploy is denied by @SvetlanaMuravlova in https://github.com/ZephyrCloudIO/zephyr-packages/pull/783
+* chore(deps): update dependency @rslib/core to v1.1.0 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/786
+* chore(deps): update dependency @module-federation/metro to v2.9.4 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/799
+* chore(deps): update dependency @module-federation/rsbuild-plugin to v2.9.4 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/800
+* chore(deps): update dependency @module-federation/runtime to v2.9.4 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/758
+* chore(deps): update dependency @module-federation/runtime-core to v2.9.4 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/772
+* chore(deps): update dependency chalk to v6.0.1 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/801
+* chore(deps): update dependency chalk-template to v1.1.3 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/802
+* chore(deps): update dependency glob to v14.0.6 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/804
+* chore(deps): update dependency @modern-js/runtime-utils>react-router to v7.18.5 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/803
+* chore(deps): update dependency engine.io@>=6.6.0 <6.6.10 to v6.6.12 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/805
+* chore(deps): update dependency tar@<=7.5.20 to v8 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/808
+* chore(deps): update dependency fast-xml-parser@>=5.9.3 <5.10.1 to v5.12.1 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/809
+* chore(deps): update dependency node-forge@<1.4.1 to v1.4.4 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/810
+* chore(deps): update dependency tar@<=7.5.20 to v8.0.2 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/811
+* feat(agent): store large Akamai assets in Object Storage by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/779
+* chore(deps): update dependency dompurify@<3.4.17 to v3.4.18 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/812
+* chore(deps): update dependency engine.io@>=6.6.0 <6.6.10 to v6.6.13 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/813
+* chore(deps): update dependency dompurify@<3.4.17 to v3.5.0 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/814
+* chore(deps): update dependency @module-federation/metro to v2.9.6 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/815
+* chore(deps): update dependency @module-federation/rsbuild-plugin to v2.9.6 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/816
+
+
+**Full Changelog**: https://github.com/ZephyrCloudIO/zephyr-packages/compare/v1.9.0...v1.10.0
+
+## 1.9.0 (2026-11-24)
+
+## What's Changed
+* chore(deps): update dependency fast-xml-parser@>=5.9.3 <5.10.1 to v5.12.0 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/764
+* chore(deps): update dependency hono to v4.13.16 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/769
+* chore(deps): update dependency @nuxt/schema to v4.6.4 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/770
+* chore(deps): update dependency nuxt to v4.6.4 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/773
+* chore(deps): update dependency nuxt@>=4.0.0 <4.5.1 to v4.6.4 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/774
+* fix: report an unreachable Zephyr honestly (redaction, ZE50001, /resolve timeout, ZE_FAIL_BUILD, CLI) by @Nsttt in https://github.com/ZephyrCloudIO/zephyr-packages/pull/776
+* chore(deps): update dependency @nuxt/kit to v4.6.4 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/784
+* chore(deps): update dependency @rsbuild/plugin-react to v2.1.1 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/785
+* chore(deps): update dependency @rspack/plugin-react-refresh to v2.0.3 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/787
+* chore(deps): update dependency @tanstack/react-devtools to v0.10.15 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/788
+* chore(deps): update dependency @vitejs/plugin-rsc to v0.5.39 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/789
+* feat: structured remote plugin logs and request identity by @Nsttt in https://github.com/ZephyrCloudIO/zephyr-packages/pull/781
+* feat(edge-contract): add the worker build target by @valorkin in https://github.com/ZephyrCloudIO/zephyr-packages/pull/790
+* fix(agent): identify the CLI or plugin when requesting the login link by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/762
+* fix(deps): patch zod, node-forge and brace-expansion advisories by @Nsttt in https://github.com/ZephyrCloudIO/zephyr-packages/pull/792
+
+
+**Full Changelog**: https://github.com/ZephyrCloudIO/zephyr-packages/compare/v1.8.0...v1.9.0
+
 ## 1.8.0 (2026-11-11)
 
 ## What's Changed

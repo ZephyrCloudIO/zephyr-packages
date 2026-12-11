@@ -6,7 +6,7 @@ import type {
 import type { XPackBuildCoordinator } from 'zephyr-xpack-internal';
 
 export interface ZephyrRspackPluginOptions {
-  /** Zephyr build target, including the `tap-app` mini-app artifact family. */
+  /** Zephyr build target: `web`, `ios` or `android`. */
   target?: ZephyrBundlerBuildTarget;
   /** Wait for HTML processing before deployment when the framework emits HTML late. */
   wait_for_index_html?: boolean;

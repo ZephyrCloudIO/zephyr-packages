@@ -6,7 +6,6 @@ import { isJsonDeploy, parseArgs } from './cli';
 import { deployCommand } from './commands/deploy';
 import { doctorCommand } from './commands/doctor';
 import { runCommand } from './commands/run';
-import { watchCommand } from './commands/watch';
 import { createFailureDocument } from './lib/failure-document';
 import { reserveStdout } from './lib/stdout';
 
@@ -32,34 +31,22 @@ async function main(): Promise<void> {
         cwd: workingDir,
       });
       process.exitCode = exitCode;
-    } else if (options.command === 'deploy' || options.command === 'watch') {
+    } else if (options.command === 'deploy') {
       if (!options.directory) {
         throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
           message: 'Directory is required for deploy command',
         });
       }
 
-      if (options.command === 'deploy') {
-        const result = await deployCommand({
-          directory: options.directory,
-          target: options.target,
-          verbose: options.verbose,
-          ssr: options.ssr,
-          metadataPath: options.metadataPath,
-          cwd: workingDir,
-        });
-        await writeJson?.(`${JSON.stringify(result)}\n`);
-      } else {
-        await watchCommand({
-          directory: options.directory,
-          target: options.target,
-          verbose: options.verbose,
-          ssr: options.ssr,
-          debounceMs: options.debounceMs,
-          metadataPath: options.metadataPath,
-          cwd: workingDir,
-        });
-      }
+      const result = await deployCommand({
+        directory: options.directory,
+        target: options.target,
+        verbose: options.verbose,
+        ssr: options.ssr,
+        metadataPath: options.metadataPath,
+        cwd: workingDir,
+      });
+      await writeJson?.(`${JSON.stringify(result)}\n`);
     } else if (options.command === 'run') {
       if (!options.commandLine) {
         throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {

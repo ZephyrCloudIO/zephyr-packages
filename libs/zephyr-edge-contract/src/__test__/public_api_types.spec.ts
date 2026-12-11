@@ -222,7 +222,7 @@ describe('type exports', () => {
   });
 
   test('should export the bundler build-target API', () => {
-    const target: ZephyrBundlerBuildTarget = 'tap-app';
+    const target: ZephyrBundlerBuildTarget = 'android';
     expect(ZEPHYR_BUNDLER_BUILD_TARGETS).toContain(target);
     expect(isZephyrBuildTarget('worker')).toBe(true);
     expect(() => assertZephyrBundlerBuildTarget('worker', 'x')).toThrow('ze-cli');

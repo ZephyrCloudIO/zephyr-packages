@@ -85,17 +85,17 @@ describe('libs/zephyr-agent/src/zephyr-engine/resolve_remote_dependency.ts', () 
     expect(fetchMock.mock.calls[0][3]).toBe(RESOLVE_REMOTE_DEPENDENCY_DEADLINE_MS);
   });
 
-  it('sends tap-app as the dependency build target', async () => {
+  it('sends the native platform as the dependency build target', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { value: mock_api_response }));
 
     await resolve_remote_dependency({
       application_uid,
       version,
-      platform: 'tap-app',
+      platform: 'android',
       build_context: 'local',
     });
 
-    expect(requestedUrl().searchParams.get('build_target')).toBe('tap-app');
+    expect(requestedUrl().searchParams.get('build_target')).toBe('android');
     expect(requestedUrl().searchParams.get('build_context')).toBe('local');
   });
 
@@ -164,18 +164,23 @@ describe('libs/zephyr-agent/src/zephyr-engine/resolve_remote_dependency.ts', () 
     expect(getResolveFailureCode(new Error('NOT_FOUND_LABEL'))).toBeUndefined();
   });
 
-  it('rejects an unsupported target before making a dependency request', async () => {
-    await expect(
-      resolve_remote_dependency({
-        application_uid,
-        version,
-        platform: 'desktop' as never,
-        build_context: 'local',
-      })
-    ).rejects.toThrow('resolve_remote_dependency({ platform }) must be one of');
+  it.each(['desktop', 'tap-app'])(
+    'rejects the unsupported %s target before making a dependency request',
+    async (platform) => {
+      await expect(
+        resolve_remote_dependency({
+          application_uid,
+          version,
+          platform: platform as never,
+          build_context: 'local',
+        })
+      ).rejects.toThrow(
+        `resolve_remote_dependency({ platform }) must be one of web, ios, android, worker; received "${platform}".`
+      );
 
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
 
   it('keeps a 404 as a remote resolution error, not an outage', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(404, { message: 'Not found' }));

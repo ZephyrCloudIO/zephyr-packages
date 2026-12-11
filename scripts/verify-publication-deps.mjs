@@ -184,7 +184,7 @@ for (const directory of ['libs', 'examples', 'e2e']) {
 if (invalidZephyrRegistryPins.length > 0) {
   throw new Error(
     [
-      `Zephyr miniapp publication dependencies must use exact ${ZEPHYR_CANARY}:`,
+      `Zephyr publication dependencies must use exact ${ZEPHYR_CANARY}:`,
       ...invalidZephyrRegistryPins.map(
         ({ manifest, section, name, version }) =>
           `- ${manifest} ${section}.${name}=${JSON.stringify(version)}`
@@ -200,7 +200,7 @@ const registryZephyrDependencies = zephyrDependencies.length - workspaceZephyrDe
 
 console.log(
   [
-    'Miniapp Wave 1 dependency policy verified.',
+    'Publication dependency policy verified.',
     `- Executable Rsbuild/Rspack ESM remote fixtures: ${executableConfigs.length}`,
     `- Module Federation ESM manifest fix: ${executableConfigs.length === 0 ? `consumer-owned (${MF_STABLE_VERSION})` : `exact ${MF_STABLE_VERSION}`}`,
     `- Module Federation maturity exclusions: ${MF_RELEASE_AGE_EXCLUSIONS.size}`,

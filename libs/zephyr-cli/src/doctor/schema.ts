@@ -38,9 +38,7 @@ export const DoctorFindingCode = {
   ExposeKeyInvalid: 'ZD0410',
   RemotesMustBeObject: 'ZD0411',
   RemoteDependencyAliasMismatch: 'ZD0412',
-  WebWatchUsesTapCommand: 'ZD0501',
-  TapWatchTargetMissing: 'ZD0502',
-  TapWatchMetadataMissing: 'ZD0503',
+  ZeCliWatchUnsupported: 'ZD0501',
   DtsDiagnosticFailure: 'ZD0601',
   // Online checks (`doctor --online`)
   ApiUnreachable: 'ZD0701',
@@ -141,7 +139,7 @@ export interface DoctorConfigState {
 }
 
 export interface DoctorWatchState {
-  mode: 'web' | 'tap-app' | 'unknown';
+  mode: 'web' | 'unknown';
   scriptNames: Array<{
     path: string;
     names: string[];

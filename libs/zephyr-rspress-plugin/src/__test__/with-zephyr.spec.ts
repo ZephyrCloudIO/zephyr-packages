@@ -9,8 +9,12 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
-//   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before doing any work
+//
+//   Scenario: supported targets keep working
+//     Given a caller passes target "web", "ios" or "android"
 //     Then the target guard does not throw
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
@@ -80,9 +84,19 @@ describe('withZephyr', () => {
     expect(rsbuildPluginMock).not.toHaveBeenCalled();
   });
 
-  it('keeps accepting the web and tap-app targets', () => {
+  it('rejects the retired tap-app target before configuring Rspress', () => {
+    expect(() => withZephyr({ target: 'tap-app' as never })).toThrow(
+      'withZephyr({ target }) must be one of web, ios, android; received "tap-app".'
+    );
+    expect(moduleFederationPublicPathPluginMock).not.toHaveBeenCalled();
+    expect(rspressPluginMock).not.toHaveBeenCalled();
+    expect(rsbuildPluginMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps accepting the web, ios and android targets', () => {
     expect(() => withZephyr({ target: 'web' })).not.toThrow();
-    expect(() => withZephyr({ target: 'tap-app' })).not.toThrow();
+    expect(() => withZephyr({ target: 'ios' })).not.toThrow();
+    expect(() => withZephyr({ target: 'android' })).not.toThrow();
   });
 
   it('should add the zephyrRspressSSGPlugin when ssg is true', async () => {
@@ -130,54 +144,51 @@ describe('withZephyr', () => {
     expect(addPlugin).not.toHaveBeenCalled();
   });
 
-  it('forwards tap-app to both the SSG and Rsbuild publication paths', async () => {
+  it('forwards the target to both the SSG and Rsbuild publication paths', async () => {
     const ssgConfig = { ssg: true, outDir: 'dist' };
-    await withZephyr({ target: 'tap-app' }).config?.(
+    await withZephyr({ target: 'android' }).config?.(
       asConfig(ssgConfig),
       { addPlugin: rs.fn(), removePlugin: rs.fn() },
       false
     );
     expect(rspressPluginMock).toHaveBeenCalledWith(ssgConfig, {
-      target: 'tap-app',
+      target: 'android',
       mfConfig: [],
     });
-    expect(moduleFederationPublicPathPluginMock).toHaveBeenCalledWith(
-      expect.objectContaining({ target: 'tap-app' })
-    );
 
     const builderConfig = { ssg: false, builderConfig: { plugins: [] } };
-    await withZephyr({ target: 'tap-app' }).config?.(
+    await withZephyr({ target: 'android' }).config?.(
       asConfig(builderConfig),
       { addPlugin: rs.fn(), removePlugin: rs.fn() },
       false
     );
-    expect(rsbuildPluginMock).toHaveBeenCalledWith({ target: 'tap-app' });
+    expect(rsbuildPluginMock).toHaveBeenCalledWith({ target: 'android' });
   });
 
   it('retains every SSG compiler federation plugin for publication', async () => {
     const config = { ssg: true, outDir: 'dist' };
-    await withZephyr({ target: 'tap-app' }).config?.(
+    await withZephyr().config?.(
       asConfig(config),
       { addPlugin: rs.fn(), removePlugin: rs.fn() },
       false
     );
-    const desktop = {
+    const docs = {
       name: 'RspackModuleFederationPlugin',
       apply() {},
-      _options: { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
+      _options: { name: 'docs', filename: 'remoteEntry.js' },
     };
-    const worker = {
+    const docsWorker = {
       name: 'RspackModuleFederationPlugin',
       apply() {},
-      _options: { name: 'worker', filename: 'targets/worker/remoteEntry.mjs' },
+      _options: { name: 'docs_worker', filename: 'static/worker/remoteEntry.js' },
     };
 
     expect(onModuleFederationPlugins).toEqual(expect.any(Function));
-    onModuleFederationPlugins?.([desktop, worker]);
+    onModuleFederationPlugins?.([docs, docsWorker]);
 
     expect(rspressPluginMock).toHaveBeenCalledWith(
       config,
-      expect.objectContaining({ mfConfig: [desktop, worker] })
+      expect.objectContaining({ mfConfig: [docs, docsWorker] })
     );
   });
 

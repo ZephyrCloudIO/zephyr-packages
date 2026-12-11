@@ -41,7 +41,7 @@ rs.mock('./index', () => ({
 
 import { mutWebpackFederatedRemotesConfig } from './mut-webpack-federated-remotes-config';
 
-function engine(target: 'web' | 'tap-app') {
+function engine(target: 'web' | 'ios' | 'android') {
   return { env: { target }, builder: 'webpack' } as never;
 }
 
@@ -58,39 +58,28 @@ describe('mutWebpackFederatedRemotesConfig', () => {
     rs.clearAllMocks();
   });
 
-  it('does not rewrite SDK-locked TAP remotes or inject a runtime plugin', () => {
-    const remotes = { shell: 'shell@https://sdk.example.test/remoteEntry.mjs' };
+  it.each(['web', 'ios', 'android'] as const)(
+    'rewrites resolved remotes for %s builds',
+    (target) => {
+      const remotes = { shell: 'shell@https://origin.example.test/remoteEntry.mjs' };
+      mocks.iterate.mockImplementation((_config, callback) => {
+        callback({ remotes, library: { type: 'module' } }, {});
+      });
+      mocks.parseRemotes.mockReturnValue([
+        ['shell', 'shell@https://origin.example.test/remoteEntry.mjs'],
+      ]);
+      mocks.isLegacy.mockReturnValue(true);
+      mocks.createRuntimeCode.mockReturnValue(
+        'shell@https://edge.example.test/shell/remoteEntry.mjs'
+      );
 
-    mutWebpackFederatedRemotesConfig(
-      engine('tap-app'),
-      { plugins: [] } as never,
-      [resolvedDependency] as never
-    );
+      mutWebpackFederatedRemotesConfig(
+        engine(target),
+        { plugins: [] } as never,
+        [resolvedDependency] as never
+      );
 
-    expect(mocks.iterate).not.toHaveBeenCalled();
-    expect(mocks.insertRuntimePlugin).not.toHaveBeenCalled();
-    expect(remotes).toEqual({ shell: 'shell@https://sdk.example.test/remoteEntry.mjs' });
-  });
-
-  it('retains conventional remote rewriting for web builds', () => {
-    const remotes = { shell: 'shell@https://sdk.example.test/remoteEntry.mjs' };
-    mocks.iterate.mockImplementation((_config, callback) => {
-      callback({ remotes, library: { type: 'module' } }, {});
-    });
-    mocks.parseRemotes.mockReturnValue([
-      ['shell', 'shell@https://sdk.example.test/remoteEntry.mjs'],
-    ]);
-    mocks.isLegacy.mockReturnValue(true);
-    mocks.createRuntimeCode.mockReturnValue(
-      'shell@https://edge.example.test/shell/remoteEntry.mjs'
-    );
-
-    mutWebpackFederatedRemotesConfig(
-      engine('web'),
-      { plugins: [] } as never,
-      [resolvedDependency] as never
-    );
-
-    expect(remotes.shell).toBe('shell@https://edge.example.test/shell/remoteEntry.mjs');
-  });
+      expect(remotes.shell).toBe('shell@https://edge.example.test/shell/remoteEntry.mjs');
+    }
+  );
 });

@@ -53,7 +53,7 @@ function compiler() {
   };
 }
 
-function plugin(target: 'web' | 'tap-app') {
+function plugin(target: 'web' | 'ios' | 'android') {
   return new ZeRspackPlugin({
     zephyr_engine: {
       application_uid: 'org.project.rspack',
@@ -65,49 +65,42 @@ function plugin(target: 'web' | 'tap-app') {
   });
 }
 
-describe('ZeRspackPlugin locked TAP output', () => {
+describe('ZeRspackPlugin', () => {
   beforeEach(() => {
     rs.clearAllMocks();
   });
 
-  it('keeps publication hooks but skips import-map and virtual-env byte transforms for tap-app', () => {
-    const subject = compiler();
+  it.each(['web', 'ios', 'android'] as const)(
+    'installs publication hooks, import-map and virtual-env setup for %s',
+    (target) => {
+      const subject = compiler();
 
-    plugin('tap-app').apply(subject.compiler as never);
+      plugin(target).apply(subject.compiler as never);
 
-    expect(mocks.detectAndStoreBaseHref).toHaveBeenCalledWith(
-      expect.anything(),
-      subject.compiler
-    );
-    expect(mocks.logBuildSteps).toHaveBeenCalledTimes(1);
-    expect(mocks.setupManifestEmission).toHaveBeenCalledTimes(1);
-    expect(mocks.setupZeDeploy).toHaveBeenCalledTimes(1);
-    expect(subject.compilationTap).not.toHaveBeenCalled();
-    expect(subject.compiler.options.module.rules).toEqual([subject.existingRule]);
-    expect(subject.compiler.options.externals).toBe(subject.existingExternals);
-  });
-
-  it('retains web import-map and virtual-env setup', () => {
-    const subject = compiler();
-
-    plugin('web').apply(subject.compiler as never);
-
-    expect(subject.compilationTap).toHaveBeenCalledTimes(1);
-    expect(subject.compiler.options.module.rules).toEqual([
-      expect.objectContaining({
-        use: [
-          expect.objectContaining({
-            loader: expect.stringContaining('env-virtual-loader.js'),
-          }),
-        ],
-      }),
-      subject.existingRule,
-    ]);
-    expect(subject.compiler.options.externals).toEqual(
-      expect.objectContaining({
-        react: 'commonjs react',
-        'env:vars:org.project.rspack': 'module env:vars:org.project.rspack',
-      })
-    );
-  });
+      expect(mocks.detectAndStoreBaseHref).toHaveBeenCalledWith(
+        expect.anything(),
+        subject.compiler
+      );
+      expect(mocks.logBuildSteps).toHaveBeenCalledTimes(1);
+      expect(mocks.setupManifestEmission).toHaveBeenCalledTimes(1);
+      expect(mocks.setupZeDeploy).toHaveBeenCalledTimes(1);
+      expect(subject.compilationTap).toHaveBeenCalledTimes(1);
+      expect(subject.compiler.options.module.rules).toEqual([
+        expect.objectContaining({
+          use: [
+            expect.objectContaining({
+              loader: expect.stringContaining('env-virtual-loader.js'),
+            }),
+          ],
+        }),
+        subject.existingRule,
+      ]);
+      expect(subject.compiler.options.externals).toEqual(
+        expect.objectContaining({
+          react: 'commonjs react',
+          'env:vars:org.project.rspack': 'module env:vars:org.project.rspack',
+        })
+      );
+    }
+  );
 });

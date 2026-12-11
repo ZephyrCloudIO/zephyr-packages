@@ -39,11 +39,7 @@ export function withZephyr(zephyrPluginOptions?: ZephyrRepackOptions): (
   config: RepackEnv
 ) => Promise<Configuration> {
   if (zephyrPluginOptions?.target !== undefined) {
-    assertNativeBuildTarget(
-      zephyrPluginOptions.target,
-      'withZephyr({ target })',
-      'repack'
-    );
+    assertNativeBuildTarget(zephyrPluginOptions.target, 'withZephyr({ target })');
   }
 
   // RETURN 1: Function that takes the user's config function
@@ -52,12 +48,12 @@ export function withZephyr(zephyrPluginOptions?: ZephyrRepackOptions): (
     return async (config: RepackEnv) => {
       // Extract environment from config
       const platform = config.platform;
-      assertNativeBuildTarget(platform, 'Re.Pack config platform', 'repack');
+      assertNativeBuildTarget(platform, 'Re.Pack config platform');
 
       // Re-check at invocation time in case an untyped caller mutates the
       // options object after the wrapper is created.
       const target = zephyrPluginOptions?.target ?? platform;
-      assertNativeBuildTarget(target, 'withZephyr({ target })', 'repack');
+      assertNativeBuildTarget(target, 'withZephyr({ target })');
 
       // Generate user config by calling their function with env
       const userConfig = configFn({
@@ -92,7 +88,7 @@ async function _zephyr_configuration(
   // Keep unsupported targets out of the error handler below. The handler is
   // intentionally best-effort for ordinary configuration errors, while an
   // unsupported target must fail closed before an engine can be created.
-  assertNativeBuildTarget(target, 'Re.Pack target', 'repack');
+  assertNativeBuildTarget(target, 'Re.Pack target');
 
   let zephyr_engine: ZephyrEngine | undefined;
   try {

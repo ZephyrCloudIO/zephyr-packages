@@ -9,8 +9,12 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
-//   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before doing any work
+//
+//   Scenario: supported targets keep working
+//     Given a caller passes target "web", "ios" or "android"
 //     Then the target guard does not throw
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
@@ -32,7 +36,7 @@ rs.mock('zephyr-rspack-plugin', () => ({
   withZephyr: mocks.rspackWithZephyr,
 }));
 
-import { shouldApplyDevPublicPathFix, withZephyr } from './with-zephyr';
+import { withZephyr } from './with-zephyr';
 
 describe('Modern.js withZephyr', () => {
   beforeEach(() => {
@@ -46,7 +50,7 @@ describe('Modern.js withZephyr', () => {
       | ((config: Record<string, unknown>) => Promise<Record<string, unknown>>)
       | undefined;
     const plugin = withZephyr({
-      target: 'tap-app',
+      target: 'web',
       snapshotType: 'ssr',
       entrypoint: 'server/index.js',
     });
@@ -61,7 +65,7 @@ describe('Modern.js withZephyr', () => {
 
     expect(plugin.pre).toEqual(['@modern-js/plugin-module-federation-config']);
     expect(mocks.rspackWithZephyr).toHaveBeenCalledWith({
-      target: 'tap-app',
+      target: 'web',
       snapshotType: 'ssr',
       entrypoint: 'server/index.js',
     });
@@ -106,13 +110,16 @@ describe('Modern.js withZephyr', () => {
     expect(run).toThrow('ze-cli');
   });
 
-  it('keeps accepting the web and tap-app targets', () => {
-    expect(() => withZephyr({ target: 'web' })).not.toThrow();
-    expect(() => withZephyr({ target: 'tap-app' })).not.toThrow();
+  it('rejects the retired tap-app target before registering Modern.js hooks', () => {
+    expect(() => withZephyr({ target: 'tap-app' as never })).toThrow(
+      'withZephyr({ target }) must be one of web, ios, android; received "tap-app".'
+    );
+    expect(mocks.rspackWithZephyr).not.toHaveBeenCalled();
   });
 
-  it('never applies the dev public-path rewrite to TAP artifacts', () => {
-    expect(shouldApplyDevPublicPathFix('tap-app', true)).toBe(false);
-    expect(shouldApplyDevPublicPathFix('web', true)).toBe(true);
+  it('keeps accepting the web, ios and android targets', () => {
+    expect(() => withZephyr({ target: 'web' })).not.toThrow();
+    expect(() => withZephyr({ target: 'ios' })).not.toThrow();
+    expect(() => withZephyr({ target: 'android' })).not.toThrow();
   });
 });

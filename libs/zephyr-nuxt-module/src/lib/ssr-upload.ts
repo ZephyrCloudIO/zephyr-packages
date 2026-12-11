@@ -49,79 +49,6 @@ function nonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && !!value.trim();
 }
 
-/**
- * TAP descriptors identify every remote by its container name and entry filename. The
- * adapter does not interpret that SDK data, but must reject an incomplete pairing rather
- * than upload a package whose snapshot and dashboard disagree.
- */
-function assertTapModuleFederationMetadata(
-  target: ZephyrNuxtOptions['target'],
-  mfConfigs: ZephyrNuxtOptions['mfConfigs'],
-  federation: ZephyrNuxtOptions['federation']
-): void {
-  if (target !== 'tap-app') {
-    return;
-  }
-
-  if (!mfConfigs?.length || !federation?.length) {
-    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-      message:
-        'Nuxt TAP publication requires non-empty mfConfigs and federation metadata arrays.',
-    });
-  }
-  if (mfConfigs.length !== federation.length) {
-    throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-      message:
-        'Nuxt TAP mfConfigs and federation metadata must contain the same number of entries.',
-    });
-  }
-
-  const federationByName = new Map<
-    string,
-    NonNullable<ZephyrNuxtOptions['federation']>[number]
-  >();
-  const remotes = new Set<string>();
-  for (const metadata of federation) {
-    if (!nonEmptyString(metadata.name) || !nonEmptyString(metadata.remote)) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message:
-          'Nuxt TAP federation metadata requires a non-empty name and remote for every container.',
-      });
-    }
-    if (federationByName.has(metadata.name) || remotes.has(metadata.remote)) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message:
-          'Nuxt TAP federation metadata entries must not duplicate names or remotes.',
-      });
-    }
-    federationByName.set(metadata.name, metadata);
-    remotes.add(metadata.remote);
-  }
-
-  const names = new Set<string>();
-  const filenames = new Set<string>();
-  for (const config of mfConfigs) {
-    if (!nonEmptyString(config.name) || !nonEmptyString(config.filename)) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message:
-          'Nuxt TAP mfConfigs requires a non-empty name and filename for every container.',
-      });
-    }
-    if (names.has(config.name) || filenames.has(config.filename)) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message: 'Nuxt TAP mfConfigs entries must not duplicate names or filenames.',
-      });
-    }
-    if (federationByName.get(config.name)?.remote !== config.filename) {
-      throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-        message: `Nuxt TAP federation metadata has no matching name and remote for mfConfigs entry "${config.name}" at "${config.filename}".`,
-      });
-    }
-    names.add(config.name);
-    filenames.add(config.filename);
-  }
-}
-
 function getNitroOutput(nitro?: NitroLike, nuxt?: NuxtLike): NitroOutput | undefined {
   return nitro?.options?.output ?? nuxt?.options?.nitro?.output;
 }
@@ -148,8 +75,7 @@ function toAssetPath(prefix: string | undefined, relativePath: string): string {
 export function resolveAssetSources(
   snapshotType: SnapshotType,
   outputDir: string,
-  publicDir?: string,
-  target?: ZephyrNuxtOptions['target']
+  publicDir?: string
 ): AssetSource[] {
   if (snapshotType === 'csr') {
     return [{ dir: publicDir ?? outputDir }];
@@ -166,33 +92,26 @@ export function resolveAssetSources(
 
   sources.push({
     dir: publicDir,
-    // TAP locks package-relative paths. Its SDK may put descriptor, lock, and target
-    // artifacts directly in Nitro's separate public directory, so adding Nuxt's
-    // conventional `public/` namespace would invalidate that lock.
-    ...(target === 'tap-app' ? {} : { prefix: 'public' }),
+    prefix: 'public',
   });
 
   return sources;
 }
 
 async function loadAssetsFromSources(
-  sources: AssetSource[],
-  target: ZephyrNuxtOptions['target']
+  sources: AssetSource[]
 ): Promise<Record<string, Buffer>> {
   const assets: Record<string, Buffer> = {};
 
   for (const source of sources) {
-    const files = await readDirRecursiveWithContents(source.dir, {
-      includeIgnoredPaths: target === 'tap-app',
-      failOnError: target === 'tap-app',
-    });
+    const files = await readDirRecursiveWithContents(source.dir);
     for (const file of files) {
       const assetPath = toAssetPath(source.prefix, file.relativePath);
       if (Object.prototype.hasOwnProperty.call(assets, assetPath)) {
         throw new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
           message:
             `Nuxt emitted conflicting assets for snapshot path "${assetPath}" from ` +
-            `"${source.dir}". Configure one canonical TAP package output root.`,
+            `"${source.dir}". Configure one canonical output root.`,
         });
       }
       assets[assetPath] = file.content;
@@ -251,12 +170,7 @@ export function createUploadRunner({
         entrypoint = undefined;
       }
 
-      const assetSources = resolveAssetSources(
-        snapshotType,
-        outputDir,
-        publicDir,
-        options.target
-      );
+      const assetSources = resolveAssetSources(snapshotType, outputDir, publicDir);
       const assetSourcesLog = assetSources
         .map((source) => (source.prefix ? `${source.dir}=>${source.prefix}` : source.dir))
         .join(', ');
@@ -275,7 +189,7 @@ export function createUploadRunner({
         zephyr_engine.buildProperties.baseHref = baseHref;
       }
 
-      const assets = await loadAssetsFromSources(assetSources, options.target);
+      const assets = await loadAssetsFromSources(assetSources);
       if (!Object.keys(assets).length) {
         ze_log.upload(`No build output found in ${assetSourcesLog}`);
         return;
@@ -287,11 +201,6 @@ export function createUploadRunner({
         () => 'buffer'
       );
 
-      assertTapModuleFederationMetadata(
-        options.target,
-        options.mfConfigs,
-        options.federation
-      );
       const buildStats = await zeBuildDashData(zephyr_engine);
       const mfConfig = getLegacyModuleFederationConfig(options.mfConfigs);
       await zephyr_engine.upload_assets({

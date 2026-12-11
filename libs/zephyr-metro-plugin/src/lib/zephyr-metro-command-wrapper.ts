@@ -109,7 +109,7 @@ export async function zephyrCommandWrapper(
 
     // Keep this outside the error wrapper: an unsupported platform must stop
     // before Metro config loading, dependency resolution, or asset publication.
-    assertNativeBuildTarget(platform, 'Metro bundle platform', 'metro');
+    assertNativeBuildTarget(platform, 'Metro bundle platform');
 
     // withZephyr reads it while loadMetroConfig and MF's bundle command evaluate the
     // Metro config.

@@ -9,8 +9,12 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before doing any work
+//
 //   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
+//     Given a caller passes target "web", "ios" or "android"
 //     Then the target guard does not throw
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
@@ -85,23 +89,6 @@ rs.mock('./internal/extract/load-tanstack-output', () => ({
 
 import { withZephyr } from './vite-plugin-tanstack-start-zephyr';
 
-const TAP_FEDERATION_METADATA = {
-  mfConfigs: [
-    {
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
-      library: { type: 'module' },
-    },
-  ],
-  federation: [
-    {
-      name: 'desktop',
-      remote: 'targets/desktop/remoteEntry.mjs',
-      library_type: 'module',
-    },
-  ],
-};
-
 describe('withZephyr TanStack Start target propagation', () => {
   beforeEach(() => {
     rs.clearAllMocks();
@@ -141,34 +128,23 @@ describe('withZephyr TanStack Start target propagation', () => {
     expect(run).toThrow('ze-cli');
   });
 
-  it('keeps accepting the web target (tap-app is covered by the metadata tests)', () => {
-    expect(() => withZephyr({ target: 'web' })).not.toThrow();
-  });
-
-  it('fails closed when TAP federation metadata is missing or not paired', () => {
-    expect(() => withZephyr({ target: 'tap-app' })).toThrow(
-      'tap-app metadata must include a non-empty mfConfigs array'
+  it('rejects the retired tap-app target before creating an engine', () => {
+    expect(() => withZephyr({ target: 'tap-app' as never })).toThrow(
+      'withZephyr({ target }) must be one of'
     );
-    expect(() =>
-      withZephyr({
-        target: 'tap-app',
-        mfConfigs: TAP_FEDERATION_METADATA.mfConfigs,
-        federation: [
-          {
-            name: 'desktop',
-            remote: 'targets/other/remoteEntry.mjs',
-            library_type: 'module',
-          },
-        ],
-      })
-    ).toThrow('tap-app metadata must pair mfConfigs entry');
     expect(mocks.deferCreate).not.toHaveBeenCalled();
   });
 
-  it('forwards tap-app to ZephyrEngine before publishing the final build tree', async () => {
-    const plugin = withZephyr({ target: 'tap-app', ...TAP_FEDERATION_METADATA });
+  it('keeps accepting the web, ios and android targets', () => {
+    expect(() => withZephyr({ target: 'web' })).not.toThrow();
+    expect(() => withZephyr({ target: 'ios' })).not.toThrow();
+    expect(() => withZephyr({ target: 'android' })).not.toThrow();
+  });
+
+  it('forwards the configured target to ZephyrEngine before publishing the final build tree', async () => {
+    const plugin = withZephyr({ target: 'web' });
     (plugin.configResolved as (config: unknown) => void)({
-      root: '/workspace/tap-package',
+      root: '/workspace/web-app',
     });
 
     await (plugin.buildApp as { handler: (builder: unknown) => Promise<void> }).handler({
@@ -180,49 +156,49 @@ describe('withZephyr TanStack Start target propagation', () => {
 
     expect(mocks.zephyrDeferCreate).toHaveBeenCalledWith({
       builder: 'vite',
-      context: '/workspace/tap-package',
-      target: 'tap-app',
+      context: '/workspace/web-app',
+      target: 'web',
     });
   });
 
-  it('publishes every TAP federation container as CSR without selecting a legacy config', async () => {
+  it('publishes every federation container as an explicit CSR snapshot without selecting a legacy config', async () => {
     const mfConfigs = [
       {
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'shell',
+        filename: 'remotes/shell/remoteEntry.mjs',
         library: { type: 'module' },
       },
       {
-        name: 'quickjs',
-        filename: 'targets/quickjs/remoteEntry.mjs',
+        name: 'checkout',
+        filename: 'remotes/checkout/remoteEntry.mjs',
         library: { type: 'module' },
       },
     ];
     const federation = [
       {
-        name: 'desktop',
-        remote: 'targets/desktop/remoteEntry.mjs',
+        name: 'shell',
+        remote: 'remotes/shell/remoteEntry.mjs',
         library_type: 'module',
       },
       {
-        name: 'quickjs',
-        remote: 'targets/quickjs/remoteEntry.mjs',
+        name: 'checkout',
+        remote: 'remotes/checkout/remoteEntry.mjs',
         library_type: 'module',
       },
     ];
-    const plugin = withZephyr({ target: 'tap-app', mfConfigs, federation });
+    const plugin = withZephyr({ snapshotType: 'csr', mfConfigs, federation });
     (plugin.configResolved as (config: unknown) => void)({
-      root: '/workspace/tap-package',
+      root: '/workspace/web-app',
     });
     mocks.buildAssetsMap.mockReturnValue({
-      remote: { path: 'targets/desktop/remoteEntry.mjs' },
+      remote: { path: 'remotes/shell/remoteEntry.mjs' },
     });
 
     await (plugin.buildApp as { handler: (builder: unknown) => Promise<void> }).handler({
       environments: {
-        desktop: { isBuilt: true },
-        mobile: { isBuilt: true },
-        quickjs: { isBuilt: true },
+        client: { isBuilt: true },
+        ssr: { isBuilt: true },
+        rsc: { isBuilt: true },
       },
     });
 
@@ -245,30 +221,28 @@ describe('withZephyr TanStack Start target propagation', () => {
     expect(upload.buildStats).toEqual({ build: 'stats', federation });
   });
 
-  it('keeps server entrypoint validation and SSR transport when explicitly requested', async () => {
+  it('defaults to SSR transport with a validated server entrypoint and singleton MF metadata', async () => {
     const mfConfigs = [
       {
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'shell',
+        filename: 'remotes/shell/remoteEntry.mjs',
         library: { type: 'module' },
       },
     ];
     const federation = [
       {
-        name: 'desktop',
-        remote: 'targets/desktop/remoteEntry.mjs',
+        name: 'shell',
+        remote: 'remotes/shell/remoteEntry.mjs',
         library_type: 'module',
       },
     ];
     const plugin = withZephyr({
-      target: 'tap-app',
-      snapshotType: 'ssr',
       entrypoint: 'server/index.mjs',
       mfConfigs,
       federation,
     });
     (plugin.configResolved as (config: unknown) => void)({
-      root: '/workspace/tap-package',
+      root: '/workspace/web-app',
     });
     mocks.buildAssetsMap.mockReturnValue({
       server: { path: 'server/index.mjs' },

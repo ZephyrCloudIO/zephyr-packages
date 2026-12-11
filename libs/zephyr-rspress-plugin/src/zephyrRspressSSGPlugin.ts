@@ -37,7 +37,7 @@ export const zephyrRspressSSGPlugin = <
       try {
         await waitForAfterBuildHooks(buildConfig);
         const outDir = resolve(buildConfig.outDir ?? './doc_build');
-        const files = await walkFiles(outDir, '', options?.target);
+        const files = await walkFiles(outDir);
 
         if (files.length === 0) {
           ze_log.upload('No files found in output directory.');
@@ -48,12 +48,7 @@ export const zephyrRspressSSGPlugin = <
           return;
         }
 
-        // TAP's SDK locks the exact emitted descriptor, manifests, and assets. The
-        // legacy Rspress rewrite changes those on-disk bytes to make a conventional
-        // Rspress deployment portable, so it must never run for a TAP package.
-        if (options?.target !== 'tap-app') {
-          await rewriteRspressModuleFederationAssets(outDir, files);
-        }
+        await rewriteRspressModuleFederationAssets(outDir, files);
         await showFiles(outDir, files);
 
         await setupZeDeploy({

@@ -34,9 +34,9 @@ export interface NuxtLike {
 }
 
 export interface ZephyrNuxtOptions {
-  /** Zephyr artifact family, including `tap-app` for TAP packages. */
+  /** Zephyr build target for the published snapshot. */
   target?: ZephyrBundlerBuildTarget;
-  /** Every JSON-serializable Module Federation config emitted by the package SDK. */
+  /** Every JSON-serializable Module Federation container included in the snapshot. */
   mfConfigs?: ZephyrModuleFederationConfig[];
   /** Dashboard metadata paired with each entry in `mfConfigs`. */
   federation?: ZephyrModuleFederationBuildMetadata[];

@@ -20,7 +20,7 @@ import type {
 } from './types';
 
 export interface ZephyrRspressOptions {
-  /** Zephyr artifact family, including `tap-app` for TAP packages. */
+  /** Zephyr build target: `web`, `ios` or `android`. */
   target?: ZephyrBundlerBuildTarget;
   hooks?: ZephyrBuildHooks;
 }
@@ -85,7 +85,6 @@ export function withZephyr<TConfig extends RspressUserConfig = RspressUserConfig
   // build-time node compiler still contributes files through the shared output directory.
   const mfConfigs: ModuleFederationPlugin[] = [];
   const portableFederationPlugin = moduleFederationPublicPathPlugin({
-    target: options?.target,
     onModuleFederationPlugins(plugins) {
       mfConfigs.splice(0, mfConfigs.length, ...plugins);
     },

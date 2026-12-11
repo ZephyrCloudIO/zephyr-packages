@@ -4,16 +4,17 @@
 //
 //   Scenario: the shared contract lists every publishable target
 //     Given the ZEPHYR_BUILD_TARGETS list
-//     Then it contains web, ios, android, tap-app and worker
+//     Then it contains web, ios, android and worker
 //     And isZephyrBuildTarget accepts each of them
 //
 //   Scenario: unsupported values are rejected by both guards
-//     Given desktop, undefined, an empty string, "WORKER" or 42
+//     Given desktop, tap-app, undefined, an empty string, "WORKER" or 42
 //     Then isZephyrBuildTarget returns false
-//     And assertZephyrBundlerBuildTarget throws without advertising worker
+//     And assertZephyrBuildTarget and assertZephyrBundlerBuildTarget throw
+//     And the bundler guard does not advertise worker
 //
-//   Scenario: bundler plugins accept the four legacy targets
-//     Given web, ios, android or tap-app
+//   Scenario: bundler plugins accept web, ios and android
+//     Given web, ios or android
 //     Then assertZephyrBundlerBuildTarget does not throw
 //
 //   Scenario: bundler plugins reject worker
@@ -40,41 +41,48 @@ function messageOf(fn: () => void): string {
 
 describe('ZephyrBuildTarget', () => {
   it('lists every publishable target including worker', () => {
-    expect(ZEPHYR_BUILD_TARGETS).toEqual(['web', 'ios', 'android', 'tap-app', 'worker']);
-    expect(isZephyrBuildTarget('tap-app')).toBe(true);
-    expect(isZephyrBuildTarget('worker')).toBe(true);
+    expect(ZEPHYR_BUILD_TARGETS).toEqual(['web', 'ios', 'android', 'worker']);
+    for (const target of ZEPHYR_BUILD_TARGETS) {
+      expect(isZephyrBuildTarget(target)).toBe(true);
+    }
   });
 
-  it('keeps the bundler list equal to the four legacy targets in order', () => {
-    expect(ZEPHYR_BUNDLER_BUILD_TARGETS).toEqual(['web', 'ios', 'android', 'tap-app']);
+  it('keeps the bundler list equal to web, ios and android in order', () => {
+    expect(ZEPHYR_BUNDLER_BUILD_TARGETS).toEqual(['web', 'ios', 'android']);
   });
 
   it('rejects unsupported target values', () => {
-    for (const value of ['desktop', undefined, '', 'WORKER', 42, null]) {
+    for (const value of ['desktop', 'tap-app', undefined, '', 'WORKER', 42, null]) {
       expect(isZephyrBuildTarget(value)).toBe(false);
     }
   });
 
   it('fails fast when an untyped public option supplies an unsupported target', () => {
     expect(() => assertZephyrBuildTarget('desktop', 'withZephyr({ target })')).toThrow(
-      'withZephyr({ target }) must be one of web, ios, android, tap-app, worker; received "desktop".'
+      'withZephyr({ target }) must be one of web, ios, android, worker; received "desktop".'
+    );
+  });
+
+  it('rejects the retired tap-app target', () => {
+    expect(() => assertZephyrBuildTarget('tap-app', 'withZephyr({ target })')).toThrow(
+      'withZephyr({ target }) must be one of web, ios, android, worker; received "tap-app".'
     );
   });
 });
 
 describe('assertZephyrBundlerBuildTarget', () => {
-  it('accepts the four legacy targets', () => {
-    for (const target of ['web', 'ios', 'android', 'tap-app']) {
+  it('accepts web, ios and android', () => {
+    for (const target of ['web', 'ios', 'android']) {
       expect(() => assertZephyrBundlerBuildTarget(target)).not.toThrow();
     }
   });
 
   it('rejects unsupported values without advertising worker', () => {
-    for (const value of ['desktop', undefined, '', 'WORKER', 42]) {
+    for (const value of ['desktop', 'tap-app', undefined, '', 'WORKER', 42]) {
       const run = () => assertZephyrBundlerBuildTarget(value, 'withZephyr({ target })');
       expect(run).toThrow(TypeError);
       const message = messageOf(run);
-      expect(message).toContain('must be one of web, ios, android, tap-app; received');
+      expect(message).toContain('must be one of web, ios, android; received');
       expect(message).not.toContain('worker');
     }
   });

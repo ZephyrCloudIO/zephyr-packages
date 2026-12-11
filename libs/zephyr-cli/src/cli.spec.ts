@@ -12,6 +12,10 @@
 //     Given --help
 //     Then the target line is built from the shared list, including worker
 //
+//   Scenario: ze-cli no longer accepts the retired tap-app target
+//     Given --target tap-app with a run command or a deploy directory
+//     Then parsing throws "Unsupported Zephyr build target"
+//
 // The remaining scenarios are described by the test names in this file.
 import { describe, expect, it, rs } from '@rstest/core';
 import { isJsonDeploy, parseArgs } from './cli';
@@ -45,59 +49,36 @@ describe('parseArgs build target', () => {
     );
   });
 
-  it('lists every build target, including worker, in the help text', () => {
+  it('lists every build target, including worker, in the help text without watch', () => {
     const log = rs.spyOn(console, 'log').mockImplementation(() => undefined);
     const exit = rs.spyOn(process, 'exit').mockImplementation((() => {
       throw new Error('exit');
     }) as never);
     try {
       expect(() => parseArgs(['--help'])).toThrow('exit');
-      expect(log.mock.calls.flat().join('\n')).toContain(
-        'Build target: web, ios, android, tap-app, or worker (default: web)'
-      );
+      const help = log.mock.calls.flat().join('\n');
+      expect(help).toContain('Build target: web, ios, android, or worker (default: web)');
+      expect(help).not.toContain('tap-app');
+      expect(help).not.toContain('watch <directory>');
+      expect(help).not.toContain('--debounce');
     } finally {
       log.mockRestore();
       exit.mockRestore();
     }
   });
 
-  it('accepts tap-app before a run command', () => {
-    expect(parseArgs(['--target', 'tap-app', 'pnpm', 'build'])).toMatchObject({
-      command: 'run',
-      commandLine: 'pnpm build',
-      target: 'tap-app',
-    });
+  it('rejects the retired tap-app target before a run command and after a deploy directory', () => {
+    expect(() => parseArgs(['--target', 'tap-app', 'pnpm', 'build'])).toThrow(
+      'Unsupported Zephyr build target: tap-app'
+    );
+    expect(() => parseArgs(['deploy', './dist', '--target', 'tap-app'])).toThrow(
+      'Unsupported Zephyr build target: tap-app'
+    );
   });
 
-  it('accepts tap-app after a deploy directory', () => {
-    expect(parseArgs(['deploy', './dist', '--target', 'tap-app'])).toMatchObject({
-      command: 'deploy',
-      directory: './dist',
-      target: 'tap-app',
-    });
-  });
-
-  it('accepts a tap-app output watch with a debounce', () => {
+  it('accepts a metadata sidecar before a run command and after a deploy directory', () => {
     expect(
-      parseArgs(['watch', './dist', '--target', 'tap-app', '--debounce', '500'])
-    ).toMatchObject({
-      command: 'watch',
-      directory: './dist',
-      target: 'tap-app',
-      debounceMs: 500,
-    });
-  });
-
-  it('accepts a metadata sidecar before a run command and after directory commands', () => {
-    expect(
-      parseArgs([
-        '--target',
-        'tap-app',
-        '--metadata',
-        './dist/zephyr-publication.json',
-        'pnpm',
-        'build',
-      ])
+      parseArgs(['--metadata', './dist/zephyr-publication.json', 'pnpm', 'build'])
     ).toMatchObject({
       command: 'run',
       commandLine: 'pnpm build',
@@ -105,15 +86,16 @@ describe('parseArgs build target', () => {
     });
     expect(
       parseArgs([
-        'watch',
+        'deploy',
         './dist',
         '--target',
-        'tap-app',
+        'web',
         '--metadata',
         './dist/zephyr-publication.json',
       ])
     ).toMatchObject({
-      command: 'watch',
+      command: 'deploy',
+      target: 'web',
       metadataPath: './dist/zephyr-publication.json',
     });
   });

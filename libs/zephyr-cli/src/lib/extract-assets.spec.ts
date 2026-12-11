@@ -15,40 +15,37 @@ afterEach(async () => {
 });
 
 describe('extractAssetsFromDirectory', () => {
-  it('retains every opaque file for a TAP package while generic web output stays filtered', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'zephyr-cli-tap-'));
+  it('uploads build output and leaves out source maps, dependencies, git and OS files', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'zephyr-cli-assets-'));
     temporaryDirectories.push(directory);
     await Promise.all([
-      mkdir(join(directory, 'node_modules', 'locked'), { recursive: true }),
+      mkdir(join(directory, 'node_modules', 'dependency'), { recursive: true }),
       mkdir(join(directory, '.git'), { recursive: true }),
+      mkdir(join(directory, 'assets'), { recursive: true }),
     ]);
     await Promise.all([
-      writeFile(join(directory, 'manifest.tap.json'), '{"package":"example"}'),
-      writeFile(join(directory, 'targets.mjs.map'), 'source-map'),
+      writeFile(join(directory, 'index.html'), '<html></html>'),
+      writeFile(join(directory, 'assets', 'main.js'), 'console.log("main");'),
+      writeFile(join(directory, 'assets', 'main.js.map'), 'source-map'),
       writeFile(
-        join(directory, 'node_modules', 'locked', 'asset.bin'),
+        join(directory, 'node_modules', 'dependency', 'asset.bin'),
         Buffer.from([0, 255])
       ),
-      writeFile(join(directory, '.git', 'opaque-lock'), 'opaque'),
-      writeFile(join(directory, '.DS_Store'), 'locked'),
+      writeFile(join(directory, '.git', 'HEAD'), 'ref: refs/heads/main'),
+      writeFile(join(directory, '.DS_Store'), 'finder'),
     ]);
 
-    const tapPaths = Object.values(
-      await extractAssetsFromDirectory(directory, { target: 'tap-app' })
-    ).map((asset) => asset.path);
-    const webPaths = Object.values(await extractAssetsFromDirectory(directory)).map(
-      (asset) => asset.path
-    );
+    const assets = Object.values(await extractAssetsFromDirectory(directory));
 
-    expect(tapPaths).toEqual(
-      expect.arrayContaining([
-        'manifest.tap.json',
-        'targets.mjs.map',
-        'node_modules/locked/asset.bin',
-        '.git/opaque-lock',
-        '.DS_Store',
-      ])
-    );
-    expect(webPaths).toEqual(['manifest.tap.json']);
+    expect(assets.map(({ path }) => path).sort()).toEqual([
+      'assets/main.js',
+      'index.html',
+    ]);
+  });
+
+  it('returns no assets for a directory it cannot read instead of failing the build', async () => {
+    const missing = join(tmpdir(), 'zephyr-cli-assets-missing', String(Date.now()));
+
+    await expect(extractAssetsFromDirectory(missing)).resolves.toEqual({});
   });
 });

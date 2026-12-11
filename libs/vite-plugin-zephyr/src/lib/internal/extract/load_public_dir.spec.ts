@@ -17,22 +17,28 @@ describe('load_public_dir', () => {
     mockReadDirRecursiveWithContents.mockResolvedValue([]);
   });
 
-  it('reads every TAP package artifact and surfaces filesystem failures', async () => {
-    await load_public_dir({
-      publicDir: '/repo/public',
-      outDir: '/repo/dist',
-      target: 'tap-app',
-    });
-
-    expect(mockReadDirRecursiveWithContents).toHaveBeenCalledWith('/repo/public', {
-      includeIgnoredPaths: true,
-      failOnError: true,
-    });
-  });
-
   it('keeps conventional public-directory filtering behavior by default', async () => {
     await load_public_dir({ publicDir: '/repo/public', outDir: '/repo/dist' });
 
     expect(mockReadDirRecursiveWithContents).toHaveBeenCalledWith('/repo/public');
+  });
+
+  it('skips files inside outDir and normalizes Windows separators', async () => {
+    mockReadDirRecursiveWithContents.mockResolvedValue([
+      {
+        fullPath: '/repo/icons/logo.svg',
+        relativePath: 'icons\\logo.svg',
+        content: Buffer.from('<svg/>'),
+      },
+      {
+        fullPath: '/repo/dist/index.html',
+        relativePath: 'dist/index.html',
+        content: Buffer.from('<html/>'),
+      },
+    ]);
+
+    const assets = await load_public_dir({ publicDir: '/repo', outDir: '/repo/dist' });
+
+    expect(assets.map((asset) => asset.fileName)).toEqual(['icons/logo.svg']);
   });
 });

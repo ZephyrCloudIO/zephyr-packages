@@ -9,8 +9,12 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before registering Nuxt hooks
+//
 //   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
+//     Given a caller passes target "web", "ios" or "android"
 //     Then the target guard does not throw
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
@@ -113,18 +117,18 @@ describe('zephyr-nuxt-module', () => {
     });
   });
 
-  it('forwards tap-app through the public Nuxt module option', () => {
+  it('forwards the configured target through the public Nuxt module option', () => {
     const hook = rs.fn();
     const nuxt = {
       options: {
-        rootDir: '/workspace/tap-package',
+        rootDir: '/workspace/app',
         dev: false,
       },
       hook,
     };
     const definition = zephyrNuxtModule as unknown as NuxtModuleDefinition;
 
-    definition.setup({ target: 'tap-app' }, nuxt);
+    definition.setup({ target: 'android' }, nuxt);
 
     const uploadContext = mocks.createUploadRunner.mock.calls[0]?.[0] as {
       initEngine: () => void;
@@ -133,8 +137,8 @@ describe('zephyr-nuxt-module', () => {
 
     expect(mocks.zephyrDeferCreate).toHaveBeenCalledWith({
       builder: 'nuxt',
-      context: '/workspace/tap-package',
-      target: 'tap-app',
+      context: '/workspace/app',
+      target: 'android',
     });
     expect(hook).toHaveBeenCalledWith('close', expect.any(Function));
   });
@@ -143,7 +147,7 @@ describe('zephyr-nuxt-module', () => {
     const hook = rs.fn();
     const nuxt = {
       options: {
-        rootDir: '/workspace/tap-package',
+        rootDir: '/workspace/app',
         dev: false,
       },
       hook,
@@ -171,10 +175,24 @@ describe('zephyr-nuxt-module', () => {
     expect(hook).not.toHaveBeenCalled();
   });
 
-  it('keeps accepting the web target', () => {
-    const nuxt = { options: { rootDir: '/workspace/pkg', dev: false }, hook: rs.fn() };
+  it('rejects the retired tap-app target before registering Nuxt hooks', () => {
+    const hook = rs.fn();
+    const nuxt = { options: { rootDir: '/workspace/pkg', dev: false }, hook };
     const definition = zephyrNuxtModule as unknown as NuxtModuleDefinition;
 
-    expect(() => definition.setup({ target: 'web' }, nuxt)).not.toThrow();
+    expect(() => definition.setup({ target: 'tap-app' }, nuxt)).toThrow(
+      'zephyr({ target }) must be one of'
+    );
+    expect(mocks.deferCreate).not.toHaveBeenCalled();
+    expect(hook).not.toHaveBeenCalled();
+  });
+
+  it('keeps accepting the web, ios and android targets', () => {
+    const definition = zephyrNuxtModule as unknown as NuxtModuleDefinition;
+
+    for (const target of ['web', 'ios', 'android']) {
+      const nuxt = { options: { rootDir: '/workspace/pkg', dev: false }, hook: rs.fn() };
+      expect(() => definition.setup({ target }, nuxt)).not.toThrow();
+    }
   });
 });

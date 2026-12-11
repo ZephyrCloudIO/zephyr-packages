@@ -161,7 +161,7 @@ describe('ZephyrMetroPlugin', () => {
             outDir: 'dist',
             mfConfig: undefined,
           })
-      ).toThrow('Metro cannot publish tap-app artifacts.');
+      ).toThrow('must be "ios" or "android"; received "tap-app".');
       expect(ZephyrEngine.create).not.toHaveBeenCalled();
     });
   });
@@ -526,7 +526,7 @@ describe('ZephyrMetroPlugin', () => {
       plugin.zephyr_engine.env.target = 'tap-app' as never;
 
       await expect(plugin.afterBuild()).rejects.toThrow(
-        'Metro cannot publish tap-app artifacts.'
+        'must be "ios" or "android"; received "tap-app".'
       );
       expect(plugin.zephyr_engine.upload_assets).not.toHaveBeenCalled();
       expect(plugin.zephyr_engine.build_failed).toHaveBeenCalledTimes(1);

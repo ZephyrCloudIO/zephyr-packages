@@ -24,7 +24,6 @@ rs.mock('jsonc-parser', () => ({ parse: JSON.parse }));
 
 import { deployCommand } from './deploy';
 import { runCommand } from './run';
-import { watchCommand } from './watch';
 
 const DISABLED_LINE =
   'The bundle is built. The bundle is not deployed. Zephyr is disabled (ZE_DISABLED).';
@@ -171,15 +170,5 @@ describe('ze-cli commands with ZE_DISABLED=true', () => {
     await expect(deployCommand({ directory: 'missing', cwd: project })).rejects.toThrow(
       'Directory does not exist'
     );
-  });
-
-  it('watch returns without starting a watcher or sending a request', async () => {
-    const { output, connections } = await observe(() =>
-      watchCommand({ directory: 'dist', target: 'tap-app', cwd: project })
-    );
-
-    expect(output).toContain(DISABLED_LINE);
-    expect(requests).toEqual([]);
-    expect(connections).toBe(0);
   });
 });

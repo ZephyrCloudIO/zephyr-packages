@@ -67,20 +67,6 @@ describe('XPackBuildCoordinator', () => {
     expect(zephyrEngine.buildProperties.baseHref).toBe('');
   });
 
-  it('ignores compiler base paths for tap-app packages', () => {
-    const zephyrEngine = engine();
-    zephyrEngine.env.target = 'tap-app';
-    const coordinator = new XPackBuildCoordinator(zephyrEngine, [
-      { name: 'desktop' },
-      { name: 'worker' },
-    ]);
-
-    coordinator.registerParticipantBaseHref('desktop', '/local/desktop/');
-    coordinator.registerParticipantBaseHref('worker', '/local/worker/');
-
-    expect(zephyrEngine.buildProperties.baseHref).toBe('');
-  });
-
   it('rejects conflicting compiler bases before a coordinated build starts', () => {
     const zephyrEngine = engine();
     const coordinator = new XPackBuildCoordinator(zephyrEngine, [
@@ -878,59 +864,28 @@ describe('XPackBuildCoordinator', () => {
     ]);
   });
 
-  it('does not prefix distinct TAP target output directories', () => {
+  it('infers SSR and the server entrypoint when a node compiler participates', async () => {
     const zephyrEngine = engine();
-    zephyrEngine.env.target = 'tap-app';
-    const { compilers } = coordinateXPackCompilers(zephyrEngine, [
-      {
-        name: 'desktop',
-        target: 'web',
-        output: { path: '/repo/dist/targets/desktop' },
-      },
-      {
-        name: 'worker',
-        target: 'node',
-        output: { path: '/repo/dist/targets/worker' },
-      },
-    ]);
-
-    expect(compilers).toEqual([
-      { participant: 'desktop', role: 'client', assetPrefix: undefined },
-      { participant: 'worker', role: 'server', assetPrefix: undefined },
-    ]);
-  });
-
-  it('defaults a desktop plus QuickJS TAP package to CSR without a server entrypoint', async () => {
-    const zephyrEngine = engine();
-    zephyrEngine.env.target = 'tap-app';
     const { coordinator } = coordinateXPackCompilers(zephyrEngine, [
-      { name: 'desktop', target: 'web' },
-      { name: 'quickjs', target: 'node' },
+      { name: 'web', target: 'web', output: { path: '/repo/dist/client' } },
+      { name: 'node', target: 'node', output: { path: '/repo/dist/server' } },
     ]);
 
     await coordinator.contribute({
-      participant: 'desktop',
-      assetsMap: asset('targets/desktop/remoteEntry.mjs', 'desktop-entry'),
-      buildStats: {
-        ...stats,
-        federation: [{ name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs' }],
-      },
-      mfConfigs: [{ name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' }],
+      participant: 'web',
+      assetsMap: asset('client/main.js', 'client-entry'),
+      buildStats: stats,
     });
     await coordinator.contribute({
-      participant: 'quickjs',
-      assetsMap: asset('targets/quickjs/remoteEntry.mjs', 'quickjs-entry'),
-      buildStats: {
-        ...stats,
-        federation: [{ name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs' }],
-      },
-      mfConfigs: [{ name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' }],
+      participant: 'node',
+      assetsMap: asset('server/index.js', 'server-entry'),
+      buildStats: stats,
     });
 
     expect(zephyrEngine.upload_assets).toHaveBeenCalledWith(
       expect.objectContaining({
-        snapshotType: 'csr',
-        entrypoint: undefined,
+        snapshotType: 'ssr',
+        entrypoint: 'server/index.js',
       })
     );
   });

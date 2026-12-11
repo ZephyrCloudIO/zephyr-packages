@@ -9,8 +9,12 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before creating a reporter engine
+//
 //   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
+//     Given a caller passes target "web", "ios" or "android"
 //     Then the target guard does not throw
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
@@ -22,7 +26,6 @@ const mocks = rs.hoisted(() => ({
     zephyr_engine_defer: Promise.resolve({}),
     zephyr_defer_create: rs.fn(),
   })),
-  assertTapModuleFederationMetadata: rs.fn(),
   onBuildSuccess: rs.fn(),
   reporter: rs.fn(),
   isZephyrDisabled: rs.fn(() => false),
@@ -53,7 +56,6 @@ rs.mock('./lib/on-build-start', () => ({
 }));
 
 rs.mock('./lib/on-build-success', () => ({
-  assertTapModuleFederationMetadata: mocks.assertTapModuleFederationMetadata,
   onBuildSuccess: mocks.onBuildSuccess,
 }));
 
@@ -128,27 +130,30 @@ describe('createZephyrReporter', () => {
     expect(run).toThrow('ze-cli');
   });
 
-  it('keeps accepting the web and tap-app targets', () => {
-    expect(() => createZephyrReporter({ target: 'web' })).not.toThrow();
-    expect(() => createZephyrReporter({ target: 'tap-app' })).not.toThrow();
+  it('rejects the retired tap-app target before creating a reporter engine', () => {
+    expect(() => createZephyrReporter({ target: 'tap-app' as never })).toThrow(
+      'createZephyrReporter({ target }) must be one of web, ios, android; received "tap-app".'
+    );
+    expect(mocks.deferCreate).not.toHaveBeenCalled();
+    expect(mocks.reporter).not.toHaveBeenCalled();
   });
 
-  it('validates and forwards all TAP Module Federation containers to publication', async () => {
+  it('keeps accepting the web, ios and android targets', () => {
+    for (const target of ['web', 'ios', 'android'] as const) {
+      expect(() => createZephyrReporter({ target })).not.toThrow();
+    }
+  });
+
+  it('forwards every Module Federation container to publication', async () => {
     const mfConfigs = [
-      { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
-      { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' },
+      { name: 'shell', filename: 'shell/remoteEntry.js' },
+      { name: 'checkout', filename: 'checkout/remoteEntry.js' },
     ];
     const federation = [
-      { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs' },
-      { name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs' },
+      { name: 'shell', remote: 'shell/remoteEntry.js' },
+      { name: 'checkout', remote: 'checkout/remoteEntry.js' },
     ];
-    createZephyrReporter({ target: 'tap-app', mfConfigs, federation });
-
-    expect(mocks.assertTapModuleFederationMetadata).toHaveBeenCalledWith(
-      'tap-app',
-      mfConfigs,
-      federation
-    );
+    createZephyrReporter({ target: 'web', mfConfigs, federation });
 
     const reporterOptions = mocks.reporter.mock.calls[0]?.[0] as {
       report: (event: unknown) => Promise<void>;

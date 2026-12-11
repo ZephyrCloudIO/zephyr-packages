@@ -19,6 +19,6 @@ export interface RepackEnv {
     https?: boolean;
     hmr?: boolean;
   };
-  // Re.Pack is a React Native adapter, so generic browser/TAP targets are unsupported.
+  // Re.Pack is a React Native adapter, so web and worker targets are unsupported.
   platform: NativeBuildTarget | undefined;
 }

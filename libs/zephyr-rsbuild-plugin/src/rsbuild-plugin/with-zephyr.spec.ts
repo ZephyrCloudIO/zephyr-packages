@@ -9,8 +9,12 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
-//   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before doing any work
+//
+//   Scenario: supported targets keep working
+//     Given a caller passes target "web", "ios" or "android"
 //     Then the target guard does not throw
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
@@ -80,7 +84,7 @@ describe('Rsbuild withZephyr compiler coordination', () => {
       | ((options: { bundlerConfigs: Array<Record<string, unknown>> }) => Promise<void>)
       | undefined;
     const plugin = withZephyr({
-      target: 'tap-app',
+      target: 'android',
       snapshotType: 'ssr',
       entrypoint: 'server/index.js',
     });
@@ -97,7 +101,7 @@ describe('Rsbuild withZephyr compiler coordination', () => {
     await hook?.({ bundlerConfigs });
 
     expect(mocks.create).toHaveBeenCalledTimes(1);
-    expect(mocks.engine.env.target).toBe('tap-app');
+    expect(mocks.engine.env.target).toBe('android');
     expect(mocks.coordinate).toHaveBeenCalledWith(mocks.engine, bundlerConfigs, {
       snapshotType: 'ssr',
       entrypoint: 'server/index.js',
@@ -230,8 +234,16 @@ describe('Rsbuild withZephyr compiler coordination', () => {
     expect(run).toThrow('ze-cli');
   });
 
-  it('keeps accepting the web and tap-app targets', () => {
+  it('rejects the retired tap-app target before registering a compiler hook', () => {
+    expect(() => withZephyr({ target: 'tap-app' as never })).toThrow(
+      'withZephyr({ target }) must be one of web, ios, android; received "tap-app".'
+    );
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps accepting the web, ios and android targets', () => {
     expect(() => withZephyr({ target: 'web' })).not.toThrow();
-    expect(() => withZephyr({ target: 'tap-app' })).not.toThrow();
+    expect(() => withZephyr({ target: 'ios' })).not.toThrow();
+    expect(() => withZephyr({ target: 'android' })).not.toThrow();
   });
 });

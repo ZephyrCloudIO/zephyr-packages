@@ -107,8 +107,8 @@ describe('ZephyrEngine.upload_assets', () => {
     expect(uploadedOptions().snapshot.assets).toHaveProperty(ZEPHYR_MANIFEST_FILENAME);
   });
 
-  it('uploads the tap-app target without target-specific Federation metadata', async () => {
-    const engine = readyEngine('tap-app');
+  it('uploads a native target without target-specific Federation metadata', async () => {
+    const engine = readyEngine('ios');
     const app = asset('index.html', '<main>app</main>');
     const assetsMap: ZeBuildAssetsMap = { [app.hash]: app };
 
@@ -119,7 +119,7 @@ describe('ZephyrEngine.upload_assets', () => {
     });
 
     expect(uploadedOptions().snapshot).toMatchObject({
-      target: 'tap-app',
+      target: 'ios',
       mfConfigs: [],
     });
     expect(mocks.uploadStrategy).toHaveBeenCalledOnce();

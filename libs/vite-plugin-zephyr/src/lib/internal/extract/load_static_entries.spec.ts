@@ -18,23 +18,29 @@ describe('load_static_entries', () => {
     mockReadDirRecursiveWithContents.mockResolvedValue([]);
   });
 
-  it('reads ignored TAP package paths without suppressing filesystem errors', async () => {
-    await load_static_entries({ root: '/repo', outDir: 'dist', target: 'tap-app' });
-
-    expect(mockReadDirRecursiveWithContents).toHaveBeenCalledWith(
-      path.resolve('/repo', 'dist'),
-      {
-        includeIgnoredPaths: true,
-        failOnError: true,
-      }
-    );
-  });
-
   it('uses the ordinary recursive-reader defaults for web output', async () => {
     await load_static_entries({ root: '/repo', outDir: 'dist' });
 
     expect(mockReadDirRecursiveWithContents).toHaveBeenCalledWith(
       path.resolve('/repo', 'dist')
     );
+  });
+
+  it('publishes output files under their forward-slash relative paths', async () => {
+    mockReadDirRecursiveWithContents.mockResolvedValue([
+      {
+        fullPath: '/repo/dist/assets/app.js',
+        relativePath: 'assets\\app.js',
+        content: Buffer.from('console.log(1)'),
+      },
+    ]);
+
+    const [asset] = await load_static_entries({ root: '/repo', outDir: 'dist' });
+
+    expect(asset).toMatchObject({
+      fileName: 'assets/app.js',
+      name: 'app.js',
+      type: 'asset',
+    });
   });
 });

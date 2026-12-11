@@ -116,7 +116,7 @@ describe('read-dir-recursive', () => {
     expect(relativePaths).not.toContain('Thumbs.db');
   });
 
-  it('can retain every opaque artifact and fail closed for locked package output', async () => {
+  it('can include normally ignored paths when asked', async () => {
     await Promise.all([
       mkdir(join(tempRoot, 'a', 'node_modules', 'locked'), { recursive: true }),
       mkdir(join(tempRoot, 'a', '.git'), { recursive: true }),
@@ -139,7 +139,7 @@ describe('read-dir-recursive', () => {
     expect(relativePaths).toContain('Thumbs.db');
   });
 
-  it('surfaces a missing locked-package output root', async () => {
+  it('surfaces a missing output root when failOnError is set', async () => {
     await expect(
       readDirRecursiveWithContents(join(tempRoot, 'missing'), { failOnError: true })
     ).rejects.toMatchObject({ code: 'ENOENT' });

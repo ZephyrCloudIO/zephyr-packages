@@ -55,8 +55,8 @@ ze-cli NODE_ENV=production webpack
 # Mark as SSR build
 ze-cli --ssr pnpm build
 
-# Build and publish a TAP package. CLI options for run appear before the build command.
-ze-cli --target tap-app --metadata ./dist/zephyr-publication.json pnpm build
+# Attach Module Federation metadata. CLI options for run appear before the build command.
+ze-cli --metadata ./dist/zephyr-publication.json pnpm build
 ```
 
 ### Deploy Command
@@ -79,8 +79,8 @@ ze-cli deploy ./dist --target ios
 # Publish a worker build (worker builds are published with ze-cli only)
 ze-cli deploy ./dist --target worker
 
-# Publish a TAP mini-app artifact
-ze-cli deploy ./dist --target tap-app --metadata ./dist/zephyr-publication.json
+# Attach Module Federation metadata from a sidecar
+ze-cli deploy ./dist --metadata ./dist/zephyr-publication.json
 
 # Mark as SSR
 ze-cli deploy ./dist --ssr
@@ -115,16 +115,6 @@ deploy (`ZE10038`), and is absent otherwise. The message has no colors and no
 secrets. A successful result has no `ok` field, so use the exit code to tell a failure
 from a success.
 
-### Watch Command
-
-Publish the initial output and then publish each settled output change without
-rebuilding the TAP host. This command deliberately requires `--target tap-app`:
-
-```bash
-# The Zephyr control plane authorizes the development tag; the CLI never creates one locally.
-ze-cli watch ./dist --target tap-app --metadata ./dist/zephyr-publication.json
-```
-
 ### Doctor Command
 
 Inspect a project or monorepo without installing dependencies, evaluating config
@@ -146,7 +136,8 @@ Doctor statically checks:
   Rsbuild/Rspack, and other supported bundler versions.
 - Rsbuild `output.assetPrefix`, explicit `source.entry`, exposes, object-form
   remotes, and `zephyr:dependencies` alias correspondence.
-- Web watch scripts versus TAP-only `ze-cli watch --target tap-app --metadata`.
+- Watch scripts: the bundler's watch mode (`rsbuild build --watch`) and scripts that
+  call `ze-cli watch`, which ze-cli does not provide.
 - `.mf/typesGenerate.log`, `node_modules/.federation` temporary artifacts,
   `@mf-types.zip`, and safe DTS diagnostic commands.
 
@@ -254,16 +245,14 @@ Every finding contains `code`, `severity`, `message`, structured `evidence`, and
 | `ZD0410` | Module Federation expose key invalid                  |
 | `ZD0411` | Module Federation remotes are not object-form         |
 | `ZD0412` | Remote aliases and `zephyr:dependencies` keys differ  |
-| `ZD0501` | Web project uses TAP-only `ze-cli watch`              |
-| `ZD0502` | TAP watch target missing                              |
-| `ZD0503` | TAP watch metadata sidecar missing                    |
+| `ZD0501` | Script uses `ze-cli watch`, which does not exist      |
 | `ZD0601` | Module Federation DTS diagnostic failure found        |
 
 ## Skip mode
 
 Set `ZE_DISABLED=true` to build without Zephyr. `ze-cli run` runs your build command,
-and `ze-cli deploy` and `ze-cli watch` do nothing. None of them contacts Zephyr, reads
-a token, or needs git information. Each prints:
+and `ze-cli deploy` does nothing. Neither contacts Zephyr, reads a token, or needs git
+information. Both print:
 
 ```text
 The bundle is built. The bundle is not deployed. Zephyr is disabled (ZE_DISABLED).
@@ -286,61 +275,44 @@ the wrapped build already runs a Zephyr plugin, both print the line.
 ## Options
 
 - `--ssr` - Mark this snapshot as server-side rendered
-- `--target, -t <target>` - Build target: `web`, `ios`, `android`, `tap-app`, or `worker` (default: `web`)
-- `--metadata <path>` - JSON Module Federation sidecar. Required with `--target tap-app`.
-- `--debounce <milliseconds>` - Delay a `watch` publication until output changes settle (default: `250`)
+- `--target, -t <target>` - Build target: `web`, `ios`, `android`, or `worker` (default: `web`)
+- `--metadata <path>` - Optional JSON Module Federation metadata sidecar
 - `--format <json|text>` - Doctor report format, or deploy result format (default: `text`)
 - `--online` - Doctor only: also check the API, gateway, token, application configuration and edge URL
 - `--timeout <milliseconds>` - Doctor `--online` only: limit for each check (default: `5000`)
 - `--verbose, -v` - Enable verbose output
 - `--help, -h` - Show help message
 
-### TAP metadata sidecar
+### Module Federation metadata sidecar
 
-TAP SDK builds must pass `--metadata <path>` for `run`, `deploy`, and `watch`.
-The file is JSON emitted by the SDK; it keeps each independently addressable
-container in both the snapshot (`mfConfigs`) and build statistics (`federation`).
-The CLI rejects a TAP upload if the sidecar is missing, malformed, empty, or if
-an entry's `federation.remote` does not match its `mfConfigs.filename`.
+`run` and `deploy` accept an optional `--metadata <path>`, resolved from the current
+directory. The file is JSON with any of `mfConfigs` (kept on the snapshot),
+`federation` (kept in build statistics) and the legacy single `mfConfig`. The CLI
+rejects a sidecar that cannot be read or parsed, has an unknown top-level field, or
+names a container or entry twice.
 
 ```json
 {
   "mfConfigs": [
     {
-      "name": "desktop",
-      "filename": "targets/desktop/remoteEntry.mjs",
-      "library": { "type": "module" },
-      "exposes": { "./ui": "./src/desktop.ts" }
-    },
-    {
-      "name": "quickjs",
-      "filename": "targets/quickjs/remoteEntry.mjs",
-      "library": { "type": "module" },
-      "exposes": { "./background": "./src/quickjs.ts" }
+      "name": "host",
+      "filename": "host/remoteEntry.js",
+      "exposes": { "./App": "./src/App.tsx" }
     }
   ],
   "federation": [
     {
-      "name": "desktop",
-      "remote": "targets/desktop/remoteEntry.mjs",
-      "mf_manifest": "targets/desktop/mf-manifest.json",
-      "library_type": "module"
-    },
-    {
-      "name": "quickjs",
-      "remote": "targets/quickjs/remoteEntry.mjs",
-      "library_type": "module"
+      "name": "host",
+      "remote": "host/remoteEntry.js",
+      "mf_manifest": "host/mf-manifest.json"
     }
   ]
 }
 ```
 
-Both arrays must be non-empty and represent the same containers. A single
-container also gets the legacy `mfConfig` snapshot field; multi-container
-sidecars intentionally do not choose an arbitrary first entry. The CLI accepts
-an explicit `mfConfig` only for a TAP sidecar containing that same one container.
-For `run`, place the options before the build command because the SDK creates the
-sidecar during the build. For `watch`, the sidecar is reread for every snapshot.
+A sidecar with one container in `mfConfigs` also gets the legacy `mfConfig` snapshot
+field; multi-container sidecars do not choose an arbitrary first entry. For `run`,
+place the options before the build command, because the build can create the sidecar.
 
 ## How It Works
 

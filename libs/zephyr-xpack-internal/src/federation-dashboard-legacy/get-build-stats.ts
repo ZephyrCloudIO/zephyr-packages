@@ -1,11 +1,5 @@
 import type { ZephyrEngine } from 'zephyr-agent';
-import {
-  resolveMfManifestPath,
-  zeBuildDashData,
-  ze_log,
-  ZeErrors,
-  ZephyrError,
-} from 'zephyr-agent';
+import { resolveMfManifestPath, ze_log, ZeErrors, ZephyrError } from 'zephyr-agent';
 import type {
   ZephyrBuildStats,
   ZephyrModuleFederationBuildMetadata,
@@ -143,22 +137,6 @@ export async function getBuildStats<ZephyrAgentProps extends KnownAgentProps>({
     build_target,
     zephyrDependencies: ze_engine.zephyr_dependencies,
   };
-
-  if (build_target === 'tap-app') {
-    // The legacy dashboard graph was built around one container and historically
-    // rewrote/guessed graph state. TAP publication needs an immutable artifact envelope,
-    // so use the generic typed dash-data path and layer only the exact MF metadata onto
-    // it. This also keeps a multi-target package independent of legacy graph heuristics.
-    const baseline = await zeBuildDashData(ze_engine);
-    const tapBuildStats = {
-      ...baseline,
-      ...data_overrides,
-      project: legacyFederation?.name ?? app.name,
-      tags: baseline.tags ?? [],
-    } as ZephyrBuildStats;
-    ze_log.app('get tap-app build stats done.', tapBuildStats);
-    return tapBuildStats;
-  }
 
   const dashboardPlugin = new FederationDashboardPlugin({
     app,

@@ -18,7 +18,7 @@ export interface DeployOptions {
   target?: ZephyrBuildTarget;
   verbose?: boolean;
   ssr?: boolean;
-  /** JSON sidecar emitted by a TAP SDK or compatible bundler. */
+  /** JSON sidecar with Module Federation publication metadata. */
   metadataPath?: string;
   cwd: string;
 }
@@ -69,13 +69,8 @@ export async function deployCommand(
     logFn('info', `Uploading assets from: ${directoryPath}`);
   }
 
-  // Validate the SDK sidecar before opening a build session. A TAP publication must
-  // never reach the upload lifecycle without its typed Federation contract.
-  const publicationMetadata = await loadPublicationMetadata({
-    metadataPath,
-    cwd,
-    target,
-  });
+  // Validate the sidecar before opening a build session.
+  const publicationMetadata = await loadPublicationMetadata({ metadataPath, cwd });
 
   // Initialize ZephyrEngine with project root context
   const zephyr_engine = await ZephyrEngine.create({
@@ -95,7 +90,7 @@ export async function deployCommand(
   }
   let assetsMap;
   try {
-    assetsMap = await extractAssetsFromDirectory(directoryPath, { target });
+    assetsMap = await extractAssetsFromDirectory(directoryPath);
   } catch (error: unknown) {
     if (zephyr_engine.hasActiveBuild) {
       await zephyr_engine.build_failed(error);

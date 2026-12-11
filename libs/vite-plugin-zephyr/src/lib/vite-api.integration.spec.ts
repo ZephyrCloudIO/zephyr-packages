@@ -2,7 +2,7 @@
 //
 //   Scenario: the mocked agent keeps the real bundler target guard
 //     Given the spec replaces zephyr-agent with a partial mock
-//     Then assertZephyrBundlerBuildTarget is the real guard, so the plugin still rejects the worker target and unsupported targets while accepting web and tap-app
+//     Then assertZephyrBundlerBuildTarget is the real guard, so the plugin still rejects the worker target and unsupported targets while accepting web, ios and android
 //
 // The remaining scenarios are described by the test names in this file.
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -244,31 +244,6 @@ test('direct SSR build respects an explicit CSR snapshot override', async () => 
   expect(publishedPaths()).toContain('server-render.mjs');
   expect(mocks.engine.upload_assets.mock.calls[0][0]).toMatchObject({
     snapshotType: 'csr',
-  });
-});
-
-test('TAP server-shaped output defaults to CSR without inferring an SSR entry', async () => {
-  await build(ssrConfig([], { target: 'tap-app' }));
-
-  expect(publishedPaths()).toContain('server-render.mjs');
-  expect(mocks.engine.upload_assets.mock.calls[0][0]).toMatchObject({
-    snapshotType: 'csr',
-  });
-});
-
-test('TAP server output can explicitly opt into SSR with its emitted entry', async () => {
-  await build(
-    ssrConfig([], {
-      target: 'tap-app',
-      snapshotType: 'ssr',
-      entrypoint: 'server-render.mjs',
-    })
-  );
-
-  expect(publishedPaths()).toContain('server-render.mjs');
-  expect(mocks.engine.upload_assets.mock.calls[0][0]).toMatchObject({
-    snapshotType: 'ssr',
-    entrypoint: 'server-render.mjs',
   });
 });
 

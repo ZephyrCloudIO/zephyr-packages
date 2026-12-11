@@ -977,12 +977,9 @@ function inspectWatchMode(
   findings: DoctorFinding[]
 ): DoctorWatchState {
   const scriptNames: DoctorWatchState['scriptNames'] = [];
-  const scripts: Array<{
-    manifest: PackageManifest;
-    name: string;
-    command: string;
-  }> = [];
-  let tapProject = false;
+  const recommendedCommand = bundlers.some(({ name }) => name === 'rsbuild')
+    ? 'rsbuild build --watch'
+    : null;
 
   for (const manifest of manifests) {
     const manifestScripts = Object.entries(manifest.data.scripts ?? {});
@@ -994,97 +991,28 @@ function inspectWatchMode(
       scriptNames.push({ path: manifest.relativePath, names: matchedNames });
     }
     for (const [name, command] of manifestScripts) {
-      scripts.push({ manifest, name, command });
-      if (command.includes('--target tap-app')) tapProject = true;
-    }
-    if (
-      declaredPackageNames(manifest.data).includes('zephyr-tap-runtime') ||
-      manifest.data['zephyr:target'] === 'tap-app'
-    ) {
-      tapProject = true;
-    }
-  }
-
-  const zeCliWatchScripts = scripts.filter(({ command }) =>
-    /\bze-cli\s+watch\b/u.test(command)
-  );
-  if (!tapProject) {
-    for (const script of zeCliWatchScripts) {
+      if (!/\bze-cli\s+watch\b/u.test(command)) continue;
       findings.push({
-        code: DoctorFindingCode.WebWatchUsesTapCommand,
+        code: DoctorFindingCode.ZeCliWatchUnsupported,
         severity: 'error',
-        message: 'A web project uses the TAP-only ze-cli watch command.',
+        message: 'A script uses ze-cli watch, which ze-cli does not provide.',
         evidence: [
           {
-            path: script.manifest.relativePath,
-            detail: `script: ${boundedDetail(script.name)}`,
+            path: manifest.relativePath,
+            detail: `script: ${boundedDetail(name)}`,
           },
         ],
-        remediation:
-          'Use "rsbuild build --watch" for web projects. ze-cli watch is reserved for TAP packages.',
-      });
-    }
-    return {
-      mode: bundlers.some(({ name }) => name === 'rsbuild') ? 'web' : 'unknown',
-      scriptNames,
-      recommendedCommand: bundlers.some(({ name }) => name === 'rsbuild')
-        ? 'rsbuild build --watch'
-        : null,
-    };
-  }
-
-  if (zeCliWatchScripts.length === 0) {
-    findings.push({
-      code: DoctorFindingCode.TapWatchTargetMissing,
-      severity: 'error',
-      message: 'The TAP project does not define a ze-cli watch command.',
-      evidence: [
-        {
-          path: manifests[0]?.relativePath ?? 'package.json',
-          detail: 'missing: ze-cli watch --target tap-app',
-        },
-      ],
-      remediation:
-        'Add a watch script using ze-cli watch with --target tap-app and --metadata <sidecar.json>.',
-    });
-  }
-
-  for (const script of zeCliWatchScripts) {
-    if (!script.command.includes('--target tap-app')) {
-      findings.push({
-        code: DoctorFindingCode.TapWatchTargetMissing,
-        severity: 'error',
-        message: 'A TAP watch script is missing --target tap-app.',
-        evidence: [
-          {
-            path: script.manifest.relativePath,
-            detail: `script: ${boundedDetail(script.name)}`,
-          },
-        ],
-        remediation: 'Add --target tap-app to the ze-cli watch command.',
-      });
-    }
-    if (!script.command.includes('--metadata')) {
-      findings.push({
-        code: DoctorFindingCode.TapWatchMetadataMissing,
-        severity: 'error',
-        message: 'A TAP watch script is missing the publication metadata sidecar.',
-        evidence: [
-          {
-            path: script.manifest.relativePath,
-            detail: `script: ${boundedDetail(script.name)}`,
-          },
-        ],
-        remediation: 'Pass --metadata <sidecar.json> to ze-cli watch.',
+        remediation: recommendedCommand
+          ? `Use "${recommendedCommand}" with the Zephyr Rsbuild plugin instead of ze-cli watch.`
+          : "Use your bundler's watch mode with its Zephyr plugin instead of ze-cli watch.",
       });
     }
   }
 
   return {
-    mode: 'tap-app',
+    mode: recommendedCommand ? 'web' : 'unknown',
     scriptNames,
-    recommendedCommand:
-      'ze-cli watch ./dist --target tap-app --metadata ./dist/zephyr-publication.json',
+    recommendedCommand,
   };
 }
 

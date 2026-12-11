@@ -7,13 +7,13 @@ import {
 import { resolveFederationGraphConfiguration } from './utils/federation-dashboard-plugin/FederationDashboardPlugin';
 
 describe('getModuleFederationBuildMetadata', () => {
-  it('uses the immutable typed dash-data path for tap-app instead of legacy graph heuristics', async () => {
+  it('publishes every web container through the legacy graph without selecting the first', async () => {
     const engine = {
-      application_uid: 'org.project.tap',
+      application_uid: 'shell.project.org',
       applicationProperties: {
         org: 'org',
         project: 'project',
-        name: 'tap',
+        name: 'shell',
         version: '1.0.0',
       },
       gitProperties: {
@@ -22,47 +22,42 @@ describe('getModuleFederationBuildMetadata', () => {
           email: 'developer@example.test',
           branch: 'main',
           commit: 'abc123',
-          tags: [],
         },
       },
-      env: { isCI: false, target: 'tap-app' },
+      env: { isCI: false, target: 'web' },
       snapshotId: Promise.resolve('snapshot-1'),
       build_id: Promise.resolve('build-1'),
-      application_configuration: Promise.resolve({
-        EDGE_URL: 'https://edge.example.test',
-        DELIMITER: '-',
-        username: 'developer',
-        email: 'developer@example.test',
-      }),
       federated_dependencies: null,
-      npmProperties: {},
-      builder: 'rspack',
+      zephyr_dependencies: {},
     };
     const stats = {
-      get compilation() {
-        throw new Error('tap-app must not invoke legacy dashboard graph processing');
+      compilation: {
+        name: 'web',
+        options: { context: undefined },
+        chunks: new Set(),
+        namedChunks: new Map(),
       },
     };
 
     const result = await getBuildStats({
       stats: stats as never,
-      stats_json: {} as never,
+      stats_json: { modules: [], chunks: [], hash: 'hash', publicPath: '/' } as never,
       pluginOptions: {
         zephyr_engine: engine as never,
         mfConfig: [
           {
             apply() {},
             _options: {
-              name: 'desktop',
-              filename: 'targets/desktop/remoteEntry.mjs',
+              name: 'checkout',
+              filename: 'checkout/remoteEntry.js',
               library: { type: 'module' },
             },
           },
           {
             apply() {},
             _options: {
-              name: 'worker',
-              filename: 'targets/worker/remoteEntry.mjs',
+              name: 'cart',
+              filename: 'cart/remoteEntry.js',
               library: { type: 'module' },
             },
           },
@@ -72,20 +67,13 @@ describe('getModuleFederationBuildMetadata', () => {
       DELIMITER: '-',
     });
 
-    expect(result.build_target).toBe('tap-app');
-    expect(result.project).toBe('tap');
+    expect(result.build_target).toBe('web');
+    expect(result.project).toBe('shell');
     expect(result.remote).toBeUndefined();
     expect(result.federation).toEqual([
-      expect.objectContaining({
-        name: 'desktop',
-        remote: 'targets/desktop/remoteEntry.mjs',
-      }),
-      expect.objectContaining({
-        name: 'worker',
-        remote: 'targets/worker/remoteEntry.mjs',
-      }),
+      expect.objectContaining({ name: 'checkout', remote: 'checkout/remoteEntry.js' }),
+      expect.objectContaining({ name: 'cart', remote: 'cart/remoteEntry.js' }),
     ]);
-    expect(result.modules).toEqual([]);
   });
 
   it('labels webpack and rspack build stats with the engine Build Env', async () => {
@@ -140,8 +128,8 @@ describe('getModuleFederationBuildMetadata', () => {
         {
           apply() {},
           _options: {
-            name: 'desktop',
-            filename: 'targets/desktop/remoteEntry.mjs',
+            name: 'checkout',
+            filename: 'checkout/remoteEntry.js',
             remotes: { shell: 'shell@https://example.test/shell.mjs' },
           },
         },
@@ -149,8 +137,8 @@ describe('getModuleFederationBuildMetadata', () => {
           apply() {},
           options: {
             config: {
-              name: 'worker',
-              filename: 'targets/worker/remoteEntry.mjs',
+              name: 'cart',
+              filename: 'cart/remoteEntry.js',
               remotes: [
                 'shell@https://example.test/shell.mjs',
                 'runtime@https://example.test/runtime.mjs',
@@ -160,14 +148,14 @@ describe('getModuleFederationBuildMetadata', () => {
         },
       ],
       { name: 'stale-single-container' },
-      'tap-shell'
+      'shell'
     );
 
     expect(graph.configurations).toEqual([
-      expect.objectContaining({ name: 'desktop' }),
-      expect.objectContaining({ name: 'worker' }),
+      expect.objectContaining({ name: 'checkout' }),
+      expect.objectContaining({ name: 'cart' }),
     ]);
-    expect(graph.graphConfiguration).toEqual({ name: 'tap-shell' });
+    expect(graph.graphConfiguration).toEqual({ name: 'shell' });
     expect(graph.remoteNames).toEqual([
       'shell',
       'shell@https://example.test/shell.mjs',
@@ -177,20 +165,20 @@ describe('getModuleFederationBuildMetadata', () => {
 
   it('publishes manifest, ESM library, exposes, and shared metadata', () => {
     const exposes = {
-      './desktop': './src/desktop.ts',
-      './mobile': './src/mobile.ts',
+      './checkout': './src/checkout.ts',
+      './cart': './src/cart.ts',
     };
     const shared = {
-      '@tap/sdk': { singleton: true, requiredVersion: '^1.0.0' },
+      '@acme/design-system': { singleton: true, requiredVersion: '^1.0.0' },
     };
 
     const metadata = getModuleFederationBuildMetadata({
       apply() {},
       _options: {
         name: 'planetscale',
-        filename: 'remoteEntry.mjs',
+        filename: 'remoteEntry.js',
         library: { type: 'module' },
-        manifest: { filePath: 'federation', fileName: 'tap-app' },
+        manifest: { filePath: 'federation', fileName: 'shell' },
         exposes,
         shared,
       },
@@ -199,8 +187,8 @@ describe('getModuleFederationBuildMetadata', () => {
     expect(metadata).toEqual([
       {
         name: 'planetscale',
-        remote: 'remoteEntry.mjs',
-        mf_manifest: 'federation/tap-app.json',
+        remote: 'remoteEntry.js',
+        mf_manifest: 'federation/shell.json',
         library_type: 'module',
         exposes,
         shared,
@@ -211,24 +199,24 @@ describe('getModuleFederationBuildMetadata', () => {
   it('publishes every independent federation config instead of selecting the first', () => {
     const metadata = getModuleFederationBuildMetadata([
       {
-        name: 'DesktopContainer',
+        name: 'CheckoutContainer',
         apply() {},
         _options: {
-          name: 'desktop',
-          filename: 'targets/desktop/remoteEntry.mjs',
+          name: 'checkout',
+          filename: 'checkout/remoteEntry.js',
           library: { type: 'module' },
-          manifest: { filePath: 'targets/desktop', fileName: 'mf-manifest' },
-          exposes: { './ui/desktop': './src/desktop.ts' },
+          manifest: { filePath: 'checkout', fileName: 'mf-manifest' },
+          exposes: { './ui/checkout': './src/checkout.ts' },
         },
       },
       {
-        name: 'WorkerContainer',
+        name: 'CartContainer',
         apply() {},
         _options: {
-          name: 'worker',
-          filename: 'targets/worker/remoteEntry.mjs',
+          name: 'cart',
+          filename: 'cart/remoteEntry.js',
           library: { type: 'module' },
-          manifest: { filePath: 'targets/worker', fileName: 'mf-manifest' },
+          manifest: { filePath: 'cart', fileName: 'mf-manifest' },
           exposes: { './background': './src/background.ts' },
         },
       },
@@ -236,14 +224,14 @@ describe('getModuleFederationBuildMetadata', () => {
 
     expect(metadata).toEqual([
       expect.objectContaining({
-        name: 'desktop',
-        remote: 'targets/desktop/remoteEntry.mjs',
-        mf_manifest: 'targets/desktop/mf-manifest.json',
+        name: 'checkout',
+        remote: 'checkout/remoteEntry.js',
+        mf_manifest: 'checkout/mf-manifest.json',
       }),
       expect.objectContaining({
-        name: 'worker',
-        remote: 'targets/worker/remoteEntry.mjs',
-        mf_manifest: 'targets/worker/mf-manifest.json',
+        name: 'cart',
+        remote: 'cart/remoteEntry.js',
+        mf_manifest: 'cart/mf-manifest.json',
       }),
     ]);
   });
@@ -252,8 +240,8 @@ describe('getModuleFederationBuildMetadata', () => {
     const plugin = {
       apply() {},
       _options: {
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'checkout',
+        filename: 'checkout/remoteEntry.js',
         library: { type: 'module' },
         dts: { generateTypes: false },
       },
@@ -263,8 +251,8 @@ describe('getModuleFederationBuildMetadata', () => {
 
     expect(configs).toEqual([
       {
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'checkout',
+        filename: 'checkout/remoteEntry.js',
         library: { type: 'module' },
         dts: { generateTypes: false },
       },
@@ -273,30 +261,30 @@ describe('getModuleFederationBuildMetadata', () => {
   });
 
   it('deduplicates exact repeated configs but rejects conflicting identities', () => {
-    const desktop = {
+    const checkout = {
       apply() {},
       _options: {
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'checkout',
+        filename: 'checkout/remoteEntry.js',
       },
     };
 
-    expect(getModuleFederationConfigs([desktop, { ...desktop, apply() {} }])).toEqual([
-      desktop._options,
+    expect(getModuleFederationConfigs([checkout, { ...checkout, apply() {} }])).toEqual([
+      checkout._options,
     ]);
 
     expect(() =>
       getModuleFederationBuildMetadata([
-        desktop,
+        checkout,
         {
           apply() {},
           _options: {
-            name: 'desktop',
-            filename: 'targets/worker/remoteEntry.mjs',
+            name: 'checkout',
+            filename: 'cart/remoteEntry.js',
           },
         },
       ])
-    ).toThrow('Conflicting Module Federation metadata for name:desktop.');
+    ).toThrow('Conflicting Module Federation metadata for name:checkout.');
   });
 
   it('preserves an explicitly disabled manifest', () => {

@@ -19,7 +19,7 @@ import {
 } from 'zephyr-xpack-internal';
 
 export interface ZephyrRsbuildPluginOptions {
-  /** Zephyr build target, including the `tap-app` mini-app artifact family. */
+  /** Zephyr build target: `web`, `ios` or `android`. */
   target?: ZephyrBundlerBuildTarget;
   wait_for_index_html?: boolean;
   hooks?: ZephyrBuildHooks;

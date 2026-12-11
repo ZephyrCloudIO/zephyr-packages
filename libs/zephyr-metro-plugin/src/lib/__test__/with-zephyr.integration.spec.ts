@@ -230,7 +230,7 @@ describe('withZephyr integration', () => {
       process.env['ZE_DISABLED'] = 'true';
 
       expect(() => withZephyr({ target: 'tap-app' as never })).toThrow(
-        'Metro cannot publish tap-app artifacts.'
+        'must be "ios" or "android"; received "tap-app".'
       );
     });
 
@@ -249,7 +249,7 @@ describe('withZephyr integration', () => {
       const { ZephyrEngine } = await import('zephyr-agent');
 
       expect(() => withZephyr({ target: 'tap-app' as never })).toThrow(
-        'Metro cannot publish tap-app artifacts.'
+        'must be "ios" or "android"; received "tap-app".'
       );
       expect(ZephyrEngine.create).not.toHaveBeenCalled();
     });

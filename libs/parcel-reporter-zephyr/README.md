@@ -84,31 +84,24 @@ The plugin works out of the box with minimal configuration. It will automaticall
 - Upload to Zephyr Cloud during the build process
 - Enable deployment capabilities for your application
 
-### TAP package target
+### Module Federation metadata
 
-For a TAP package, use the programmatic reporter factory and select the `tap-app`
-artifact family:
+Parcel does not discover Module Federation containers. To record them with the
+snapshot, create the reporter programmatically and pass the config and build-stat
+records together:
 
 ```js
 const { createZephyrReporter } = require('parcel-reporter-zephyr');
 
 const reporter = createZephyrReporter({
-  target: 'tap-app',
-  mfConfigs: [
-    { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
-    { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' },
-  ],
-  federation: [
-    { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs', library_type: 'module' },
-    { name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs', library_type: 'module' },
-  ],
+  mfConfigs: [{ name: 'shell', filename: 'shell/remoteEntry.js' }],
+  federation: [{ name: 'shell', remote: 'shell/remoteEntry.js' }],
 });
 ```
 
-Both arrays must be non-empty, have the same containers, and pair each `name` with
-`filename === remote`. The reporter rejects incomplete or mismatched TAP metadata. A
-single valid container also supplies the legacy `mfConfig`; multi-container builds
-retain only the full arrays rather than choosing an arbitrary container.
+A single container with a `name` and `filename` also supplies the legacy `mfConfig`;
+multi-container builds retain only the full arrays rather than choosing an arbitrary
+container.
 
 ## Features
 

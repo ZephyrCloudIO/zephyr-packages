@@ -11,7 +11,7 @@ describe('zeBuildDashData', () => {
       application_uid: 'app.repo.org',
       env: {
         isCI: false,
-        target: 'tap-app',
+        target: 'android',
         env: 'staging',
       },
       gitProperties: {
@@ -50,8 +50,8 @@ describe('zeBuildDashData', () => {
     expect(stats.environment).toBe('staging');
     expect(stats.context).toMatchObject({
       env: 'staging',
-      target: 'tap-app',
+      target: 'android',
     });
-    expect(stats.build_target).toBe('tap-app');
+    expect(stats.build_target).toBe('android');
   });
 });

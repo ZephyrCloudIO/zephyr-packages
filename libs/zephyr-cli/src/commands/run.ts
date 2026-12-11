@@ -20,7 +20,7 @@ export interface RunOptions {
   target?: ZephyrBuildTarget;
   verbose?: boolean;
   ssr?: boolean;
-  /** JSON sidecar emitted by a TAP SDK or compatible bundler. */
+  /** JSON sidecar with Module Federation publication metadata. */
   metadataPath?: string;
   cwd: string;
 }
@@ -178,13 +178,9 @@ export async function runCommand(options: RunOptions): Promise<void> {
     });
   }
 
-  // The SDK writes this during the build command, so load it only after output exists
+  // The build command can write this sidecar, so load it only after output exists
   // but before opening a Zephyr build session.
-  const publicationMetadata = await loadPublicationMetadata({
-    metadataPath,
-    cwd,
-    target,
-  });
+  const publicationMetadata = await loadPublicationMetadata({ metadataPath, cwd });
 
   // Determine the primary build tool for ZephyrEngine
   const primaryTool = detectedCommands[0]?.tool || 'unknown';
@@ -207,7 +203,7 @@ export async function runCommand(options: RunOptions): Promise<void> {
   log('info', 'Extracting assets from output directory...');
   let assetsMap;
   try {
-    assetsMap = await extractAssetsFromDirectory(outputDir, { target });
+    assetsMap = await extractAssetsFromDirectory(outputDir);
   } catch (error: unknown) {
     if (zephyr_engine.hasActiveBuild) {
       await zephyr_engine.build_failed(error);

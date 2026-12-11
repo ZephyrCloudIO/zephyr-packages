@@ -53,10 +53,8 @@ Add `--skill zephyr-module-federation` if the application uses Module Federation
 
 ### Native target compatibility
 
-This adapter publishes React Native bundles for `ios` and `android` only.
-`tap-app` is rejected before Re.Pack resolves remotes or creates a Zephyr build,
-because Re.Pack does not produce the generic ESM artifact required by TAP apps.
-Use an ESM-capable Zephyr adapter for TAP apps instead.
+This adapter publishes React Native bundles for `ios` and `android` only. Any other
+target is rejected before Re.Pack resolves remotes or creates a Zephyr build.
 
 Hosts that consume per-platform remote environments can use the `${target}` selector
 placeholder, for example `"remote": "zephyr:remote.project.org@dev-${target}"` in

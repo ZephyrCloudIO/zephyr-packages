@@ -4,25 +4,13 @@ import {
   ze_log,
   type ZephyrBuildHooks,
   type ZephyrBundlerBuildTarget,
-  type ZephyrBuildTarget,
 } from 'zephyr-agent';
 
 const pluginName = 'zephyr-modernjs-plugin';
 const isDev = process.env['NODE_ENV'] === 'development';
 
-/**
- * The development-server workaround rewrites emitted runtime behavior. A TAP package
- * carries SDK-locked output, so it must never opt into that rewrite.
- */
-export function shouldApplyDevPublicPathFix(
-  target: ZephyrBuildTarget | undefined,
-  development = isDev
-): boolean {
-  return development && target !== 'tap-app';
-}
-
 export interface ZephyrModernjsPluginOptions {
-  /** Zephyr build target, including the `tap-app` mini-app artifact family. */
+  /** Zephyr build target: `web`, `ios` or `android`. */
   target?: ZephyrBundlerBuildTarget;
   wait_for_index_html?: boolean;
   hooks?: ZephyrBuildHooks;
@@ -55,19 +43,17 @@ export const withZephyr = (
       });
     },
 
-    usePlugins: shouldApplyDevPublicPathFix(zephyrOptions?.target)
-      ? [zephyrFixPublicPath(zephyrOptions?.target)]
-      : [],
+    usePlugins: isDev ? [zephyrFixPublicPath()] : [],
   };
 };
 
-function zephyrFixPublicPath(target: ZephyrBuildTarget | undefined): CliPlugin<AppTools> {
+function zephyrFixPublicPath(): CliPlugin<AppTools> {
   return {
     name: 'zephyr-publicpath-fix',
     pre: [pluginName],
     setup(api) {
       api['modifyRspackConfig'](async (config, { isServer }) => {
-        if (!isServer && target !== 'tap-app') {
+        if (!isServer) {
           ze_log.misc('Modifying publicPath for Dev Server');
           config.output = { ...config.output, publicPath: 'auto' };
         }

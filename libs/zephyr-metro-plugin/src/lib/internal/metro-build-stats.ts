@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import type { ZephyrEngine } from 'zephyr-agent';
-import { ZE_ENV, type ZephyrBuildStats } from 'zephyr-edge-contract';
+import type { ZephyrBuildStats } from 'zephyr-edge-contract';
 
 interface PnpmWorkspaceCatalogs {
   catalog?: Record<string, string>;
@@ -16,7 +16,6 @@ export async function createMinimalBuildStats(
   const app = zephyr_engine.applicationProperties;
   const { git } = zephyr_engine.gitProperties;
   const { isCI, env, target } = zephyr_engine.env;
-  const resolvedEnv = env ?? ZE_ENV();
 
   const version = (await zephyr_engine.snapshotId) || '0.0.0';
   const application_uid = zephyr_engine.application_uid;
@@ -34,14 +33,14 @@ export async function createMinimalBuildStats(
     context: {
       isCI,
       username,
-      env: resolvedEnv,
+      env,
       target,
     },
     tags: [],
     edge: { url: EDGE_URL, delimiter: DELIMITER },
     platform: PLATFORM as any,
     type: 'app' as any,
-    environment: resolvedEnv ?? '',
+    environment: env ?? '',
     default: false,
     overrides: [],
     modules: [],

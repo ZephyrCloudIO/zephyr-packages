@@ -4,10 +4,16 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createJiti } from 'jiti';
 import { ZeErrors, ZephyrError } from '../errors';
 import { redactString } from '../security/redaction';
+import { ZE_TARGET_PLACEHOLDER } from './ze-util-parse-ze-dependencies';
 
-/** User-authored Zephyr project configuration. */
 export type ZephyrDependencyUrlMode = 'selector' | 'version';
 
+/**
+ * Fields every integration accepts in `zephyr.config.*`. Integration-specific fields
+ * (e.g. `embedRemotes`) are typed by the integration that acts on them and exported from
+ * it; the loader below still parses and validates them. New user-facing options belong in
+ * `zephyr.config.*`, not in `withZephyr(...)` parameters.
+ */
 export interface ZephyrConfig {
   /** Overrides the organization inferred from the Git remote. */
   org?: string;
@@ -26,13 +32,35 @@ export interface ZephyrConfig {
    * and Re.Pack plugins act on it. Their `withZephyr({ runtimeManifest })` option wins.
    */
   runtimeManifest?: string;
+  /**
+   * The config-file form of `ZE_ENV`: the Build Env of the upload, which a tag's Build
+   * Env condition matches. It is not the name of an application environment. `${target}`
+   * is replaced with the build target, so `production-${target}` gives an iOS build the
+   * Build Env `production-ios`; other `${...}` placeholders are rejected. A non-empty
+   * `ZE_ENV` wins over this field. Every upload gets it, from any machine or branch:
+   * leave it `undefined` outside CI, or give the tag an `isCI` or branch condition, to
+   * keep local builds out of the tag.
+   */
+  buildEnv?: string;
 }
 
 export type ResolvedZephyrConfig = Readonly<
   Omit<ZephyrConfig, 'remoteDependencies'> & {
     remoteDependencies?: Readonly<Record<string, string>>;
+    /**
+     * Parsed embedRemotes (typed for users as EmbedRemotesConfig in
+     * zephyr-native-internal); present only when enabled.
+     */
+    embedRemotes?: ResolvedEmbedRemotes;
   }
 >;
+
+/** Parsed `embedRemotes`. */
+type ResolvedEmbedRemotes = Readonly<{
+  exclude: readonly string[];
+  /** Levels of remotes to embed: 1 is the host's own remotes, 2 adds theirs, and so on. */
+  depth: number;
+}>;
 
 const CONFIG_FILE_NAMES = [
   'zephyr.config.ts',
@@ -43,13 +71,15 @@ const CONFIG_FILE_NAMES = [
   'zephyr.config.cjs',
 ] as const;
 
-const CONFIG_FIELDS = new Set<keyof ZephyrConfig>([
+const CONFIG_FIELDS = new Set<string>([
   'org',
   'project',
   'appName',
   'remoteDependencies',
   'dependencyUrlMode',
   'runtimeManifest',
+  'embedRemotes',
+  'buildEnv',
 ]);
 
 const CONFIG_ERROR_MAX_LENGTH = 1_000;
@@ -218,9 +248,7 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     throwConfigError(configPath, 'default export must be an object');
   }
 
-  const unknownFields = Object.keys(value).filter(
-    (field) => !CONFIG_FIELDS.has(field as keyof ZephyrConfig)
-  );
+  const unknownFields = Object.keys(value).filter((field) => !CONFIG_FIELDS.has(field));
   if (unknownFields.length > 0) {
     throwConfigError(
       configPath,
@@ -241,6 +269,8 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     'runtimeManifest',
     configPath
   );
+  const embedRemotes = readEmbedRemotes(value['embedRemotes'], configPath);
+  const buildEnv = readBuildEnv(value['buildEnv'], configPath);
 
   return Object.freeze({
     ...(org ? { org } : {}),
@@ -249,7 +279,57 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     ...(remoteDependencies ? { remoteDependencies } : {}),
     ...(dependencyUrlMode ? { dependencyUrlMode } : {}),
     ...(runtimeManifest ? { runtimeManifest } : {}),
+    ...(embedRemotes ? { embedRemotes } : {}),
+    ...(buildEnv ? { buildEnv } : {}),
   });
+}
+
+const EMBED_REMOTES_FIELDS = new Set(['exclude', 'depth']);
+
+function readEmbedRemotes(
+  value: unknown,
+  configPath: string
+): ResolvedEmbedRemotes | undefined {
+  if (value === undefined || value === false) {
+    return undefined;
+  }
+  if (value === true) {
+    return Object.freeze({ exclude: Object.freeze([]), depth: 1 });
+  }
+  if (!isObject(value)) {
+    throwConfigError(
+      configPath,
+      'embedRemotes must be true, false, or { exclude?: string[], depth?: number }'
+    );
+  }
+
+  const unknownFields = Object.keys(value).filter(
+    (field) => !EMBED_REMOTES_FIELDS.has(field)
+  );
+  if (unknownFields.length > 0) {
+    throwConfigError(
+      configPath,
+      `embedRemotes has unknown field${unknownFields.length === 1 ? '' : 's'}: ${unknownFields.join(', ')}`
+    );
+  }
+
+  const depth = value['depth'] === undefined ? 1 : value['depth'];
+  if (!Number.isInteger(depth) || (depth as number) < 1) {
+    throwConfigError(configPath, 'embedRemotes.depth must be a positive integer');
+  }
+
+  const exclude = value['exclude'] === undefined ? [] : value['exclude'];
+  if (
+    !Array.isArray(exclude) ||
+    !exclude.every((name) => typeof name === 'string' && name.trim() !== '')
+  ) {
+    throwConfigError(
+      configPath,
+      'embedRemotes.exclude must be an array of non-empty strings'
+    );
+  }
+  const names = [...new Set((exclude as string[]).map((name) => name.trim()))];
+  return Object.freeze({ exclude: Object.freeze(names), depth: depth as number });
 }
 
 function readDependencyUrlMode(
@@ -268,9 +348,27 @@ function readDependencyUrlMode(
   return value;
 }
 
+/**
+ * A Build Env with a placeholder other than `${target}` would never match a tag
+ * condition.
+ */
+function readBuildEnv(value: unknown, configPath: string): string | undefined {
+  const buildEnv = readOptionalString(value, 'buildEnv', configPath);
+  const unsupported = buildEnv
+    ?.replaceAll(ZE_TARGET_PLACEHOLDER, '')
+    .match(/\$\{[^}]*\}?/)?.[0];
+  if (unsupported) {
+    throwConfigError(
+      configPath,
+      `buildEnv supports only the ${ZE_TARGET_PLACEHOLDER} placeholder, found ${unsupported}`
+    );
+  }
+  return buildEnv;
+}
+
 function readOptionalString(
   value: unknown,
-  field: 'org' | 'project' | 'appName' | 'runtimeManifest',
+  field: 'org' | 'project' | 'appName' | 'runtimeManifest' | 'buildEnv',
   configPath: string
 ): string | undefined {
   if (value === undefined) {

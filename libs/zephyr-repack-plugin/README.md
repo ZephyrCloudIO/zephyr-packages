@@ -173,7 +173,56 @@ module.exports = {
 };
 ```
 
-The build resolves the label's alias URL (never a version URL) and reports a Zephyr error when the label does not exist for that platform (fatal in CI or with `ZE_FAIL_BUILD=true`, like other Zephyr configuration errors). At runtime, the app's first remote request applies the `zephyr-manifest.json` persisted by the previous launch (its remote overrides and `ZE_PUBLIC_*` values), then refreshes the stored copy in the background; changes made in the dashboard apply on the next launch or `ZephyrNativeCache.reloadApp()`. The first launch, and apps without `zephyr-native-cache` registered, keep the build-time remotes and values. Use separate iOS and Android labels.
+The build resolves the label's alias URL (never a version URL). The label must exist, but it needs no version yet: the build that uploads its first version for the platform binds it and warns that the label has no version yet. The build reports a Zephyr error when the label does not exist or points at a version of another platform (fatal in CI or with `ZE_FAIL_BUILD=true`, like other Zephyr configuration errors). Tags and environments belong to an application, so create a new application before its label, either with the API (`POST /v2/organization/{organization}/project/{project}/application`) or with one build without `runtimeManifest`. At runtime, the app's first remote request applies the `zephyr-manifest.json` persisted by the previous launch (its remote overrides and `ZE_PUBLIC_*` values), then refreshes the stored copy in the background; changes made in the dashboard apply on the next launch or `ZephyrNativeCache.reloadApp()`. The first launch, and apps without `zephyr-native-cache` registered, keep the build-time remotes and values. Use separate iOS and Android labels.
+
+### Build Env
+
+`buildEnv` is the config-file form of `ZE_ENV`: the Build Env of the upload, which a tag's **Build Env** condition matches. It is not the name of an application environment. Xcode, Gradle and EAS Build run the bundle command without your shell's variables, so set it in `zephyr.config.*` instead of prefixing commands with `ZE_ENV`. `${target}` is replaced with the build platform:
+
+```js
+// zephyr.config.cjs
+module.exports = {
+  buildEnv: 'production-${target}', // production-ios, production-android
+};
+```
+
+A non-empty `ZE_ENV` wins over the file, so CI can still pick the Build Env for a single run. The build log names the source: `Using build env: production-ios (from zephyr.config)`. Only the `${target}` placeholder is supported.
+
+The committed field applies to every upload, from any machine and branch, so a local Release build would move a tag whose only condition is "Build Env is `production-ios`". Give the tag an `isCI` or branch condition as well, or set it only for CI builds: `buildEnv: process.env.CI ? 'production-${target}' : undefined`.
+
+## Embedded remotes (first-launch offline)
+
+A fresh install opened without network has no remotes, because they load from the network. Set `embedRemotes` in `zephyr.config.*` to ship a copy of every declared remote inside the iOS/Android app. It is a `zephyr.config.*` option only, not a `withZephyr` option.
+
+```ts
+// zephyr.config.ts
+import type { ZephyrRepackConfig } from 'zephyr-repack-plugin';
+
+export default { embedRemotes: { exclude: ['analytics'] } } satisfies ZephyrRepackConfig;
+```
+
+```js
+// zephyr.config.mjs
+/** @type {import('zephyr-repack-plugin').ZephyrRepackConfig} */
+export default { embedRemotes: true };
+```
+
+`true` embeds every remote the host declares; `{ exclude: [...] }` leaves the named remotes out (they behave as today). `false` or no value turns it off, and nothing changes.
+
+**Remotes of remotes.** `depth` (default `1`) sets how many levels to embed: `1` embeds the remotes the host declares, `2` also embeds the remotes those remotes declare (read from their `mf-manifest.json`), and so on. A remote reached twice, shared by two remotes or in a cycle, is embedded once. `exclude` names remotes at any level. A remote below the first level that cannot be embedded is skipped with a build warning naming the remote that declares it, so a broken remote of a remote never fails the host's build. Each level adds its files to the app. On `@module-federation/runtime` older than 2.5, the last `errorLoadRemote` plugin decides the result, so with `depth` above 1 a remote that sets its own `errorLoadRemote` fallback loses it; use runtime 2.5 or newer.
+
+```js
+// zephyr.config.cjs
+module.exports = { embedRemotes: { depth: 2 } };
+```
+
+- **Production builds only.** Other modes skip it.
+- **Requires `@callstack/repack` 5.1 or newer**: the runtime loads embedded files through `ScriptManager` hooks. The build fails on older versions. `zephyr-native-cache` is not needed.
+- **Same version as the build.** Each remote is downloaded as the build resolved it for the target platform (the `${target}` selector included): its `mf-manifest.json` and every JS file it lists for its container, exposed modules, and shared modules. The files are written where Re.Pack copies local chunks (`--assets-dest` on iOS, the `--bundle-output` directory on Android), so the native build packages them. Each build replaces the files an earlier build left there.
+- **The build fails** with `ZE10039` naming the remote when a remote did not resolve, one of its files cannot be downloaded, or two of its files share a name (Re.Pack loads local files by name). Fix it, or add the remote to `exclude`.
+- **Do not add your own `ScriptManager.shared.hooks.load` tap.** The plugin loads every script through that hook, and Re.Pack stops at the first tap that loads a script: a tap added before the plugin's turns the embedded fallback off, and one added after it never runs. The other `ScriptManager` hooks are unaffected.
+
+At runtime the embedded copy is the last resort, decided per remote: when the network cannot serve a remote's manifest (or its container), the app logs `[zephyr-embed] <remote>: network unavailable; using the copy embedded in the app` and loads every file of that remote from the app. Versions never mix within a remote. When a remote's manifest loads from the network but one of its chunks fails later, there is no embedded fallback. Remotes below `depth`, and chunks a remote creates that its `mf-manifest.json` does not list, are not embedded.
 
 ## Creation command
 

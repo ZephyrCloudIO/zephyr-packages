@@ -163,13 +163,9 @@ async function putObject(
   const start = Date.now();
   const headers: Record<string, string> = { ...signed, 'Content-Type': contentType };
   if (store.encoding) headers['Content-Encoding'] = store.encoding;
-  // Third-party bucket URL: its 401/403 is a signature refusal, not Zephyr auth, so keep
-  // the stored Zephyr credentials.
-  const [ok, cause] = await makeRequest(
-    url,
-    { method: 'PUT', headers, skipTokenCleanup: true },
-    bytes
-  );
+  // Third-party bucket URL: its 401/403 is a signature refusal, not Zephyr auth, so it
+  // must not opt into invalidating the stored Zephyr credentials.
+  const [ok, cause] = await makeRequest(url, { method: 'PUT', headers }, bytes);
   if (!ok) {
     const status = ZephyrError.is(cause, ZeErrors.ERR_AUTH_ERROR)
       ? 401

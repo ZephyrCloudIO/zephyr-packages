@@ -1,6 +1,7 @@
 import { CacheManager } from './CacheManager';
 import { CacheEvents } from './events';
 import NativeMFECache from './NativeMFECache';
+import type { BundleLoadEvent } from './events/types';
 import type {
   BundleMetadata,
   CacheStatusListener,
@@ -167,6 +168,35 @@ export class BundleCacheLayer {
     }
   }
 
+  /**
+   * Reports a bundle loaded from the copy embedded in the app (`embedRemotes`), keyed
+   * like the other statuses by the bundle URL path.
+   */
+  recordEmbeddedLoad(bundleUrl: string): void {
+    this.recordBundleLoad(
+      bundleUrl,
+      this.inferRemoteName(bundleUrl),
+      'embedded',
+      undefined,
+      undefined
+    );
+  }
+
+  /** True when every bundle is cached at its hash. No bundles is not a cached version. */
+  async hasCachedBundles(hashes: ReadonlyMap<string, string>): Promise<boolean> {
+    if (!NativeMFECache || hashes.size === 0) return false;
+    try {
+      await this.ensureInitialized();
+      for (const [bundleUrl, hash] of hashes) {
+        const cached = await this.cacheManager!.getCachedBundle(bundleUrl);
+        if (cached?.metadata.bundleHash !== hash) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // --- Polling: manifest re-check and pre-download ---
 
   /**
@@ -245,8 +275,10 @@ export class BundleCacheLayer {
       etag !== undefined && source.validated?.etag === etag
         ? source.validated
         : undefined;
-    const newHashes =
-      validated?.hashes ?? (await this.fetchBundleHashes(manifestUrl, source));
+    const fetched = validated
+      ? undefined
+      : await this.fetchBundleManifest(manifestUrl, source);
+    const newHashes = validated?.hashes ?? fetched?.hashes;
     if (!newHashes) return { checked: 0, updated: 0 };
 
     let checked = 0;
@@ -285,7 +317,14 @@ export class BundleCacheLayer {
       this.events.emitUpdateDownloaded(bundleUrl, remoteName, newHash);
     }
 
-    if (!validated) {
+    if (fetched) {
+      // Its bundles are cached now: with embedRemotes, a launch without network uses
+      // them instead of the copy embedded in the app.
+      globalThis.__ZEPHYR__?.runtime?.embeddedRemotes?.persistManifest?.(
+        manifestUrl,
+        fetched.manifest
+      );
+
       // Bundles whose bytes didn't change may now belong to a newer version.
       this.applyRefreshedVersions(
         await this.cacheManager!.refreshVersions(
@@ -333,13 +372,13 @@ export class BundleCacheLayer {
   }
 
   /**
-   * Read a remote's bundle manifest: bundle URL (container + exposed + shared) → hash.
-   * Undefined when the manifest could not be fetched.
+   * Read a remote's bundle manifest, with the hash of each bundle URL (container +
+   * exposed + shared). Undefined when the manifest could not be fetched.
    */
-  private async fetchBundleHashes(
+  private async fetchBundleManifest(
     manifestUrl: string,
     source: ManifestSource
-  ): Promise<Map<string, string> | undefined> {
+  ): Promise<{ manifest: unknown; hashes: Map<string, string> } | undefined> {
     const resp = await this.fetchManifest(manifestUrl);
     if (!resp.ok) {
       console.warn(
@@ -347,7 +386,8 @@ export class BundleCacheLayer {
       );
       return undefined;
     }
-    return source.extractHashes(await resp.json(), manifestUrl);
+    const manifest: unknown = await resp.json();
+    return { manifest, hashes: source.extractHashes(manifest, manifestUrl) };
   }
 
   private async fetchManifest(
@@ -451,7 +491,7 @@ export class BundleCacheLayer {
   private recordBundleLoad(
     bundleUrl: string,
     remoteName: string,
-    status: 'cache-hit' | 'downloaded' | 'skipped',
+    status: BundleLoadEvent['status'],
     hash: string | undefined,
     version: ZephyrVersionInfo | undefined
   ): void {
@@ -463,8 +503,9 @@ export class BundleCacheLayer {
       version,
       loadedAt: Date.now(),
     };
-    // 'skipped' bundles are still evaluated, through the network fallback in register.ts.
-    if (status === 'skipped') {
+    // 'skipped' bundles are still evaluated, through the network fallback in register.ts,
+    // and 'embedded' ones from the copy in the app; neither hash is known yet.
+    if (status === 'skipped' || status === 'embedded') {
       this.loadedHashes.set(getBundleCacheKey(bundleUrl), undefined);
     } else if (hash) {
       this.loadedHashes.set(getBundleCacheKey(bundleUrl), hash);

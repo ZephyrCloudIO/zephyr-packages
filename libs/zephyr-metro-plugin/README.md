@@ -308,6 +308,45 @@ A non-empty `ZE_ENV` wins over the file, so CI can still pick the Build Env for 
 
 The committed field applies to every upload, from any machine and branch, so a local Release build would move a tag whose only condition is "Build Env is `production-ios`". Give the tag an `isCI` or branch condition as well, or set it only for CI builds: `buildEnv: process.env.CI ? 'production-${target}' : undefined`.
 
+## Embedded remotes (first-launch offline)
+
+A fresh install opened without network has no remotes, because they load from the network. Set `embedRemotes` in `zephyr.config.*` to ship a copy of every declared remote inside the iOS/Android app. It is a `zephyr.config.*` option only, not a `withZephyr` option.
+
+```ts
+// zephyr.config.ts
+import type { ZephyrMetroConfig } from 'zephyr-metro-plugin';
+
+export default { embedRemotes: { exclude: ['analytics'] } } satisfies ZephyrMetroConfig;
+```
+
+```js
+// zephyr.config.mjs
+/** @type {import('zephyr-metro-plugin').ZephyrMetroConfig} */
+export default { embedRemotes: true };
+```
+
+`true` embeds every remote the host declares; `{ exclude: [...] }` leaves the named remotes out (they behave as today). `false` or no value turns it off, and nothing changes.
+
+**Remotes of remotes.** `depth` (default `1`) sets how many levels to embed: `1` embeds the remotes the host declares, `2` also embeds the remotes those remotes declare (read from their `mf-manifest.json`), and so on. A remote reached twice, shared by two remotes or in a cycle, is embedded once. `exclude` names remotes at any level. A remote below the first level that cannot be embedded is skipped with a build warning naming the remote that declares it, so a broken remote of a remote never fails the host's build. Each level adds its files to the app. On `@module-federation/runtime` older than 2.5, the last `errorLoadRemote` plugin decides the result, so with `depth` above 1 a remote that sets its own `errorLoadRemote` fallback loses it; use runtime 2.5 or newer.
+
+```js
+// zephyr.config.cjs: the Host and the remotes it loads
+module.exports = { embedRemotes: { depth: 2 } };
+```
+
+- **Production host bundles only.** `bundle-mf-host` embeds the remotes unless it runs in development mode. `bundle-mf-remote` never does, so a `zephyr.config.*` that a host shares with its remotes is safe.
+- **Same version as the build.** Each remote is downloaded as the build resolved it for the target platform (the `${target}` selector included): its `mf-manifest.json`, container, exposed modules, and shared bundles. The files are written next to `--bundle-output` (iOS: `--assets-dest` when set), where the Xcode and Gradle bundle steps package them. The build log lists each embedded remote and that directory. Each build replaces the files an earlier build left there, and Zephyr does not upload them with the host.
+- **The build fails** with `ZE10039` naming the remote when a remote did not resolve or one of its files cannot be downloaded. Fix it, or add the remote to `exclude`.
+- **Requires `zephyr-native-cache`.** The embedded files are app resources, and only `zephyr-native-cache`'s native module can read them. The build warns when `zephyr-native-cache` is not installed; at runtime, an app that does not call `ZephyrNativeCache.register()` logs `[zephyr-embed] <remote>: zephyr-native-cache is not registered…` and behaves as if the option were off.
+
+At runtime the embedded copy is the last resort, decided per remote when its manifest loads:
+
+1. **Network**: the latest released version, as today (bundles go through the `zephyr-native-cache` cache).
+2. **Cached version**: when the manifest request fails, the last manifest the network served is reused if every bundle it lists is cached (`[zephyr-embed] <remote>: network unavailable; using the cached version`). A launch caches only the bundles it loads; the `zephyr-native-cache` update check (polling, on by default) downloads the rest. A version that is only partly cached is not used.
+3. **Embedded copy**: otherwise every bundle of that remote comes from the app (`[zephyr-embed] <remote>: network unavailable; using the copy embedded in the app`), and `useCacheStatus` reports the status `embedded`. Versions never mix within a remote.
+
+When a remote's manifest loads from the network but one of its bundles fails later, there is no embedded fallback. Remotes below `depth`, and split bundles a remote creates that its `mf-manifest.json` does not list (lazy imports inside a remote), are not embedded. An embedded remote is found by the URL its parent requests: after a remote override on the parent's environment changes that URL, the copy is still used when only one embedded remote has that name.
+
 ## Project Structure
 
 Your React Native Metro project should follow this structure:

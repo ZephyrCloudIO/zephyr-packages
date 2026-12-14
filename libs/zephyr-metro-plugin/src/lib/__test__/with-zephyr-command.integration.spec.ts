@@ -31,12 +31,13 @@ rs.mock('zephyr-agent', () => {
     ze_log: { config: rs.fn(), app: rs.fn(), error: rs.fn(), manifest: rs.fn() },
     logFn: rs.fn(),
     ZephyrEngine: { create: rs.fn(async () => createMockEngine()) },
-    ZephyrError: rs
-      .fn()
-      .mockImplementation((code: string, options?: { message?: string }) => {
+    ZephyrError: Object.assign(
+      rs.fn().mockImplementation((code: string, options?: { message?: string }) => {
         const error = new Error(options?.message ?? code);
         return error;
       }),
+      { is: () => false }
+    ),
     ZeErrors: {
       ERR_UNKNOWN: 'ERR_UNKNOWN',
       ERR_INVALID_MF_CONFIG: 'ERR_INVALID_MF_CONFIG',

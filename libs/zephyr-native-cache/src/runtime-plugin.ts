@@ -38,7 +38,7 @@ interface ManifestMetaData {
   remoteEntry?: { name?: string; path?: string };
 }
 
-interface Manifest {
+export interface Manifest {
   metaData?: ManifestMetaData;
   exposes?: ManifestAssetItem[];
   shared?: ManifestAssetItem[];
@@ -141,7 +141,8 @@ function resolveBundlePaths(
   return syncJs.map((p) => p.replace(/\.\w+$/, '.bundle'));
 }
 
-function extractBundleHashes(
+/** Bundle URL → hash for every bundle the manifest lists with a hash. */
+export function extractBundleHashes(
   manifest: Manifest,
   manifestUrl: string
 ): Map<string, string> {

@@ -10,6 +10,15 @@ const writeEnvPlugin = rs.hoisted(() =>
 const resolveRuntimeManifest = rs.hoisted(() =>
   rs.fn().mockResolvedValue('https://production-ios-shell.example/zephyr-manifest.json')
 );
+const embedMocks = rs.hoisted(() => ({
+  download: rs.fn(),
+  writeFiles: rs.fn(),
+  writePlugin: rs
+    .fn()
+    .mockReturnValue(
+      '/project/node_modules/.zephyr-metro/embedded-remotes-plugin-abc.js'
+    ),
+}));
 /** Unit tests for ZephyrMetroPlugin class */
 
 // Mock zephyr-agent - must be before imports
@@ -20,6 +29,7 @@ rs.mock('zephyr-agent', () => ({
     error: rs.fn(),
     manifest: rs.fn(),
   },
+  logFn: rs.fn(),
   ZephyrEngine: {
     create: rs.fn().mockResolvedValue({
       env: { target: 'ios' as const },
@@ -64,6 +74,9 @@ rs.mock('zephyr-native-internal', () => ({
   ...actualNativeInternal,
   writeNativeEnvRuntimePlugin: writeEnvPlugin,
   resolveRuntimeManifestUrl: resolveRuntimeManifest,
+  downloadEmbeddedRemotes: embedMocks.download,
+  writeEmbeddedRemoteFiles: embedMocks.writeFiles,
+  writeEmbeddedRemotesRuntimePlugin: embedMocks.writePlugin,
 }));
 
 // Mock internal dependencies
@@ -424,6 +437,82 @@ describe('ZephyrMetroPlugin', () => {
     });
   });
 
+  describe('embedRemotes', () => {
+    const downloaded = [{ runtime: { name: 'RemoteApp' }, files: [] }];
+
+    async function beforeBuildWith(
+      config: Partial<ConstructorParameters<typeof ZephyrMetroPlugin>[0]>
+    ): Promise<string[]> {
+      const { ZephyrEngine } = await import('zephyr-agent');
+      const engine = await ZephyrEngine.create({
+        builder: 'metro',
+        context: '/project',
+      } as never);
+      engine.zephyrConfig = { embedRemotes: { exclude: ['analytics'], depth: 2 } };
+      embedMocks.download.mockResolvedValue(downloaded);
+      const mfConfig = { name: 'TestApp', remotes: {}, plugins: [] as string[] };
+      try {
+        await new ZephyrMetroPlugin({
+          platform: 'ios',
+          mode: 'production',
+          context: '/project',
+          outDir: 'dist',
+          mfConfig: mfConfig as never,
+          ...config,
+        }).beforeBuild();
+      } finally {
+        engine.zephyrConfig = {};
+      }
+      return mfConfig.plugins;
+    }
+
+    it('writes iOS files to --assets-dest and adds the runtime plugin', async () => {
+      const plugins = await beforeBuildWith({
+        bundleOutput: '/build/main.jsbundle',
+        assetsDest: '/build/App.app',
+      });
+
+      expect(embedMocks.download).toHaveBeenCalledWith({
+        declared: ['RemoteApp'],
+        resolved: [expect.objectContaining({ name: 'RemoteApp' })],
+        exclude: ['analytics'],
+        depth: 2,
+        bundler: 'metro',
+      });
+      expect(embedMocks.writeFiles).toHaveBeenCalledWith(
+        downloaded,
+        path.resolve('/build/App.app')
+      );
+      expect(plugins).toContain(
+        '/project/node_modules/.zephyr-metro/embedded-remotes-plugin-abc.js'
+      );
+    });
+
+    it('writes Android files next to --bundle-output', async () => {
+      await beforeBuildWith({
+        platform: 'android',
+        bundleOutput: '/build/assets/index.android.bundle',
+        assetsDest: '/build/res',
+      });
+
+      expect(embedMocks.writeFiles).toHaveBeenCalledWith(
+        downloaded,
+        path.resolve('/build/assets')
+      );
+    });
+
+    it('skips development bundles and bundle-mf-remote, which has no --bundle-output', async () => {
+      await beforeBuildWith({
+        mode: 'development',
+        bundleOutput: '/build/main.jsbundle',
+      });
+      await beforeBuildWith({});
+
+      expect(embedMocks.download).not.toHaveBeenCalled();
+      expect(embedMocks.writeFiles).not.toHaveBeenCalled();
+    });
+  });
+
   describe('afterBuild', () => {
     it('rejects a tap-app engine mutation before publishing assets', async () => {
       const plugin = new ZephyrMetroPlugin({
@@ -462,6 +551,30 @@ describe('ZephyrMetroPlugin', () => {
 
       // The plugin should have called engine methods
       expect(ZephyrEngine.create).toHaveBeenCalled();
+    });
+
+    it('does not publish the embedded remote files next to the bundle', async () => {
+      const { load_static_entries } = require('../internal/load-static-entries');
+      const { buildAssetsMap } = await import('zephyr-agent');
+      const hostBundle = { fileName: 'host.bundle' };
+      (load_static_entries as Mock).mockResolvedValueOnce([
+        hostBundle,
+        { fileName: 'zephyr-remote-0123456789abcdef-Card.bundle' },
+      ]);
+      const plugin = new ZephyrMetroPlugin({
+        platform: 'ios',
+        mode: 'production',
+        context: '/project',
+        outDir: 'dist',
+        mfConfig: { name: 'TestApp', remotes: {} },
+      });
+
+      await plugin.beforeBuild();
+      await plugin.afterBuild();
+
+      expect((buildAssetsMap as Mock).mock.calls[0]?.[0]).toEqual({
+        'host.bundle': hostBundle,
+      });
     });
 
     it('reports resolved remotes as zephyrDependencies in the uploaded build stats', async () => {

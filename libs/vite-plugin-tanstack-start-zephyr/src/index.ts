@@ -15,3 +15,6 @@ export {
   withZephyrTanstackStart,
   type TanStackStartZephyrOptions,
 } from './lib/vite-plugin-tanstack-start-zephyr';
+
+// zephyr.config.* types
+export type { ZephyrConfig } from 'zephyr-agent';

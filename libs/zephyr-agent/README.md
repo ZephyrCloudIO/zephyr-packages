@@ -111,7 +111,10 @@ export default defineConfig({
 
 Name the file `zephyr.config.ts`, `.mts`, `.cts`, `.js`, `.mjs`, or `.cjs`. Only
 `org`, `project`, `appName`, `remoteDependencies`, `dependencyUrlMode`,
-`runtimeManifest`, and `buildEnv` are valid.
+`runtimeManifest`, `buildEnv`, and `embedRemotes` (typed and documented by the Metro and
+Re.Pack plugins) are valid. `defineConfig` types the fields every integration accepts; a
+file that sets an integration's own field uses that integration's type instead, for
+example `satisfies ZephyrMetroConfig` from `zephyr-metro-plugin`.
 Config identity wins over Git inference, `appName` wins over the package name, and
 config remotes win by key over `package.json` `zephyr:dependencies`.
 `dependencyUrlMode: 'version'` keeps tag, environment, and workspace selection while

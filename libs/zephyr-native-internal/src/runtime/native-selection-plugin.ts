@@ -2,7 +2,6 @@ import type { ModuleFederationRuntimePlugin } from '@module-federation/runtime';
 import type {
   NativeReleaseDescriptor,
   NativeRuntimeBinding,
-  NativeRuntimeTarget,
   ZephyrNativeCacheRefs,
 } from 'zephyr-edge-contract';
 import type { EmbeddedRemoteRuntime } from '../lib/embed-remotes';
@@ -10,8 +9,14 @@ import type { EmbeddedRemoteRuntime } from '../lib/embed-remotes';
 // Bundled from an absolute path in Metro. Keep all imports type-only.
 export type NativeSelection = Pick<
   NativeReleaseDescriptor,
-  'platform' | 'applicationUid' | 'environmentId' | 'shellApplicationUid' | 'runtimeId'
-> & { origin: string };
+  'platform' | 'environmentId' | 'shellApplicationUid' | 'runtimeId'
+> & {
+  origin: string;
+  remotes: Record<string, { applicationUid: string; requirementsDigest: string }>;
+};
+
+type RemoteSelection = Omit<NativeSelection, 'remotes'> &
+  NativeSelection['remotes'][string];
 
 type Manifest = {
   nativeRuntime: NativeRuntimeBinding;
@@ -27,26 +32,19 @@ type Manifest = {
   exposes: Array<{ name: string; hash: string; assets?: { js?: { async?: string[] } } }>;
 };
 
-type ShellIdentity = Omit<NativeRuntimeTarget, 'schemaVersion'>;
 const hash = /^[0-9a-f]{64}$/;
-const matchesShell = (
-  actual: NativeRuntimeBinding | NativeReleaseDescriptor,
-  target: ShellIdentity
-) =>
-  actual?.schemaVersion === 1 &&
-  actual.runtimeId === target.runtimeId &&
-  actual.shellApplicationUid === target.shellApplicationUid &&
-  actual.platform === target.platform;
 
-/** V1 supports one Metro remote with all shared modules supplied by the host. */
+/** A remote is reusable across shells. Its bytes bind only its platform and requirements. */
 export function executableFiles(
   value: unknown,
-  target: ShellIdentity,
+  target: Pick<NativeRuntimeBinding, 'platform' | 'requirementsDigest'>,
   globalName: string
 ) {
   const m = value as Manifest;
   if (
-    !matchesShell(m?.nativeRuntime, target) ||
+    m?.nativeRuntime?.schemaVersion !== 1 ||
+    m.nativeRuntime.platform !== target.platform ||
+    m.nativeRuntime.requirementsDigest !== target.requirementsDigest ||
     !hash.test(m.nativeRuntime.requirementsDigest) ||
     m.metaData.globalName !== globalName ||
     m.metaData.publicPath !== 'auto' ||
@@ -78,9 +76,13 @@ export function executableFiles(
   return result;
 }
 
-function isSelection(d: NativeReleaseDescriptor, target: NativeSelection) {
+function isSelection(d: NativeReleaseDescriptor, target: RemoteSelection) {
   return (
-    matchesShell(d, target) &&
+    d?.schemaVersion === 1 &&
+    d.shellApplicationUid === target.shellApplicationUid &&
+    d.runtimeId === target.runtimeId &&
+    d.platform === target.platform &&
+    hash.test(d.requirementsDigest) &&
     d.applicationUid === target.applicationUid &&
     d.environmentId === target.environmentId &&
     Number.isSafeInteger(d.revision) &&
@@ -127,7 +129,7 @@ async function request(url: string, etag?: string) {
  * recovery.
  */
 async function start(
-  target: NativeSelection,
+  target: RemoteSelection,
   embedded: EmbeddedRemoteRuntime,
   refs: ZephyrNativeCacheRefs,
   bridge: Bridge
@@ -141,6 +143,8 @@ async function start(
     target.platform +
     '/' +
     target.runtimeId +
+    '/' +
+    target.applicationUid +
     '.json';
   const namespace = await bridge.sha256(
     JSON.stringify([url, target.applicationUid, target.shellApplicationUid])
@@ -196,7 +200,7 @@ async function start(
     if (slot.saved.phase !== 'healthy' && slot.saved.phase !== 'ready') continue;
     try {
       const proposed = await verifiedManifest(slot.saved);
-      const files = executableFiles(proposed, target, embedded.globalName);
+      const files = executableFiles(proposed, slot.saved.descriptor, embedded.globalName);
       for (const [file, digest] of files) await read(slot, file, digest);
       if (slot.saved.phase === 'ready') {
         slot.saved.phase = 'testing';
@@ -231,6 +235,7 @@ async function start(
   let clearing = false;
   bridge.install({
     name: embedded.name,
+    namespace,
     async poll() {
       if (clearing || active?.saved.phase === 'testing') return false;
       const response = await request(url, validator);
@@ -246,7 +251,7 @@ async function start(
       const { raw } = body;
       const saved: Saved = { descriptor, raw, phase: 'ready' };
       const proposed = await verifiedManifest(saved);
-      const files = executableFiles(proposed, target, embedded.globalName);
+      const files = executableFiles(proposed, descriptor, embedded.globalName);
       const index = active?.index === 0 ? 1 : 0;
       const root = descriptor.manifestUrl.slice(0, -'mf-manifest.json'.length);
       for (const [file, digest] of files) {
@@ -284,11 +289,43 @@ async function start(
   return { entry, json };
 }
 
+type RequestArgs = Parameters<
+  NonNullable<ModuleFederationRuntimePlugin['beforeRequest']>
+>[0];
+
+function indexRemotes(
+  remotes: RequestArgs['options']['remotes'],
+  embedded: EmbeddedRemoteRuntime[]
+) {
+  const byName = new Map(embedded.map((item) => [item.name, item]));
+  const index = new Map<
+    string,
+    { remote: (typeof remotes)[number]; copy: EmbeddedRemoteRuntime }
+  >();
+  for (const remote of remotes) {
+    const name = remote.alias ?? remote.name;
+    const copy = byName.get(name);
+    if (!copy || !('entry' in remote) || remote.name !== copy.globalName) {
+      throw new Error('No verified native remote for ' + name);
+    }
+    byName.delete(name);
+    for (const key of new Set([name, remote.name])) {
+      if (index.has(key)) throw new Error('Ambiguous native remote ' + key);
+      index.set(key, { remote, copy });
+    }
+  }
+  if (byName.size) throw new Error('Missing configured native remote');
+  return index;
+}
+
 export function createNativeSelectionPlugin(
   target: NativeSelection,
-  embedded: EmbeddedRemoteRuntime
+  embedded: EmbeddedRemoteRuntime[]
 ): ModuleFederationRuntimePlugin {
-  let session: ReturnType<typeof start> | undefined;
+  const { remotes, ...host } = target;
+  const sessions = new Map<string, ReturnType<typeof start>>();
+  const manifests = new Map<string, string>();
+  let index: ReturnType<typeof indexRemotes> | undefined;
   return {
     name: 'zephyr-native-selection',
     async beforeRequest(args) {
@@ -302,25 +339,36 @@ export function createNativeSelectionPlugin(
       ) {
         throw new Error('Register zephyr-native-cache before loading a native release');
       }
-      const [remote] = args.options.remotes;
-      if (
-        args.options.remotes.length !== 1 ||
-        !remote ||
-        !('entry' in remote) ||
-        (remote.name !== embedded.name && remote.alias !== embedded.name)
-      ) {
-        throw new Error('Native selection requires one verified remote');
+      // Index host configuration once. Only the requested remote activates its slot.
+      index ??= indexRemotes(args.options.remotes, embedded);
+      const sep = args.id.indexOf(
+        '/',
+        args.id.startsWith('@') ? args.id.indexOf('/') + 1 : 0
+      );
+      const item = index.get(sep < 0 ? args.id : args.id.slice(0, sep));
+      if (!item || !('entry' in item.remote))
+        throw new Error('Unselected native remote ' + args.id);
+      const { remote, copy } = item;
+      let session = sessions.get(copy.name);
+      if (!session) {
+        session = start(
+          { ...host, ...remotes[copy.name] },
+          copy,
+          refs,
+          refs.nativeSelection
+        );
+        sessions.set(copy.name, session);
       }
-      session ??= start(target, embedded, refs, refs.nativeSelection);
-      remote.entry = (await session).entry;
+      const selected = await session;
+      manifests.set(selected.entry, selected.json);
+      remote.entry = selected.entry;
       delete remote.type;
       return args;
     },
     async fetch(request) {
-      const selected = await session;
-      if (!selected || request !== selected.entry)
-        throw new Error('Unselected native manifest');
-      return new Response(selected.json, {
+      const json = manifests.get(request);
+      if (!json) throw new Error('Unselected native manifest');
+      return new Response(json, {
         headers: { 'Content-Type': 'application/json' },
       });
     },

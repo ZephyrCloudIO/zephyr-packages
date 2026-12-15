@@ -33,22 +33,51 @@ type Selection = Parameters<
 >[0];
 
 export class BundleCacheLayer {
-  private selection?: Selection;
+  private readonly selections = new Map<string, Selection>();
+  private readonly bundles = new Map<string, Selection>();
+  private readonly polling = new Map<Selection, Promise<boolean>>();
 
   installSelection(selection: Selection): void {
-    if (this.selection && this.selection !== selection)
-      throw new Error('Only one native release can run per session');
-    this.selection = selection;
-    if (this.status.pollingEnabled) void this.checkForUpdates().catch(() => {});
+    if (this.selections.has(selection.name) || this.bundles.has(selection.namespace))
+      throw new Error('Duplicate native remote: ' + selection.name);
+    this.selections.set(selection.name, selection);
+    this.bundles.set(selection.namespace, selection);
+    if (this.status.pollingEnabled) void this.pollSelection(selection);
   }
 
-  async confirmNativeRelease(): Promise<void> {
-    if (!this.selection) throw new Error('No native release is running');
-    await this.selection.confirm();
+  private pollSelection(selection: Selection): Promise<boolean> {
+    const running = this.polling.get(selection);
+    if (running) return running;
+    const task = selection
+      .poll()
+      .then((updated) => {
+        if (updated && !this.status.pendingUpdates.includes(selection.name)) {
+          this.status.pendingUpdates = [...this.status.pendingUpdates, selection.name];
+          this.notifyStatusChange();
+        }
+        return updated;
+      })
+      .catch((error) => {
+        console.warn(LOG_PREFIX, 'Native update failed for ' + selection.name, error);
+        return false;
+      })
+      .finally(() => this.polling.delete(selection));
+    this.polling.set(selection, task);
+    return task;
+  }
+
+  async confirmNativeRelease(name: string): Promise<void> {
+    const selection = this.selections.get(name);
+    if (!selection) throw new Error('Native remote is not running: ' + name);
+    await selection.confirm();
   }
 
   loadSelectedBundle(url: string): Promise<void> | undefined {
-    return this.selection?.load(url);
+    if (!this.selections.size) return undefined;
+    const selected = this.bundles.get(url.split('/', 4)[3]);
+    // load() also checks the complete pinned origin, namespace, revision and file.
+    if (!selected) return Promise.reject(new Error('Unselected native bundle URL'));
+    return selected.load(url);
   }
 
   private cacheManager: CacheManager | null = null;
@@ -245,12 +274,15 @@ export class BundleCacheLayer {
     try {
       await this.ensureInitialized();
 
-      if (this.selection) {
-        checked = 1;
-        if (await this.selection.poll()) {
-          this.status.pendingUpdates = [this.selection.name];
-          updated = 1;
-        }
+      if (this.selections.size) {
+        // Background checks cover only remotes requested in this session.
+        const results = await Promise.all(
+          Array.from(this.selections.values(), (selection) =>
+            this.pollSelection(selection)
+          )
+        );
+        checked = results.length;
+        updated = results.filter(Boolean).length;
       } else {
         for (const [manifestUrl, source] of this.manifestSources) {
           try {
@@ -468,7 +500,9 @@ export class BundleCacheLayer {
 
   async clearCache(): Promise<void> {
     await this.ensureInitialized();
-    await this.selection?.clear();
+    await Promise.all(
+      Array.from(this.selections.values(), (selection) => selection.clear())
+    );
     this.status.pendingUpdates = [];
     await this.cacheManager!.invalidateAllCaches();
   }

@@ -225,9 +225,9 @@ export function stopUpdatePolling(): void {
 }
 
 /** Confirm only once the remote has rendered its first healthy screen. */
-export async function confirmNativeRelease(): Promise<void> {
+export async function confirmNativeRelease(name: string): Promise<void> {
   if (!cacheLayerInstance) throw new Error('Native cache is not registered');
-  await cacheLayerInstance.confirmNativeRelease();
+  await cacheLayerInstance.confirmNativeRelease(name);
 }
 
 export async function clearCache(): Promise<void> {

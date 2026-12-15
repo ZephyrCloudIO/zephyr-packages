@@ -28,23 +28,23 @@ bun add zephyr-native-cache
 
 ## Native runtime selection (Metro pilot)
 
-When a production host opts into `nativeRuntime.selection`, call `register()`
-before loading the single remote. After the first successful render of that
-remote, call `await ZephyrNativeCache.confirmNativeRelease()`. Only call it
-from a healthy screen. A restart without confirmation restores the previous
-confirmed release or the embedded copy. An unconfirmed revision stays out of
-rotation until the operator publishes a higher revision.
+Call `register()` before loading any configured remote. A host with
+`nativeRuntime.selection` activates each remote on first use. Call
+`await ZephyrNativeCache.confirmNativeRelease('checkout')` after Checkout
+first renders successfully. Pass the configured name for each remote.
+Confirming Checkout leaves other remotes unconfirmed.
 
-The host polls a URL scoped to its environment UUID, OS and runtime ID.
-A stale edge response cannot replace a newer staged or confirmed revision.
-Rollbacks use a higher revision referencing an earlier compatible snapshot.
-Missing selections leave the current copy in place. With polling disabled,
-call `checkForUpdates()` after first loading the remote. Downloads go to
-an inactive slot. Reload to activate a complete, verified release. The
-selected release stays fixed for the session, even if the operator rolls it
-back. Clear the cache and restart to return to the embedded release. The
-normal cache registration and polling APIs still apply to hosts without
-native selection.
+The host checks only loaded remotes. Each request includes the environment
+UUID, OS, shell runtime ID and remote application UID. With polling disabled,
+call `checkForUpdates()` after loading the remote. A missing selection leaves
+the current copy in place. A stale response cannot replace a newer revision.
+
+Downloads go to a separate slot for each remote. Reload to activate a
+verified update. A restart without confirmation restores the previous
+healthy release or the embedded copy for that remote. Recovery and rollback
+use higher revisions, even when selecting an earlier snapshot. Clear the
+cache and restart to return to the embedded copies. Hosts without native
+selection keep their existing registration and polling behavior.
 
 ## Usage
 

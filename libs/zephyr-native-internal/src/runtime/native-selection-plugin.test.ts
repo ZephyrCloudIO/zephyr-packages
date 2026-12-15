@@ -10,7 +10,9 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const selection: NativeSelection = {
   platform: 'ios',
   shellApplicationUid: 'shell.project.org',
-  applicationUid: 'app.project.org',
+  remotes: {
+    app: { applicationUid: 'app.project.org', requirementsDigest: sha('requirements') },
+  },
   origin: 'https://production-ios-ze.zephyrcloud.app',
   environmentId: 'ed3a109d-fac5-4e1d-9bf3-f3e5930e1e7b',
   runtimeId: 'v1-' + sha('shell'),
@@ -24,8 +26,6 @@ const manifest = (release: string, target = selection) => ({
   nativeRuntime: {
     schemaVersion: 1,
     platform: target.platform,
-    runtimeId: target.runtimeId,
-    shellApplicationUid: target.shellApplicationUid,
     requirementsDigest: sha('requirements'),
   },
   metaData: {
@@ -56,13 +56,15 @@ afterEach(() => {
   delete (globalThis as { __TEST_RELEASE__?: string }).__TEST_RELEASE__;
 });
 
-function publish(revision: number, release: string, target = selection) {
+function publish(revision: number, release: string, target = selection, override = {}) {
   const root = 'https://version-' + revision + '-ze.zephyrcloud.app/';
   const raw = JSON.stringify(manifest(release, target));
   const manifestUrl = root + 'mf-manifest.json';
   const descriptor = {
     schemaVersion: 1,
     ...target,
+    ...target.remotes.app,
+    ...override,
     revision,
     snapshotId: release,
     manifestUrl,
@@ -77,7 +79,7 @@ function publish(revision: number, release: string, target = selection) {
       selection.origin +
         '/.well-known/zephyr/native/v1/ed3a109d-fac5-4e1d-9bf3-f3e5930e1e7b/ios/' +
         selection.runtimeId +
-        '.json'
+        '/app.project.org.json'
     )
       return init?.headers?.['If-None-Match'] === etag
         ? new Response(null, { status: 304 })
@@ -89,7 +91,7 @@ function publish(revision: number, release: string, target = selection) {
 }
 
 async function launch(target = selection) {
-  let controls!: Hooks;
+  const controls = new Map<string, Hooks>();
   const refs: ZephyrNativeCacheRefs = {
     envStorage: {
       getItem: async (key) => disk.get(key),
@@ -107,31 +109,87 @@ async function launch(target = selection) {
         return sha(data);
       },
       install: (control) => {
-        controls = control;
+        controls.set(control.name, control);
       },
     },
   };
   globalThis.__ZEPHYR__ = { version: 1, runtime: { nativeCache: { refs } } };
   globalThis.__FEDERATION__ = { __NATIVE__: { __CACHE__: async () => {} } } as never;
-  const plugin = createNativeSelectionPlugin(target, {
-    name: 'app',
-    slug: 'app',
-    globalName: 'app',
-    manifestUrl: 'https://original.example/mf-manifest.json',
+  const copies = Object.keys(target.remotes).map((name) => ({
+    name,
+    slug: name,
+    globalName: name,
+    manifestUrl: 'https://original.example/' + name + '/mf-manifest.json',
     files: { 'app.bundle': 'entry', 'exposed/App.bundle': 'screen' },
-    manifest: manifest('offline', target),
-  });
-  const remote = { name: 'app', entry: 'https://original.example/mf-manifest.json' };
-  await plugin.beforeRequest!({ options: { remotes: [remote] } } as never);
-  const response = (await plugin.fetch!(remote.entry, {}, {} as never)) as Response;
-  const current = await response.json();
-  const load = () =>
-    controls.load(
-      current.metaData.publicPath + 'exposed/App.bundle?modulesOnly=true&runModule=false'
-    );
-  await load();
-  return { ...controls, loadApp: load };
+    manifest: {
+      ...manifest('offline', target),
+      metaData: { ...manifest('offline', target).metaData, globalName: name },
+    },
+  }));
+  const plugin = createNativeSelectionPlugin(target, copies);
+  const remotes = copies.map((item) => ({ name: item.name, entry: item.manifestUrl }));
+  async function activate(name: string) {
+    await plugin.beforeRequest!({ id: name + '/App', options: { remotes } } as never);
+    const remote = remotes.find((item) => item.name === name)!;
+    const response = (await plugin.fetch!(remote.entry, {}, {} as never)) as Response;
+    const current = await response.json();
+    const control = controls.get(name)!;
+    const url =
+      current.metaData.publicPath + 'exposed/App.bundle?modulesOnly=true&runModule=false';
+    const load = () => control.load(url);
+    await load();
+    return { ...control, loadApp: load, url };
+  }
+  return { ...(await activate('app')), activate, controls };
 }
+
+it('activates only requested remotes and keeps their code, health and revisions isolated', async () => {
+  const host = {
+    ...selection,
+    remotes: {
+      ...selection.remotes,
+      cart: {
+        applicationUid: 'cart.project.org',
+        requirementsDigest: sha('requirements'),
+      },
+    },
+  };
+  const first = await launch(host);
+  expect([...first.controls.keys()]).toEqual(['app']);
+  const cart = await first.activate('cart');
+  await expect(cart.load(first.url)).rejects.toThrow('Unselected');
+  publish(1, 'changed checkout');
+  expect(await first.poll()).toBe(true);
+  const next = await launch(host);
+  expect(getRelease()).toBe('changed checkout');
+  await (await next.activate('cart')).confirm();
+  expect(getRelease()).toBe('offline');
+  await next.loadApp();
+  expect(getRelease()).toBe('changed checkout');
+  await launch(host);
+  expect(getRelease()).toBe('offline');
+  await expect(first.activate('unknown')).rejects.toThrow('Unselected');
+});
+
+it('requires the approved digest even when one remote manifest serves multiple hosts', async () => {
+  const a = await launch();
+  publish(1, 'shared', selection, { requirementsDigest: sha('foreign requirement') });
+  await expect(a.poll()).rejects.toThrow('Incompatible');
+  publish(1, 'shared', selection, { applicationUid: 'cart.project.org' });
+  expect(await a.poll()).toBe(false);
+  publish(1, 'shared', selection, { shellApplicationUid: 'other.project.org' });
+  expect(await a.poll()).toBe(false);
+  publish(1, 'shared');
+  expect(await a.poll()).toBe(true);
+  const other = {
+    ...selection,
+    shellApplicationUid: 'other.project.org',
+    runtimeId: 'v1-' + sha('second shell'),
+  };
+  expect(manifest('shared', other)).toEqual(manifest('shared'));
+  await launch(other);
+  expect(getRelease()).toBe('offline');
+});
 
 it('keeps the whole selection pinned until restart and rolls back an unconfirmed release only for this shell', async () => {
   const initial = await launch();

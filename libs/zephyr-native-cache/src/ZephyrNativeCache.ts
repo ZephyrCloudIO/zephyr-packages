@@ -26,7 +26,7 @@ export interface ZephyrNativeCacheApi {
   startUpdatePolling(intervalMs?: number): void;
   stopUpdatePolling(): void;
   clearCache(): Promise<void>;
-  confirmNativeRelease(): Promise<void>;
+  confirmNativeRelease(name: string): Promise<void>;
   /** Reloads the React Native JS context without terminating the native app. */
   reloadApp(): void;
 }

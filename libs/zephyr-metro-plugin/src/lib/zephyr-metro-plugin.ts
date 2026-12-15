@@ -53,7 +53,9 @@ export interface ZephyrCommandWrapperConfig {
   mode: string;
   context: string;
   outDir: string;
-  mfConfig: Pick<ZephyrPluginOptions, 'mfConfig'>['mfConfig'];
+  mfConfig:
+    | (NonNullable<ZephyrPluginOptions['mfConfig']> & { shareStrategy?: string })
+    | undefined;
   /** `--bundle-output` of the bundle command; embedded remotes are written next to it. */
   bundleOutput?: string;
   /** `--assets-dest` of the bundle command; iOS embedded remotes go here when set. */
@@ -67,13 +69,20 @@ interface FederationConfigTarget {
   plugins?: string[];
   shared?: unknown;
   exposes?: unknown;
+  shareStrategy?: string;
 }
 
 // A function-exported config may be re-evaluated between validation and bundling.
 // Compare the original inputs, excluding the URLs and plugins Zephyr rewrites.
 function nativeFederationInputs(config: FederationConfigTarget) {
-  const { name, shared, exposes, remotes } = config;
-  return JSON.stringify([name, shared, exposes, Object.keys(remotes ?? {})]);
+  const { name, shared, exposes, remotes, shareStrategy = 'loaded-first' } = config;
+  return JSON.stringify([
+    name,
+    shared,
+    exposes,
+    shareStrategy,
+    Object.keys(remotes ?? {}),
+  ]);
 }
 
 export class ZephyrMetroPlugin {
@@ -139,6 +148,14 @@ export class ZephyrMetroPlugin {
         'nativeRuntime shell requires an explicit application identity and a production host build without overrides'
       );
     }
+    if (
+      mfConfig.shareStrategy !== undefined &&
+      mfConfig.shareStrategy !== 'loaded-first'
+    ) {
+      throw new Error(
+        'Native selection requires shareStrategy "loaded-first". Eager remote initialization runs before zephyr-native-cache registration.'
+      );
+    }
     this.#validatedInputs = nativeFederationInputs(mfConfig);
     const names = Object.keys(mfConfig.remotes ?? {});
     const { shellRecord, capabilities, selection } = nativeRuntime;
@@ -192,7 +209,8 @@ export class ZephyrMetroPlugin {
     const plugin = writeNativeSelectionPlugin(
       path.join(context, 'node_modules', '.zephyr-metro'),
       { origin, environmentId, remotes, platform, runtimeId, shellApplicationUid },
-      downloads
+      downloads,
+      mfConfig.name
     );
     writeEmbeddedRemoteFiles(
       downloads,

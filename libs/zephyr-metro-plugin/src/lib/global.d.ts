@@ -18,6 +18,7 @@ declare global {
         remotes?: Record<string, string>;
         exposes?: Record<string, string>;
         shared?: Record<string, unknown>;
+        shareStrategy?: string;
         /** Runtime plugin import paths after MF's option normalization. */
         plugins?: string[];
       }

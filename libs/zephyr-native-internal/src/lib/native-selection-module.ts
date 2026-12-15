@@ -1,17 +1,52 @@
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
-import type { DownloadedRemote } from './embed-remotes';
+import type { DownloadedRemote, EmbeddedRemoteRuntime } from './embed-remotes';
 import { jsLiteral, writeGeneratedModule } from './generated-module';
 import {
   executableFiles,
   type NativeSelection,
 } from '../runtime/native-selection-plugin';
 
+/**
+ * Metro registers entries in declaration order. MF rejects a new alias that prefixes any
+ * earlier alias or container. Requests can use either identifier, so a new container must
+ * also be distinct from every earlier alias.
+ */
+export function assertNativeRegistrations(
+  hostName: string,
+  remotes: readonly Pick<EmbeddedRemoteRuntime, 'name' | 'globalName'>[]
+): void {
+  const registered = new Set<string>();
+  for (const { name: alias, globalName } of remotes) {
+    if (
+      globalName === hostName ||
+      globalName === '__CACHE__' ||
+      Object.hasOwn(Object.prototype, globalName)
+    ) {
+      throw new Error(
+        `Native remote "${alias}" cannot use reserved global "${globalName}"`
+      );
+    }
+    if (registered.has(globalName))
+      throw new Error(`Ambiguous native remote global "${globalName}" for "${alias}"`);
+    for (const previous of registered) {
+      if (previous.startsWith(alias)) {
+        throw new Error(
+          `Native remote alias "${alias}" conflicts with earlier name or alias "${previous}". Declare shorter aliases first or rename the remote.`
+        );
+      }
+    }
+    registered.add(alias);
+    registered.add(globalName);
+  }
+}
+
 /** Bind the exact shell identity and the verified offline copy into the host. */
 export function writeNativeSelectionPlugin(
   outDir: string,
   target: NativeSelection,
-  downloads: DownloadedRemote[]
+  downloads: DownloadedRemote[],
+  hostName: string
 ): string {
   const origin = new URL(target.origin);
   if (
@@ -27,22 +62,17 @@ export function writeNativeSelectionPlugin(
       'Expected an HTTPS environment origin and a complete native selection'
     );
   }
+  assertNativeRegistrations(
+    hostName,
+    downloads.map(({ runtime }) => runtime)
+  );
   const identities = new Set<string>();
-  const globals = new Set<string>();
-  const names = new Set<string>();
   const copies = downloads.map(({ runtime, files }) => {
     const selection = target.remotes[runtime.name];
-    if (
-      !selection?.applicationUid ||
-      names.has(runtime.name) ||
-      identities.has(selection.applicationUid) ||
-      globals.has(runtime.globalName)
-    ) {
+    if (!selection?.applicationUid || identities.has(selection.applicationUid)) {
       throw new Error('Missing or duplicate native remote: ' + runtime.name);
     }
-    names.add(runtime.name);
     identities.add(selection.applicationUid);
-    globals.add(runtime.globalName);
     const assets = executableFiles(
       runtime.manifest,
       { platform: target.platform, requirementsDigest: selection.requirementsDigest },

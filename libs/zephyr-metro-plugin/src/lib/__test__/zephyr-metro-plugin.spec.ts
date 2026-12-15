@@ -166,6 +166,38 @@ describe('ZephyrMetroPlugin', () => {
     });
   });
 
+  it('rejects eager remote startup before the native shell reads an offline pin', async () => {
+    const plugin = new ZephyrMetroPlugin({
+      platform: 'ios',
+      mode: 'production',
+      context: '/project',
+      outDir: 'dist',
+      bundleOutput: 'main.jsbundle',
+      mfConfig: {
+        name: 'shell',
+        filename: 'shell.bundle',
+        shared: {},
+        shareStrategy: 'version-first',
+      },
+    });
+    await expect(
+      plugin.prepareNativeShell({
+        org: 'org',
+        project: 'project',
+        appName: 'shell',
+        nativeRuntime: {
+          role: 'shell',
+          shellRecord: 'native-${target}.json',
+          selection: {
+            origin: 'https://prod.example',
+            environmentId: 'environment',
+            remotes: {},
+          },
+        },
+      })
+    ).rejects.toThrow('shareStrategy "loaded-first"');
+  });
+
   describe('beforeBuild', () => {
     it('registers resolved remote UIDs as a runtime plugin', async () => {
       const { writeNativeEnvRuntimePlugin } = await import('zephyr-native-internal');

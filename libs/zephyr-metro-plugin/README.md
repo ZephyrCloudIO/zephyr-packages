@@ -566,8 +566,18 @@ same version for any registered shell providing its requirements.
 
 ### Embed the approved version
 
-Install `zephyr-native-cache` in the shell. Supply the matching environment and
-approved version for the current platform from trusted build metadata.
+Install `zephyr-native-cache` in the shell. Use Metro's default
+`shareStrategy: 'loaded-first'` in the shell's Module Federation options.
+With `version-first`, Metro initializes every remote before the application
+entry point can register the cache.
+
+Use distinct container names for the shell and its remotes. Each remote alias
+can match its own container name. Avoid reusing another remote's alias or
+container name. Metro also rejects a later alias that prefixes an earlier
+alias or container name. For example, declare `cart` before `cart_detail`.
+
+Supply the matching environment and approved version for the current platform
+from trusted build metadata.
 
 ```js
 // shell/zephyr.config.cjs

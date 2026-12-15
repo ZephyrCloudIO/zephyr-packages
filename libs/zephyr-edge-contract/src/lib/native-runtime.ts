@@ -1,4 +1,4 @@
-/** The runtime served by the shell, not a hash of the independently built remote. */
+/** Shell identity, stable across compatible remote releases. */
 export interface NativeRuntimeTarget {
   schemaVersion: 1;
   shellApplicationUid: string;
@@ -7,13 +7,23 @@ export interface NativeRuntimeTarget {
   runtimeId: string;
 }
 
-/** In mf-manifest.json. The full inventory remains on the builder. */
-export interface NativeRuntimeBinding extends NativeRuntimeTarget {
+/** Only the native and shared providers that the remote needs. */
+export interface NativeRuntimeRequirements {
+  modules: Record<string, string>;
+  shared: Record<string, string>;
+  capabilities: string[];
+}
+
+/** In mf-manifest.json as nativeRuntime, alongside nativeRequirements. */
+export interface NativeRuntimeBinding {
+  schemaVersion: 1;
+  platform: 'ios' | 'android';
   requirementsDigest: string;
 }
 
 /** In the authenticated remote upload. Hash the final, uncompressed manifest bytes. */
 export interface NativeRuntimeEvidence extends NativeRuntimeBinding {
+  requirements: NativeRuntimeRequirements;
   manifestDigest: string;
 }
 
@@ -25,4 +35,5 @@ export interface NativeReleaseDescriptor extends NativeRuntimeTarget {
   snapshotId: string;
   manifestUrl: string;
   manifestDigest: string;
+  requirementsDigest: string;
 }

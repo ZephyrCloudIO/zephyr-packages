@@ -104,9 +104,20 @@ describe('zephyr config', () => {
         selection: {
           origin: 'https://mobile.example',
           environmentId: 'ed3a109d-fac5-4e1d-9bf3-f3e5930e1e7b',
-          applicationUid: 'mobile.project.org',
-          manifestUrl: 'https://v1.example/mf-manifest.json',
-          manifestDigest: 'a'.repeat(64),
+          remotes: {
+            mobile: {
+              applicationUid: 'mobile.project.org',
+              manifestUrl: 'https://v1.example/mf-manifest.json',
+              manifestDigest: 'a'.repeat(64),
+              requirementsDigest: 'b'.repeat(64),
+            },
+            profile: {
+              applicationUid: 'profile.project.org',
+              manifestUrl: 'https://v2.example/mf-manifest.json',
+              manifestDigest: 'c'.repeat(64),
+              requirementsDigest: 'd'.repeat(64),
+            },
+          },
         },
       },
     };
@@ -119,7 +130,19 @@ describe('zephyr config', () => {
       return getZephyrConfig(root);
     };
     expect(load(config).nativeRuntime).toEqual(config.nativeRuntime);
+    const remote = { role: 'remote', capabilities: ['scanner'] };
+    expect(load({ nativeRuntime: remote }).nativeRuntime).toEqual(remote);
+    const { selection } = config.nativeRuntime;
     for (const invalid of [
+      { nativeRuntime: { ...remote, shellRecord: 'native-${target}.json' } },
+      ...[
+        {},
+        { mobile: { ...selection.remotes.mobile, requirementsDigest: '' } },
+        { mobile: selection.remotes.mobile, duplicate: selection.remotes.mobile },
+      ].map((remotes) => ({
+        ...config,
+        nativeRuntime: { ...config.nativeRuntime, selection: { ...selection, remotes } },
+      })),
       { ...config, dependencyUrlMode: 'selector' },
       { ...config, embedRemotes: false },
       { ...config, runtimeManifest: '@production' },

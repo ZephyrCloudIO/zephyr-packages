@@ -494,8 +494,9 @@ Advanced CLI-level integration wrapper for custom bundling commands.
 ## Native runtime compatibility
 
 Opt in per app with `nativeRuntime` in `zephyr.config.cjs`. This mode requires
-production Metro builds with Expo, one remote, and the Zephyr React Native CLI
-adapter on both sides. Enable it only with a Zephyr backend that supports native
+production Metro builds with Expo and the Zephyr React Native CLI adapter in the
+shell and each remote. A shell may load multiple independent remotes. Nested
+remotes are unsupported. Enable it only with a Zephyr backend that supports native
 releases. Do not set `ZE_DISABLED`, `ZE_PUBLIC_*`, or `runtimeManifest`. Supply API
 URLs through the build profile. Re.Pack builds do not support this mode.
 
@@ -522,7 +523,9 @@ writeFileSync(`native-${platform}.json`, JSON.stringify(record));
 ```
 
 Run `node prepare.mjs ios` and `node prepare.mjs android`. Retain these files with
-the build in trusted CI storage. Supply the matching record to the remote builder.
+the build in trusted CI storage. Register each record with Zephyr alongside the
+allowed remote application UIDs. The allowlist belongs to the registration and
+is excluded from the fingerprint. Remote builders work independently of shells.
 Each ID is `v1-` followed by a SHA-256 digest of the platform, schema version,
 shell UID, Expo's platform-specific SHA-256 fingerprint, sorted native package
 identities, exact shared versions, and declared capabilities. Records omit raw Expo
@@ -542,19 +545,24 @@ Metro config before passing the result to `withModuleFederation`. Use the defaul
 module.exports = {
   nativeRuntime: {
     role: 'remote',
-    shellRecord: '../shell/native-${target}.json',
     capabilities: ['scanner'],
   },
 };
 ```
 
 Run `react-native bundle-mf-remote --platform ios --dev false` in authenticated CI
-and repeat for Android. The plugin checks the remote's Expo autolink inventory,
-Metro graph, shares and requested capabilities against that platform's shell. It
-checks the bundle hashes and stamps the manifest before upload. Capture the
-logged `runtimeId`, `manifestDigest`, `snapshotId` and `versionOrigin` for each
-platform. The local Metro manifest lacks the upload stamp. Uploading a version
-does not select it for an environment.
+and repeat for Android. Each remote builds once per platform. The plugin checks
+the executable hashes and records the native requirements in the manifest and
+upload. Requirements include the Expo and React Native baseline, native packages
+reached by Metro (including transitive imports), declared singleton shares, and
+explicit capabilities. Installing an unused native package in the remote does
+not make it a requirement. Declare capabilities for native calls or permissions
+the graph cannot identify.
+
+Capture the logged `requirementsDigest`, `manifestDigest`, `snapshotId` and
+`versionOrigin` for each platform. The local Metro manifest lacks the upload
+stamp. Uploading a version does not select it for an environment. Select the
+same version for any registered shell providing its requirements.
 
 ### Embed the approved version
 
@@ -576,28 +584,40 @@ module.exports = {
     selection: {
       origin: process.env.ENVIRONMENT_ORIGIN,
       environmentId: process.env.ENVIRONMENT_ID,
-      applicationUid: 'remote.project.org',
-      manifestUrl: process.env.VERSION_MANIFEST_URL,
-      manifestDigest: process.env.MANIFEST_SHA256,
+      remotes: {
+        scanner: {
+          applicationUid: 'scanner.project.org',
+          manifestUrl: process.env.SCANNER_MANIFEST_URL,
+          manifestDigest: process.env.SCANNER_MANIFEST_SHA256,
+          requirementsDigest: process.env.SCANNER_REQUIREMENTS_SHA256,
+        },
+        checkout: {
+          applicationUid: 'checkout.project.org',
+          manifestUrl: process.env.CHECKOUT_MANIFEST_URL,
+          manifestDigest: process.env.CHECKOUT_MANIFEST_SHA256,
+          requirementsDigest: process.env.CHECKOUT_REQUIREMENTS_SHA256,
+        },
+      },
     },
   },
 };
 ```
 
+Pin exactly one version for each Module Federation remote key.
 Use the HTTPS environment origin without a trailing slash and its lowercase
 environment UUID. The selector polls
-`/.well-known/zephyr/native/v1/{environmentId}/{platform}/{runtimeId}.json`
+`/.well-known/zephyr/native/v1/{environmentId}/{platform}/{runtimeId}/{applicationUid}.json`
 on that origin. The hosted worker looks up the active release in `ze_envs`.
-Each environment, platform and fingerprint has a separate key. Keep the
+Each environment, platform, fingerprint and remote has a separate key. Keep the
 ordinary environment URL compatible with installations predating selection.
 
-The version URL must
-end in `/mf-manifest.json`. Run the native release build with `bundle-mf-host`.
-It recomputes the shell ID, fetches and verifies the pinned release, and embeds
-it without a Zephyr login or shell upload. Follow the
+Each version URL must end in `/mf-manifest.json`. Run the native release build
+with `bundle-mf-host`. It recomputes the shell ID, checks that the shell satisfies
+every pinned remote's requirements, and verifies and embeds all pinned releases
+without a Zephyr login or shell upload. Follow the
 [cache startup instructions](../zephyr-native-cache/README.md) to register the
-cache before remote loading and call `confirmNativeRelease()` on the first healthy
-screen. Test the actual binary on devices before promoting it. A matching record
+cache before remote loading. Confirm each remote by its exact key on that remote's
+first healthy screen, for example `ZephyrNativeCache.confirmNativeRelease('checkout')`. Test the actual binary on devices before promoting it. A matching record
 cannot establish that a native library initialized or permissions were granted.
 
 ## Contributing

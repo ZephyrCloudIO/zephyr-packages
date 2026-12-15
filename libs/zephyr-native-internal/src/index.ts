@@ -25,8 +25,9 @@ export type { EmbedRemotesConfig, ZephyrNativeConfig } from './lib/native-config
 export {
   createNativeShellRecord,
   readNativeShellRecord,
-  bindNativeRequirements,
-  collectNativeRequirements,
+  assertNativeRequirements,
+  nativeRequirements,
+  collectNativeInventory,
   type NativeShellRecord,
 } from './lib/native-runtime';
 export { writeNativeSelectionPlugin } from './lib/native-selection-module';

@@ -44,20 +44,23 @@ export interface ZephyrConfig {
   buildEnv?: string;
 }
 
-type NativeRuntimeConfig = Readonly<{
-  shellRecord: string;
-  capabilities?: readonly string[];
-}> &
+type NativeRemotePin = Readonly<{
+  applicationUid: string;
+  manifestUrl: string;
+  manifestDigest: string;
+  requirementsDigest: string;
+}>;
+
+type NativeRuntimeConfig = Readonly<{ capabilities?: readonly string[] }> &
   (
     | { readonly role: 'remote' }
     | {
         readonly role: 'shell';
+        readonly shellRecord: string;
         readonly selection: Readonly<{
           origin: string;
           environmentId: string;
-          applicationUid: string;
-          manifestUrl: string;
-          manifestDigest: string;
+          remotes: Readonly<Record<string, NativeRemotePin>>;
         }>;
       }
   );
@@ -330,21 +333,10 @@ function readNativeRuntime(
     throwConfigError(configPath, 'nativeRuntime.role must be "shell" or "remote"');
   }
   const role = value['role'];
-  const fields = ['role', 'shellRecord', 'capabilities'];
-  if (role === 'shell') fields.push('selection');
+  const fields = ['role', 'capabilities'];
+  if (role === 'shell') fields.push('shellRecord', 'selection');
   if (Object.keys(value).some((key) => !fields.includes(key))) {
     throwConfigError(configPath, 'nativeRuntime has an unknown field for this role');
-  }
-  const shellRecord = readOptionalString(
-    value['shellRecord'],
-    'nativeRuntime.shellRecord',
-    configPath
-  );
-  if (!shellRecord || !shellRecord.includes(ZE_TARGET_PLACEHOLDER)) {
-    throwConfigError(
-      configPath,
-      'nativeRuntime.shellRecord must contain the ${target} placeholder'
-    );
   }
   const capabilities = value['capabilities'] === undefined ? [] : value['capabilities'];
   if (
@@ -359,25 +351,31 @@ function readNativeRuntime(
       'nativeRuntime.capabilities must be unique, non-empty strings'
     );
   }
-  const base = { shellRecord, capabilities: Object.freeze([...capabilities].sort()) };
-  const selection = value['selection'];
+  const base = { capabilities: Object.freeze([...capabilities].sort()) };
   if (role === 'remote') return Object.freeze({ ...base, role });
+  const shellRecord = readOptionalString(
+    value['shellRecord'],
+    'nativeRuntime.shellRecord',
+    configPath
+  );
+  if (!shellRecord || !shellRecord.includes(ZE_TARGET_PLACEHOLDER)) {
+    throwConfigError(
+      configPath,
+      'nativeRuntime.shellRecord must contain the ${target} placeholder'
+    );
+  }
+  const selection = value['selection'];
   if (
     !isObject(selection) ||
     Object.keys(selection).some(
-      (key) =>
-        ![
-          'origin',
-          'environmentId',
-          'applicationUid',
-          'manifestUrl',
-          'manifestDigest',
-        ].includes(key)
-    )
+      (key) => !['origin', 'environmentId', 'remotes'].includes(key)
+    ) ||
+    !isObject(selection['remotes']) ||
+    !Object.keys(selection['remotes']).length
   ) {
     throwConfigError(
       configPath,
-      'nativeRuntime.selection must specify origin and environmentId'
+      'nativeRuntime.selection requires origin, environmentId and named remotes'
     );
   }
   const origin = readOptionalString(
@@ -405,46 +403,78 @@ function readNativeRuntime(
       'nativeRuntime.selection requires an HTTPS origin without path and a lowercase environment UUID'
     );
   }
-  const applicationUid = readOptionalString(
-    selection['applicationUid'],
-    'nativeRuntime.selection.applicationUid',
-    configPath
-  );
-  const manifestUrl = readOptionalString(
-    selection['manifestUrl'],
-    'nativeRuntime.selection.manifestUrl',
-    configPath
-  );
-  const manifestDigest = readOptionalString(
-    selection['manifestDigest'],
-    'nativeRuntime.selection.manifestDigest',
-    configPath
-  );
-  if (
-    !applicationUid ||
-    !/^[a-z0-9-]+\.[a-z0-9-]+\.[a-z0-9-]+$/.test(applicationUid) ||
-    !manifestUrl ||
-    !/^https:\/\/[a-z0-9.-]+\/mf-manifest\.json$/.test(manifestUrl) ||
-    !URL.canParse(manifestUrl) ||
-    new URL(manifestUrl).origin === origin ||
-    !manifestDigest ||
-    !/^[a-f0-9]{64}$/.test(manifestDigest)
-  ) {
-    throwConfigError(
-      configPath,
-      'nativeRuntime.selection requires a remote applicationUid, HTTPS version manifestUrl and SHA-256 manifestDigest'
+  const remotes: Record<string, NativeRemotePin> = Object.create(null);
+  const uids = new Set<string>();
+  for (const [name, pin] of Object.entries(selection['remotes'])) {
+    const label = 'nativeRuntime.selection.remotes.' + name;
+    if (
+      !/^[a-zA-Z0-9_-]+$/.test(name) ||
+      Object.hasOwn(Object.prototype, name) ||
+      !isObject(pin) ||
+      Object.keys(pin).some(
+        (key) =>
+          ![
+            'applicationUid',
+            'manifestUrl',
+            'manifestDigest',
+            'requirementsDigest',
+          ].includes(key)
+      )
+    ) {
+      throwConfigError(configPath, 'Invalid nativeRuntime remote pin: ' + name);
+    }
+    const applicationUid = readOptionalString(
+      pin['applicationUid'],
+      label + '.applicationUid',
+      configPath
     );
+    const manifestUrl = readOptionalString(
+      pin['manifestUrl'],
+      label + '.manifestUrl',
+      configPath
+    );
+    const manifestDigest = readOptionalString(
+      pin['manifestDigest'],
+      label + '.manifestDigest',
+      configPath
+    );
+    const requirementsDigest = readOptionalString(
+      pin['requirementsDigest'],
+      label + '.requirementsDigest',
+      configPath
+    );
+    if (
+      !applicationUid ||
+      !/^[a-z0-9-]+\.[a-z0-9-]+\.[a-z0-9-]+$/.test(applicationUid) ||
+      uids.has(applicationUid) ||
+      !manifestUrl ||
+      !/^https:\/\/[a-z0-9.-]+\/mf-manifest\.json$/.test(manifestUrl) ||
+      !URL.canParse(manifestUrl) ||
+      new URL(manifestUrl).origin === origin ||
+      !manifestDigest ||
+      !/^[a-f0-9]{64}$/.test(manifestDigest) ||
+      !requirementsDigest ||
+      !/^[a-f0-9]{64}$/.test(requirementsDigest)
+    ) {
+      throwConfigError(
+        configPath,
+        label +
+          ' requires a unique applicationUid, HTTPS version manifestUrl and SHA-256 manifestDigest and requirementsDigest'
+      );
+    }
+    uids.add(applicationUid);
+    remotes[name] = Object.freeze({
+      applicationUid,
+      manifestUrl,
+      manifestDigest,
+      requirementsDigest,
+    });
   }
   return Object.freeze({
     ...base,
     role,
-    selection: Object.freeze({
-      origin,
-      environmentId,
-      applicationUid,
-      manifestUrl,
-      manifestDigest,
-    }),
+    shellRecord,
+    selection: Object.freeze({ origin, environmentId, remotes: Object.freeze(remotes) }),
   });
 }
 

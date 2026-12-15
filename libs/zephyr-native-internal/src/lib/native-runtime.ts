@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
-import type { NativeRuntimeBinding, NativeRuntimeTarget } from 'zephyr-edge-contract';
+import { dirname, resolve } from 'node:path';
+import type {
+  NativeRuntimeRequirements,
+  NativeRuntimeTarget,
+} from 'zephyr-edge-contract';
 import { assertNativeBuildTarget, type NativeBuildTarget } from './native-target';
 
 type Inventory = Record<string, string>;
@@ -56,7 +59,7 @@ function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function canonicalInputs(inputs: NativeInputs): NativeInputs {
+function canonicalInputs(inputs: NativeInputs): NativeRuntimeRequirements {
   return {
     modules: sorted(inputs.modules),
     shared: sorted(inputs.shared),
@@ -139,6 +142,7 @@ async function inventory(options: BuildOptions, role: 'shell' | 'remote') {
     if (!sources.some((s) => s.id === id && s.hash && SHA256.test(s.hash)))
       throw new Error('Incomplete native fingerprint: missing ' + id);
   }
+  const roots = new Set<string>();
   const modules: Inventory = Object.create(null);
   for (const source of sources) {
     if (
@@ -158,6 +162,7 @@ async function inventory(options: BuildOptions, role: 'shell' | 'remote') {
         'Unsupported native dependency source. Use the Expo package fingerprint policy.'
       );
     }
+    roots.add(dirname(realpathSync(resolve(root, source.filePath))));
     const { name, version } = JSON.parse(
       readFileSync(resolve(root, source.filePath), 'utf8')
     );
@@ -190,11 +195,11 @@ async function inventory(options: BuildOptions, role: 'shell' | 'remote') {
     )
   )
     throw new Error('Invalid native capabilities');
-  return { expoDigest: hash, modules, shared: versions, capabilities };
+  return { expoDigest: hash, modules, shared: versions, capabilities, roots };
 }
 
 /**
- * Generate once before building either side. CI retains this private record alongside the
+ * Generate before packaging a shell. Register this record and retain it alongside the
  * binary.
  */
 export async function createNativeShellRecord(
@@ -232,38 +237,63 @@ export function readNativeShellRecord(
   return shell;
 }
 
-export async function collectNativeRequirements(
-  options: BuildOptions
-): Promise<NativeInputs> {
-  return canonicalInputs(await inventory(options, 'remote'));
+// Candidate native packages for Metro graph resolution. Do not publish this entire inventory.
+export async function collectNativeInventory(options: BuildOptions) {
+  const { modules, shared, capabilities, roots } = await inventory(options, 'remote');
+  return {
+    modules,
+    shared,
+    capabilities,
+    roots,
+    projectRoot: realpathSync(options.projectRoot),
+  };
 }
 
-export function bindNativeRequirements(
+export function nativeRequirements(inputs: NativeInputs) {
+  const requirements = canonicalInputs(inputs);
+  return { requirements, requirementsDigest: digest(requirements) };
+}
+
+/** Verify the exact staged subset against the shell before writing its offline copy. */
+export function assertNativeRequirements(
   shell: NativeShellRecord,
-  requirements: NativeInputs,
-  importers: ReadonlyMap<string, string>
-): NativeRuntimeBinding {
+  name: string,
+  value: unknown,
+  requirementsDigest: string
+): void {
+  if (
+    !isRecord(value) ||
+    !isRecord(value['modules']) ||
+    !isRecord(value['shared']) ||
+    !Array.isArray(value['capabilities']) ||
+    !value['capabilities'].every((capability) => typeof capability === 'string') ||
+    !value['modules']['expo'] ||
+    !value['modules']['react-native'] ||
+    !value['shared']['react'] ||
+    !value['shared']['react-native'] ||
+    !Object.values(value['modules']).every((v) => typeof v === 'string') ||
+    !Object.values(value['shared']).every((v) => typeof v === 'string')
+  ) {
+    throw new Error('Malformed native requirements for ' + name);
+  }
+  const { requirements, requirementsDigest: actual } = nativeRequirements({
+    modules: value['modules'] as Inventory,
+    shared: value['shared'] as Inventory,
+    capabilities: value['capabilities'],
+  });
+  if (actual !== requirementsDigest)
+    throw new Error('Mismatched native requirements digest for ' + name);
   for (const group of ['modules', 'shared'] as const) {
-    for (const [name, required] of Object.entries(requirements[group])) {
-      const provided = Object.hasOwn(shell[group], name) ? shell[group][name] : undefined;
-      if (provided !== required) {
-        const importer = importers.get(name) ?? 'Remote';
+    for (const [key, required] of Object.entries(requirements[group])) {
+      if (!Object.hasOwn(shell[group], key) || shell[group][key] !== required) {
         throw new Error(
-          `${importer} requires ${name}@${required.split('#')[0]} on ${shell.platform}. Shell ${shell.runtimeId} provides ${provided ?? 'no matching ' + group + ' entry'}. Link it in the shell or target a compatible build.`
+          `${name} requires ${key}@${required.split('#')[0]} on ${shell.platform}. Shell ${shell.runtimeId} has no matching ${group} entry.`
         );
       }
     }
   }
   for (const capability of requirements.capabilities) {
     if (!shell.capabilities.includes(capability))
-      throw new Error('Shell lacks native capability ' + capability);
+      throw new Error(name + ' requires native capability ' + capability);
   }
-  const { schemaVersion, platform, runtimeId, shellApplicationUid } = shell;
-  return {
-    schemaVersion,
-    platform,
-    runtimeId,
-    shellApplicationUid,
-    requirementsDigest: digest(canonicalInputs(requirements)),
-  };
 }

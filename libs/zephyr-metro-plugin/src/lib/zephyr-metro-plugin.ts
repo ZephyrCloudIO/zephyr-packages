@@ -12,7 +12,8 @@ import {
   assertNativeBuildTarget,
   createNativeShellRecord,
   readNativeShellRecord,
-  collectNativeRequirements,
+  collectNativeInventory,
+  assertNativeRequirements,
   writeNativeSelectionPlugin,
   downloadNativeRemote,
   downloadEmbeddedRemotes,
@@ -140,10 +141,19 @@ export class ZephyrMetroPlugin {
     }
     this.#validatedInputs = nativeFederationInputs(mfConfig);
     const names = Object.keys(mfConfig.remotes ?? {});
-    if (names.length !== 1 || !isInstalledFrom(context, 'zephyr-native-cache'))
-      throw new Error('Native selection requires zephyr-native-cache and one remote');
-    const [name] = names;
     const { shellRecord, capabilities, selection } = nativeRuntime;
+    const { origin, environmentId, remotes: pins } = selection;
+    if (!isInstalledFrom(context, 'zephyr-native-cache'))
+      throw new Error('Native selection requires zephyr-native-cache');
+    if (
+      !names.length ||
+      names.length !== Object.keys(pins).length ||
+      !names.every((name) => Object.hasOwn(pins, name))
+    ) {
+      throw new Error(
+        'Pin each Module Federation remote exactly once in nativeRuntime.selection.remotes'
+      );
+    }
     const prepared = readNativeShellRecord(
       path.resolve(context, applyTargetPlaceholder(shellRecord, platform)),
       platform
@@ -158,23 +168,42 @@ export class ZephyrMetroPlugin {
     });
     if (runtimeId !== prepared.runtimeId)
       throw new Error(
-        'Native shell differs from its prepared record. Rebuild the remote against this shell.'
+        'Native shell differs from its prepared record. Prepare and register the updated shell.'
       );
-    const { manifestUrl, manifestDigest, ...target } = selection;
-    const downloaded = await downloadNativeRemote(name, manifestUrl, manifestDigest);
+    const downloads = await Promise.all(
+      names.map(async (name) => {
+        const { manifestUrl, manifestDigest, requirementsDigest } = pins[name];
+        const download = await downloadNativeRemote(name, manifestUrl, manifestDigest);
+        assertNativeRequirements(
+          prepared,
+          name,
+          download.runtime.manifest['nativeRequirements'],
+          requirementsDigest
+        );
+        return download;
+      })
+    );
+    const remotes = Object.fromEntries(
+      names.map((name) => {
+        const { applicationUid, requirementsDigest } = pins[name];
+        return [name, { applicationUid, requirementsDigest }];
+      })
+    );
     const plugin = writeNativeSelectionPlugin(
       path.join(context, 'node_modules', '.zephyr-metro'),
-      { ...target, platform, runtimeId, shellApplicationUid },
-      downloaded
+      { origin, environmentId, remotes, platform, runtimeId, shellApplicationUid },
+      downloads
     );
     writeEmbeddedRemoteFiles(
-      [downloaded],
+      downloads,
       platform === 'ios'
         ? path.resolve(assetsDest ?? path.dirname(bundleOutput))
         : path.dirname(path.resolve(bundleOutput))
     );
-    this.#federationOverrides.remotes[name] =
-      downloaded.runtime.globalName + '@' + manifestUrl;
+    for (const { runtime } of downloads) {
+      this.#federationOverrides.remotes[runtime.name] =
+        runtime.globalName + '@' + runtime.manifestUrl;
+    }
     this.#federationOverrides.runtimePlugins.push(plugin.split(path.sep).join('/'));
     this.applyToFederationConfig(mfConfig);
   }
@@ -211,11 +240,6 @@ export class ZephyrMetroPlugin {
         if (resolveMfManifestPath(mfConfig.manifest) !== 'mf-manifest.json')
           throw new Error('nativeRuntime requires mf-manifest.json');
         this.#validatedInputs = nativeFederationInputs(mfConfig);
-        const recordPath = path.resolve(
-          context,
-          applyTargetPlaceholder(runtime.shellRecord, platform)
-        );
-        const record = readNativeShellRecord(recordPath, platform);
         const options = {
           projectRoot: context,
           platform,
@@ -223,9 +247,8 @@ export class ZephyrMetroPlugin {
           capabilities: runtime.capabilities,
         };
         this.#publication = new NativePublication(
-          context,
-          record,
-          await collectNativeRequirements(options)
+          platform,
+          await collectNativeInventory(options)
         );
         const command = global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
         if (!command)
@@ -376,12 +399,18 @@ export class ZephyrMetroPlugin {
       buildInProgress = false;
       await this.zephyr_engine.build_finished();
       if (this.#evidence) {
-        const { runtimeId, manifestDigest } = this.#evidence;
+        const { platform, requirementsDigest, manifestDigest } = this.#evidence;
         const versionOrigin =
           versionUrl && URL.canParse(versionUrl) ? new URL(versionUrl).origin : undefined;
         console.info(
           'Zephyr native release',
-          JSON.stringify({ runtimeId, manifestDigest, snapshotId, versionOrigin })
+          JSON.stringify({
+            platform,
+            requirementsDigest,
+            manifestDigest,
+            snapshotId,
+            versionOrigin,
+          })
         );
       }
     } catch (error) {

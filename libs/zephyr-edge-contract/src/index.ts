@@ -2,6 +2,7 @@
 
 export type {
   NativeRuntimeTarget,
+  NativeRuntimeRequirements,
   NativeRuntimeBinding,
   NativeRuntimeEvidence,
   NativeReleaseDescriptor,

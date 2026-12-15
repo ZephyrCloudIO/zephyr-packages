@@ -1,45 +1,72 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { relative } from 'node:path';
+import { existsSync, readFileSync, realpathSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { ConfigT } from 'metro-config';
-import type { NativeRuntimeEvidence } from 'zephyr-edge-contract';
+import type { NativeRuntimeBinding, NativeRuntimeEvidence } from 'zephyr-edge-contract';
 import {
-  bindNativeRequirements,
-  type collectNativeRequirements,
+  nativeRequirements,
+  type collectNativeInventory,
   executableFiles,
-  type NativeShellRecord,
+  type NativeBuildTarget,
 } from 'zephyr-native-internal';
 import type { OutputAsset } from './types';
 
 type ModuleGraph = Parameters<ConfigT['serializer']['experimentalSerializerHook']>[0];
+type Inventory = Awaited<ReturnType<typeof collectNativeInventory>>;
+type Package = { dir: string; name: string; version: string };
 
 /** One command may serialize multiple containers and exposes. Inspect their union. */
 export class NativePublication {
-  private readonly importers = new Map<string, string>();
+  private readonly packages = new Map<string, Package | undefined>();
   private readonly checked = new Set<string>();
+  private readonly used = new Set(['expo', 'react-native']);
   private observedGraph = false;
 
   constructor(
-    private readonly root: string,
-    private readonly shell: NativeShellRecord,
-    private readonly required: Awaited<ReturnType<typeof collectNativeRequirements>>
-  ) {}
+    private readonly platform: NativeBuildTarget,
+    private readonly inventory: Inventory
+  ) {
+    // MF replaces consumed imports with generated delegates. Include the declared
+    // singleton contract even when Metro no longer emits these package paths.
+    for (const key of Object.keys(inventory.shared)) {
+      this.used.add(
+        key
+          .split('/')
+          .slice(0, key.startsWith('@') ? 2 : 1)
+          .join('/')
+      );
+    }
+  }
+
+  // Resolve ownership by the actual package boundary, including workspace sources
+  // outside node_modules. Subpath metadata can contain a nameless package.json.
+  private owner(dir: string): Package | undefined {
+    if (this.packages.has(dir)) return this.packages.get(dir);
+    const packageJson = join(dir, 'package.json');
+    if (existsSync(packageJson)) {
+      const { name, version } = JSON.parse(readFileSync(packageJson, 'utf8'));
+      if (typeof name === 'string' && name) {
+        const pkg = { dir, name, version };
+        this.packages.set(dir, pkg);
+        return pkg;
+      }
+    }
+    const parent = dirname(dir);
+    const pkg = parent === dir ? undefined : this.owner(parent);
+    this.packages.set(dir, pkg);
+    return pkg;
+  }
 
   observe(graph: ModuleGraph): void {
-    if (graph.transformOptions.platform !== this.shell.platform)
+    if (graph.transformOptions.platform !== this.platform)
       throw new Error('Wrong Metro graph platform for native runtime');
     for (const { dependencies, path } of graph.dependencies.values()) {
       for (const dep of dependencies.values()) {
         if (!('absolutePath' in dep)) continue;
         const specifier = dep.data.name;
-        const file = dep.absolutePath.replaceAll('\\', '/');
-        if (!this.importers.has(specifier))
-          this.importers.set(specifier, relative(this.root, path));
-        const pkg = file.match(/^(.*\/node_modules\/((?:@[^/]+\/)?[^/]+))\//);
+        const pkg = this.owner(dirname(dep.absolutePath));
         if (!pkg) continue;
-        const [, dir, name] = pkg;
-        if (!this.importers.has(name))
-          this.importers.set(name, relative(this.root, path));
+        const { name, dir, version } = pkg;
         if (
           name === 'react-native' ||
           name === 'expo-modules-core' ||
@@ -51,20 +78,27 @@ export class NativePublication {
         }
         if (this.checked.has(dir)) continue;
         this.checked.add(dir);
-        // A transitive JS import can reach an Expo module excluded from autolinking.
-        // Never treat such a package as a pure JS dependency.
-        if (!Object.hasOwn(this.required.modules, name)) {
-          if (existsSync(dir + '/expo-module.config.json')) {
+        // The app itself may contain a generated Android project after Expo prebuild.
+        if (realpathSync(dir) === this.inventory.projectRoot) continue;
+        if (Object.hasOwn(this.inventory.modules, name)) {
+          if (
+            !this.inventory.roots.has(realpathSync(dir)) ||
+            !this.inventory.modules[name].startsWith(version + '#')
+          ) {
             throw new Error(
-              `${path} imports ${name}, which is missing from Expo autolinking`
+              `${path} resolves a different ${name}@${version} from Expo autolinking`
             );
           }
-          continue;
-        }
-        const { version } = JSON.parse(readFileSync(dir + '/package.json', 'utf8'));
-        if (!this.required.modules[name].startsWith(version + '#')) {
+          this.used.add(name);
+        } else if (
+          existsSync(join(dir, 'expo-module.config.json')) ||
+          (this.platform === 'android'
+            ? existsSync(join(dir, 'android', 'build.gradle')) ||
+              existsSync(join(dir, 'android', 'build.gradle.kts'))
+            : readdirSync(dir).some((file) => file.endsWith('.podspec')))
+        ) {
           throw new Error(
-            `${path} resolves a different ${name}@${version} from Expo autolinking`
+            `${path} imports ${name}, which is missing from Expo autolinking`
           );
         }
       }
@@ -81,12 +115,25 @@ export class NativePublication {
       throw new Error(
         'No Metro dependency graph. Wrap the Metro config in withZephyr before withModuleFederation.'
       );
-    const binding = bindNativeRequirements(this.shell, this.required, this.importers);
+    const { modules, shared, capabilities } = this.inventory;
+    const { requirements, requirementsDigest } = nativeRequirements({
+      modules: Object.fromEntries(
+        Object.entries(modules).filter(([name]) => this.used.has(name))
+      ),
+      shared,
+      capabilities,
+    });
+    const binding: NativeRuntimeBinding = {
+      schemaVersion: 1,
+      platform: this.platform,
+      requirementsDigest,
+    };
     const asset = assets['mf-manifest.json'];
     if (!asset) throw new Error('nativeRuntime requires mf-manifest.json');
     const manifest = JSON.parse(Buffer.from(asset.source).toString('utf8'));
     manifest.nativeRuntime = binding;
-    for (const [file, hash] of executableFiles(manifest, this.shell, containerName)) {
+    manifest.nativeRequirements = requirements;
+    for (const [file, hash] of executableFiles(manifest, binding, containerName)) {
       if (
         !assets[file] ||
         createHash('sha256').update(assets[file].source).digest('hex') !== hash
@@ -96,6 +143,7 @@ export class NativePublication {
     asset.source = JSON.stringify(manifest);
     return {
       ...binding,
+      requirements,
       manifestDigest: createHash('sha256').update(asset.source).digest('hex'),
     };
   }

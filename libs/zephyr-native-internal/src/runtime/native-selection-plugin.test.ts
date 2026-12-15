@@ -12,7 +12,7 @@ const selection: NativeSelection = {
   shellApplicationUid: 'shell.project.org',
   applicationUid: 'app.project.org',
   origin: 'https://production-ios-ze.zephyrcloud.app',
-  environmentId: 'env1',
+  environmentId: 'ed3a109d-fac5-4e1d-9bf3-f3e5930e1e7b',
   runtimeId: 'v1-' + sha('shell'),
 };
 const disk = new Map<string, string>();
@@ -75,7 +75,7 @@ function publish(revision: number, release: string, target = selection) {
     if (
       url ===
       selection.origin +
-        '/.well-known/zephyr/native/v1/ios/' +
+        '/.well-known/zephyr/native/v1/ed3a109d-fac5-4e1d-9bf3-f3e5930e1e7b/ios/' +
         selection.runtimeId +
         '.json'
     )
@@ -161,6 +161,26 @@ it('keeps the whole selection pinned until restart and rolls back an unconfirmed
   expect(await restored.poll()).toBe(true);
   await launch();
   expect(getRelease()).toBe('fixed');
+});
+
+it('ignores stale edge reads and accepts an intentional rollback with a higher revision', async () => {
+  const first = await launch();
+  publish(2, 'new');
+  expect(await first.poll()).toBe(true);
+  const working = await launch();
+  await working.confirm();
+  publish(1, 'original');
+  expect(await working.poll()).toBe(false);
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  const other = { ...selection, environmentId: '42171c88-026a-40d5-ba8a-46a319798fac' };
+  publish(3, 'foreign', other);
+  expect(await working.poll()).toBe(false);
+  await launch(other);
+  expect(getRelease()).toBe('offline');
+  publish(3, 'original');
+  expect(await working.poll()).toBe(true);
+  await launch();
+  expect(getRelease()).toBe('original');
 });
 
 it('rejects a foreign OS or runtime, partial downloads, and changed bytes at execution', async () => {

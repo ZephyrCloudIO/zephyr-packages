@@ -136,17 +136,14 @@ async function start(
   const url =
     target.origin +
     '/.well-known/zephyr/native/v1/' +
+    target.environmentId +
+    '/' +
     target.platform +
     '/' +
     target.runtimeId +
     '.json';
   const namespace = await bridge.sha256(
-    JSON.stringify([
-      url,
-      target.environmentId,
-      target.applicationUid,
-      target.shellApplicationUid,
-    ])
+    JSON.stringify([url, target.applicationUid, target.shellApplicationUid])
   );
   const key = (index: number, file = '') =>
     'native:' + namespace + ':' + index + ':' + file;

@@ -103,7 +103,7 @@ describe('zephyr config', () => {
         capabilities: ['camera'],
         selection: {
           origin: 'https://mobile.example',
-          environmentId: 'id',
+          environmentId: 'ed3a109d-fac5-4e1d-9bf3-f3e5930e1e7b',
           applicationUid: 'mobile.project.org',
           manifestUrl: 'https://v1.example/mf-manifest.json',
           manifestDigest: 'a'.repeat(64),
@@ -129,7 +129,17 @@ describe('zephyr config', () => {
         ...config,
         nativeRuntime: {
           ...config.nativeRuntime,
-          selection: { origin: 'https://mobile.example/path', environmentId: 'id' },
+          selection: {
+            ...config.nativeRuntime.selection,
+            origin: 'https://mobile.example/path',
+          },
+        },
+      },
+      {
+        ...config,
+        nativeRuntime: {
+          ...config.nativeRuntime,
+          selection: { ...config.nativeRuntime.selection, environmentId: '../other' },
         },
       },
     ])

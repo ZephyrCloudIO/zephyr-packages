@@ -35,7 +35,10 @@ from a healthy screen. A restart without confirmation restores the previous
 confirmed release or the embedded copy. An unconfirmed revision stays out of
 rotation until the operator publishes a higher revision.
 
-The selected host polls its own OS and runtime URL. With polling disabled,
+The host polls a URL scoped to its environment UUID, OS and runtime ID.
+A stale edge response cannot replace a newer staged or confirmed revision.
+Rollbacks use a higher revision referencing an earlier compatible snapshot.
+Missing selections leave the current copy in place. With polling disabled,
 call `checkForUpdates()` after first loading the remote. Downloads go to
 an inactive slot. Reload to activate a complete, verified release. The
 selected release stays fixed for the session, even if the operator rolls it

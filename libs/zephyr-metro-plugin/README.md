@@ -584,7 +584,14 @@ module.exports = {
 };
 ```
 
-Use the HTTPS environment origin without a trailing slash. The version URL must
+Use the HTTPS environment origin without a trailing slash and its lowercase
+environment UUID. The selector polls
+`/.well-known/zephyr/native/v1/{environmentId}/{platform}/{runtimeId}.json`
+on that origin. The hosted worker looks up the active release in `ze_envs`.
+Each environment, platform and fingerprint has a separate key. Keep the
+ordinary environment URL compatible with installations predating selection.
+
+The version URL must
 end in `/mf-manifest.json`. Run the native release build with `bundle-mf-host`.
 It recomputes the shell ID, fetches and verifies the pinned release, and embeds
 it without a Zephyr login or shell upload. Follow the

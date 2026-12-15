@@ -392,6 +392,9 @@ function readNativeRuntime(
   );
   if (
     !environmentId ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+      environmentId
+    ) ||
     !origin ||
     !origin.startsWith('https://') ||
     !URL.canParse(origin) ||
@@ -399,7 +402,7 @@ function readNativeRuntime(
   ) {
     throwConfigError(
       configPath,
-      'nativeRuntime.selection requires an HTTPS origin without path and an environmentId'
+      'nativeRuntime.selection requires an HTTPS origin without path and a lowercase environment UUID'
     );
   }
   const applicationUid = readOptionalString(

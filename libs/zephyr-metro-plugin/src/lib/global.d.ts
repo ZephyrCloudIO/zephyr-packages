@@ -1,3 +1,4 @@
+import type { NativePublication } from './internal/native-publication';
 /** Global type declarations for Zephyr Metro Plugin. */
 
 import type { NativeBuildTarget } from 'zephyr-native-internal';
@@ -45,6 +46,8 @@ declare global {
         platform: NativeBuildTarget;
         /** Set once `withZephyr` reported a `target` that differs from `platform`. */
         targetMismatchReported?: boolean;
+        nativeRole?: 'shell' | 'remote';
+        nativePublication?: NativePublication;
       }
     | undefined;
 

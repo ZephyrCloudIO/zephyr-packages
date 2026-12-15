@@ -1,3 +1,4 @@
+import { getZephyrConfig } from 'zephyr-agent' with { rstest: 'importActual' };
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 
 /**
@@ -26,6 +27,7 @@ rs.mock('zephyr-agent', () => {
     return engine;
   };
   return {
+    getZephyrConfig,
     isZephyrDisabled: () => false,
     logZephyrDisabled: rs.fn(),
     ze_log: { config: rs.fn(), app: rs.fn(), error: rs.fn(), manifest: rs.fn() },

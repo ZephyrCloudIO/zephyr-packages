@@ -44,6 +44,24 @@ export interface ZephyrConfig {
   buildEnv?: string;
 }
 
+type NativeRuntimeConfig = Readonly<{
+  shellRecord: string;
+  capabilities?: readonly string[];
+}> &
+  (
+    | { readonly role: 'remote' }
+    | {
+        readonly role: 'shell';
+        readonly selection: Readonly<{
+          origin: string;
+          environmentId: string;
+          applicationUid: string;
+          manifestUrl: string;
+          manifestDigest: string;
+        }>;
+      }
+  );
+
 export type ResolvedZephyrConfig = Readonly<
   Omit<ZephyrConfig, 'remoteDependencies'> & {
     remoteDependencies?: Readonly<Record<string, string>>;
@@ -52,6 +70,7 @@ export type ResolvedZephyrConfig = Readonly<
      * zephyr-native-internal); present only when enabled.
      */
     embedRemotes?: ResolvedEmbedRemotes;
+    nativeRuntime?: NativeRuntimeConfig;
   }
 >;
 
@@ -79,6 +98,7 @@ const CONFIG_FIELDS = new Set<string>([
   'dependencyUrlMode',
   'runtimeManifest',
   'embedRemotes',
+  'nativeRuntime',
   'buildEnv',
 ]);
 
@@ -270,6 +290,22 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     configPath
   );
   const embedRemotes = readEmbedRemotes(value['embedRemotes'], configPath);
+  const nativeRuntime = readNativeRuntime(value['nativeRuntime'], configPath);
+  if (nativeRuntime && runtimeManifest) {
+    throwConfigError(configPath, 'nativeRuntime cannot use runtimeManifest overrides');
+  }
+  if (
+    nativeRuntime?.role === 'shell' &&
+    nativeRuntime.selection &&
+    (dependencyUrlMode !== 'version' ||
+      embedRemotes?.depth !== 1 ||
+      embedRemotes.exclude.length)
+  ) {
+    throwConfigError(
+      configPath,
+      'nativeRuntime.selection requires dependencyUrlMode "version" and embedRemotes true'
+    );
+  }
   const buildEnv = readBuildEnv(value['buildEnv'], configPath);
 
   return Object.freeze({
@@ -280,7 +316,132 @@ function parseConfig(value: unknown, configPath: string): ResolvedZephyrConfig {
     ...(dependencyUrlMode ? { dependencyUrlMode } : {}),
     ...(runtimeManifest ? { runtimeManifest } : {}),
     ...(embedRemotes ? { embedRemotes } : {}),
+    ...(nativeRuntime ? { nativeRuntime } : {}),
     ...(buildEnv ? { buildEnv } : {}),
+  });
+}
+
+function readNativeRuntime(
+  value: unknown,
+  configPath: string
+): NativeRuntimeConfig | undefined {
+  if (value === undefined) return undefined;
+  if (!isObject(value) || (value['role'] !== 'shell' && value['role'] !== 'remote')) {
+    throwConfigError(configPath, 'nativeRuntime.role must be "shell" or "remote"');
+  }
+  const role = value['role'];
+  const fields = ['role', 'shellRecord', 'capabilities'];
+  if (role === 'shell') fields.push('selection');
+  if (Object.keys(value).some((key) => !fields.includes(key))) {
+    throwConfigError(configPath, 'nativeRuntime has an unknown field for this role');
+  }
+  const shellRecord = readOptionalString(
+    value['shellRecord'],
+    'nativeRuntime.shellRecord',
+    configPath
+  );
+  if (!shellRecord || !shellRecord.includes(ZE_TARGET_PLACEHOLDER)) {
+    throwConfigError(
+      configPath,
+      'nativeRuntime.shellRecord must contain the ${target} placeholder'
+    );
+  }
+  const capabilities = value['capabilities'] === undefined ? [] : value['capabilities'];
+  if (
+    !Array.isArray(capabilities) ||
+    !capabilities.every(
+      (item) => typeof item === 'string' && item.trim() === item && item !== ''
+    ) ||
+    new Set(capabilities).size !== capabilities.length
+  ) {
+    throwConfigError(
+      configPath,
+      'nativeRuntime.capabilities must be unique, non-empty strings'
+    );
+  }
+  const base = { shellRecord, capabilities: Object.freeze([...capabilities].sort()) };
+  const selection = value['selection'];
+  if (role === 'remote') return Object.freeze({ ...base, role });
+  if (
+    !isObject(selection) ||
+    Object.keys(selection).some(
+      (key) =>
+        ![
+          'origin',
+          'environmentId',
+          'applicationUid',
+          'manifestUrl',
+          'manifestDigest',
+        ].includes(key)
+    )
+  ) {
+    throwConfigError(
+      configPath,
+      'nativeRuntime.selection must specify origin and environmentId'
+    );
+  }
+  const origin = readOptionalString(
+    selection['origin'],
+    'nativeRuntime.selection.origin',
+    configPath
+  );
+  const environmentId = readOptionalString(
+    selection['environmentId'],
+    'nativeRuntime.selection.environmentId',
+    configPath
+  );
+  if (
+    !environmentId ||
+    !origin ||
+    !origin.startsWith('https://') ||
+    !URL.canParse(origin) ||
+    new URL(origin).origin !== origin
+  ) {
+    throwConfigError(
+      configPath,
+      'nativeRuntime.selection requires an HTTPS origin without path and an environmentId'
+    );
+  }
+  const applicationUid = readOptionalString(
+    selection['applicationUid'],
+    'nativeRuntime.selection.applicationUid',
+    configPath
+  );
+  const manifestUrl = readOptionalString(
+    selection['manifestUrl'],
+    'nativeRuntime.selection.manifestUrl',
+    configPath
+  );
+  const manifestDigest = readOptionalString(
+    selection['manifestDigest'],
+    'nativeRuntime.selection.manifestDigest',
+    configPath
+  );
+  if (
+    !applicationUid ||
+    !/^[a-z0-9-]+\.[a-z0-9-]+\.[a-z0-9-]+$/.test(applicationUid) ||
+    !manifestUrl ||
+    !/^https:\/\/[a-z0-9.-]+\/mf-manifest\.json$/.test(manifestUrl) ||
+    !URL.canParse(manifestUrl) ||
+    new URL(manifestUrl).origin === origin ||
+    !manifestDigest ||
+    !/^[a-f0-9]{64}$/.test(manifestDigest)
+  ) {
+    throwConfigError(
+      configPath,
+      'nativeRuntime.selection requires a remote applicationUid, HTTPS version manifestUrl and SHA-256 manifestDigest'
+    );
+  }
+  return Object.freeze({
+    ...base,
+    role,
+    selection: Object.freeze({
+      origin,
+      environmentId,
+      applicationUid,
+      manifestUrl,
+      manifestDigest,
+    }),
   });
 }
 
@@ -368,7 +529,7 @@ function readBuildEnv(value: unknown, configPath: string): string | undefined {
 
 function readOptionalString(
   value: unknown,
-  field: 'org' | 'project' | 'appName' | 'runtimeManifest' | 'buildEnv',
+  field: string,
   configPath: string
 ): string | undefined {
   if (value === undefined) {

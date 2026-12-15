@@ -491,6 +491,108 @@ Advanced CLI-level integration wrapper for custom bundling commands.
 
 **Returns:** Wrapped bundling function with Zephyr integration
 
+## Native runtime compatibility
+
+Opt in per app with `nativeRuntime` in `zephyr.config.cjs`. This mode requires
+production Metro builds with Expo, one remote, and the Zephyr React Native CLI
+adapter on both sides. Enable it only with a Zephyr backend that supports native
+releases. Do not set `ZE_DISABLED`, `ZE_PUBLIC_*`, or `runtimeManifest`. Supply API
+URLs through the build profile. Re.Pack builds do not support this mode.
+
+### Prepare the shell
+
+In the shell project, generate a record for each platform using the same installed
+dependencies, native configuration, Expo SDK and build profile as the binary.
+
+```js
+// prepare.mjs
+import { writeFileSync } from 'node:fs';
+import { createNativeShellRecord } from 'zephyr-metro-plugin';
+import federation from './federation.cjs';
+
+const platform = process.argv[2];
+const record = await createNativeShellRecord({
+  projectRoot: process.cwd(),
+  platform,
+  shellApplicationUid: 'shell.project.org',
+  shared: federation.shared,
+  capabilities: ['scanner'],
+});
+writeFileSync(`native-${platform}.json`, JSON.stringify(record));
+```
+
+Run `node prepare.mjs ios` and `node prepare.mjs android`. Retain these files with
+the build in trusted CI storage. Supply the matching record to the remote builder.
+Each ID is `v1-` followed by a SHA-256 digest of the platform, schema version,
+shell UID, Expo's platform-specific SHA-256 fingerprint, sorted native package
+identities, exact shared versions, and declared capabilities. Records omit raw Expo
+configuration and local paths. Declare capabilities such as entitlements explicitly
+when module versions alone cannot tell whether a feature exists on device.
+
+### Publish the remote
+
+Provide every share, including React and React Native, as an eager singleton in
+the shell with an exact `version`. Consume each as a singleton with `import: false`
+and the exact `requiredVersion` in the remote. Run `withZephyr()` on the remote's
+Metro config before passing the result to `withModuleFederation`. Use the default
+`mf-manifest.json` and automatic public path.
+
+```js
+// remote/zephyr.config.cjs
+module.exports = {
+  nativeRuntime: {
+    role: 'remote',
+    shellRecord: '../shell/native-${target}.json',
+    capabilities: ['scanner'],
+  },
+};
+```
+
+Run `react-native bundle-mf-remote --platform ios --dev false` in authenticated CI
+and repeat for Android. The plugin checks the remote's Expo autolink inventory,
+Metro graph, shares and requested capabilities against that platform's shell. It
+checks the bundle hashes and stamps the manifest before upload. Capture the
+logged `runtimeId`, `manifestDigest`, `snapshotId` and `versionOrigin` for each
+platform. The local Metro manifest lacks the upload stamp. Uploading a version
+does not select it for an environment.
+
+### Embed the approved version
+
+Install `zephyr-native-cache` in the shell. Supply the matching environment and
+approved version for the current platform from trusted build metadata.
+
+```js
+// shell/zephyr.config.cjs
+module.exports = {
+  appName: 'shell',
+  project: 'project',
+  org: 'org',
+  dependencyUrlMode: 'version',
+  embedRemotes: true,
+  nativeRuntime: {
+    role: 'shell',
+    shellRecord: './native-${target}.json',
+    capabilities: ['scanner'],
+    selection: {
+      origin: process.env.ENVIRONMENT_ORIGIN,
+      environmentId: process.env.ENVIRONMENT_ID,
+      applicationUid: 'remote.project.org',
+      manifestUrl: process.env.VERSION_MANIFEST_URL,
+      manifestDigest: process.env.MANIFEST_SHA256,
+    },
+  },
+};
+```
+
+Use the HTTPS environment origin without a trailing slash. The version URL must
+end in `/mf-manifest.json`. Run the native release build with `bundle-mf-host`.
+It recomputes the shell ID, fetches and verifies the pinned release, and embeds
+it without a Zephyr login or shell upload. Follow the
+[cache startup instructions](../zephyr-native-cache/README.md) to register the
+cache before remote loading and call `confirmNativeRelease()` on the first healthy
+screen. Test the actual binary on devices before promoting it. A matching record
+cannot establish that a native library initialized or permissions were granted.
+
 ## Contributing
 
 We welcome contributions! Please read our [contributing guidelines](../../CONTRIBUTING.md) for more information.

@@ -1,3 +1,4 @@
+import { getZephyrConfig } from 'zephyr-agent' with { rstest: 'importActual' };
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -9,6 +10,7 @@ const { mockLogZephyrDisabled } = rs.hoisted(() => ({
 
 // Mock zephyr-agent - must be before imports
 rs.mock('zephyr-agent', () => ({
+  getZephyrConfig,
   isZephyrDisabled: () => process.env['ZE_DISABLED'] === 'true',
   logZephyrDisabled: mockLogZephyrDisabled,
   ZephyrError: Object.assign(

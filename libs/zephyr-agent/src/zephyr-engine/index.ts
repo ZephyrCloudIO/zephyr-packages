@@ -279,6 +279,9 @@ export class ZephyrEngine {
     }
     const context = options.context || process.cwd();
     const zephyrConfig = getZephyrConfig(context);
+    if (zephyrConfig.nativeRuntime && options.builder !== 'metro') {
+      throw new Error('nativeRuntime requires zephyr-metro-plugin');
+    }
 
     ze_log.init(`Initializing: Zephyr Engine for ${context}...`);
     const ze = new ZephyrEngine({ context, builder: options.builder });

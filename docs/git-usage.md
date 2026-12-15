@@ -60,7 +60,8 @@ export default defineConfig({
 
 The loader searches upward from the bundler's project context. The config is strict:
 only `org`, `project`, `appName`, `remoteDependencies`, `dependencyUrlMode`,
-`runtimeManifest`, `buildEnv`, and `embedRemotes` (Metro and Re.Pack only) are accepted,
+`runtimeManifest`, `buildEnv`, `embedRemotes` (Metro and Re.Pack only), and
+[`nativeRuntime`](../libs/zephyr-metro-plugin/README.md#native-runtime-compatibility) (Metro only) are accepted,
 and invalid or ambiguous config files fail before a deployment starts.
 
 New Zephyr options are added to `zephyr.config.*` rather than to plugin `withZephyr(...)`

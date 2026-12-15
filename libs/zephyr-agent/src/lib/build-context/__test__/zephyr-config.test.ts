@@ -93,6 +93,49 @@ describe('zephyr config', () => {
     expect(getZephyrConfig(disabled)).toEqual({});
   });
 
+  it('only enables selection for a version-pinned shell with an embedded fallback', () => {
+    const config = {
+      dependencyUrlMode: 'version',
+      embedRemotes: true,
+      nativeRuntime: {
+        role: 'shell',
+        shellRecord: 'native-${target}.json',
+        capabilities: ['camera'],
+        selection: {
+          origin: 'https://mobile.example',
+          environmentId: 'id',
+          applicationUid: 'mobile.project.org',
+          manifestUrl: 'https://v1.example/mf-manifest.json',
+          manifestDigest: 'a'.repeat(64),
+        },
+      },
+    };
+    const load = (value: unknown) => {
+      const root = createRoot();
+      writeFileSync(
+        join(root, 'zephyr.config.cjs'),
+        'module.exports = ' + JSON.stringify(value)
+      );
+      return getZephyrConfig(root);
+    };
+    expect(load(config).nativeRuntime).toEqual(config.nativeRuntime);
+    for (const invalid of [
+      { ...config, dependencyUrlMode: 'selector' },
+      { ...config, embedRemotes: false },
+      { ...config, runtimeManifest: '@production' },
+      { ...config, nativeRuntime: { ...config.nativeRuntime, role: 'remote' } },
+      { ...config, nativeRuntime: { ...config.nativeRuntime, shellRecord: 'all.json' } },
+      {
+        ...config,
+        nativeRuntime: {
+          ...config.nativeRuntime,
+          selection: { origin: 'https://mobile.example/path', environmentId: 'id' },
+        },
+      },
+    ])
+      expect(() => load(invalid)).toThrow(/nativeRuntime/);
+  });
+
   it('reads the embedRemotes depth', () => {
     const root = createRoot('depth');
     writeFileSync(

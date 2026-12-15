@@ -1,5 +1,7 @@
+import { resolve } from 'node:path';
 import {
   collectZEPublicVars,
+  getZephyrConfig,
   isZephyrDisabled,
   logZephyrDisabled,
   ZephyrError,
@@ -19,6 +21,7 @@ interface MetroBundleOptions {
   mode?: string | boolean;
   platform: NativeBuildTarget;
   bundleOutput?: string;
+  output?: string;
   assetsDest?: string;
 }
 
@@ -134,6 +137,14 @@ export async function zephyrCommandWrapper(
 
       const context = args[1].root;
 
+      const config = isZephyrDisabled() ? undefined : getZephyrConfig(context);
+      const nativeShell = config?.nativeRuntime?.role === 'shell';
+      global.__ZEPHYR_METRO_BUNDLE_COMMAND__.nativeRole = config?.nativeRuntime?.role;
+      if (config?.nativeRuntime && Object.keys(collectZEPublicVars(process.env)).length) {
+        throw new Error(
+          'nativeRuntime does not support ZE_PUBLIC_* environment overrides'
+        );
+      }
       await loadMetroConfig(args[1], {
         maxWorkers: args[2].maxWorkers,
         resetCache: args[2].resetCache,
@@ -161,12 +172,22 @@ export async function zephyrCommandWrapper(
         platform,
         mode,
         context,
-        outDir: 'dist',
+        outDir:
+          config?.nativeRuntime && args[0][0].output
+            ? resolve(args[0][0].output)
+            : 'dist',
         mfConfig: (global as any).__METRO_FEDERATION_CONFIG,
         bundleOutput: args[0][0].bundleOutput,
         assetsDest: args[0][0].assetsDest,
       });
 
+      if (nativeShell) {
+        await zephyrMetroPlugin.prepareNativeShell(config);
+        updateManifest();
+        return await withFederationOverrides(zephyrMetroPlugin, () =>
+          bundleFederatedRemote(...args)
+        );
+      }
       await zephyrMetroPlugin.beforeBuild();
       wrapperOwnsRollback = true;
 

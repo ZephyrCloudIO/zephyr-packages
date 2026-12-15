@@ -1,5 +1,12 @@
 /* istanbul ignore file */
 
+export type {
+  NativeRuntimeTarget,
+  NativeRuntimeBinding,
+  NativeRuntimeEvidence,
+  NativeReleaseDescriptor,
+} from './lib/native-runtime';
+
 // edge api
 export {
   assertZephyrBuildTarget,

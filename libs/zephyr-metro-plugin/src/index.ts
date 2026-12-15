@@ -34,3 +34,4 @@ export {
 export type { ZephyrConfig } from 'zephyr-agent';
 export type { EmbedRemotesConfig } from 'zephyr-native-internal';
 export type { ZephyrMetroConfig } from './lib/zephyr-config';
+export { createNativeShellRecord, type NativeShellRecord } from 'zephyr-native-internal';

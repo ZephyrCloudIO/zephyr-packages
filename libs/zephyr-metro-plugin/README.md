@@ -608,7 +608,8 @@ Use the HTTPS environment origin without a trailing slash and its lowercase
 environment UUID. The selector polls
 `/.well-known/zephyr/native/v1/{environmentId}/{platform}/{runtimeId}/{applicationUid}.json`
 on that origin. The hosted worker looks up the active release in `ze_envs`.
-Each environment, platform, fingerprint and remote has a separate key. Keep the
+Each environment, platform and fingerprint has one key with a map indexed by
+remote application UID. Keep the
 ordinary environment URL compatible with installations predating selection.
 
 Each version URL must end in `/mf-manifest.json`. Run the native release build

@@ -106,6 +106,14 @@ export function register(config: MFECacheConfig = {}): BundleCacheLayer {
   // __FEDERATION__.__NATIVE__.__CACHE__ to decide split bundle URL conversion,
   // so it must be absent when cache is disabled to preserve original path behavior.
   if (cacheEnabled) {
+    const native = NativeMFECache;
+    if (native && envStorage) {
+      nativeCacheRefs.nativeSelection = {
+        install: (selection) => cacheLayer.installSelection(selection),
+        download: envStorage.download,
+        sha256: (text) => native.sha256String(text),
+      };
+    }
     federationNativeNamespace.__CACHE__ = async (
       fallback: (bundlePath: string) => Promise<void>,
       bundlePath: string
@@ -119,6 +127,9 @@ export function register(config: MFECacheConfig = {}): BundleCacheLayer {
       // Full URLs (container bundles + remote split bundles) go through cache.
       // Relative paths are host's own split bundles — handled by Expo directly.
       if (/^https?:\/\//.test(bundlePath)) {
+        // A failed native selection must never fall through to the network loader.
+        const selected = cacheLayer.loadSelectedBundle(bundlePath);
+        if (selected) return selected;
         const { status } = await cacheLayer.loadBundle(bundlePath);
         if (status === 'skipped') {
           await fallback(bundlePath);
@@ -211,6 +222,12 @@ export function startUpdatePolling(intervalMs?: number): void {
 
 export function stopUpdatePolling(): void {
   cacheLayerInstance?.stopPolling();
+}
+
+/** Confirm only once the remote has rendered its first healthy screen. */
+export async function confirmNativeRelease(): Promise<void> {
+  if (!cacheLayerInstance) throw new Error('Native cache is not registered');
+  await cacheLayerInstance.confirmNativeRelease();
 }
 
 export async function clearCache(): Promise<void> {

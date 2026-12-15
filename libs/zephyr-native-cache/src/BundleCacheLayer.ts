@@ -1,3 +1,4 @@
+import type { ZephyrNativeCacheRefs } from 'zephyr-edge-contract';
 import { CacheManager } from './CacheManager';
 import { CacheEvents } from './events';
 import NativeMFECache from './NativeMFECache';
@@ -27,7 +28,29 @@ interface ManifestSource {
   noValidator?: true;
 }
 
+type Selection = Parameters<
+  NonNullable<ZephyrNativeCacheRefs['nativeSelection']>['install']
+>[0];
+
 export class BundleCacheLayer {
+  private selection?: Selection;
+
+  installSelection(selection: Selection): void {
+    if (this.selection && this.selection !== selection)
+      throw new Error('Only one native release can run per session');
+    this.selection = selection;
+    if (this.status.pollingEnabled) void this.checkForUpdates().catch(() => {});
+  }
+
+  async confirmNativeRelease(): Promise<void> {
+    if (!this.selection) throw new Error('No native release is running');
+    await this.selection.confirm();
+  }
+
+  loadSelectedBundle(url: string): Promise<void> | undefined {
+    return this.selection?.load(url);
+  }
+
   private cacheManager: CacheManager | null = null;
   private initPromise: Promise<void> | null = null;
   private config: MFECacheConfig;
@@ -222,18 +245,25 @@ export class BundleCacheLayer {
     try {
       await this.ensureInitialized();
 
-      if (!this.manifestSources.size) {
-        return { updated: 0, checked: 0, applied: false };
-      }
-
-      for (const [manifestUrl, source] of this.manifestSources) {
-        try {
-          const result = await this.checkManifestSource(manifestUrl, source);
-          checked += result.checked;
-          updated += result.updated;
-        } catch (manifestError) {
-          console.warn(`${LOG_PREFIX} manifest error for ${manifestUrl}`, manifestError);
-          // Non-critical: network error for this manifest, continue with others
+      if (this.selection) {
+        checked = 1;
+        if (await this.selection.poll()) {
+          this.status.pendingUpdates = [this.selection.name];
+          updated = 1;
+        }
+      } else {
+        for (const [manifestUrl, source] of this.manifestSources) {
+          try {
+            const result = await this.checkManifestSource(manifestUrl, source);
+            checked += result.checked;
+            updated += result.updated;
+          } catch (manifestError) {
+            console.warn(
+              `${LOG_PREFIX} manifest error for ${manifestUrl}`,
+              manifestError
+            );
+            // Non-critical: network error for this manifest, continue with others
+          }
         }
       }
 
@@ -438,6 +468,8 @@ export class BundleCacheLayer {
 
   async clearCache(): Promise<void> {
     await this.ensureInitialized();
+    await this.selection?.clear();
+    this.status.pendingUpdates = [];
     await this.cacheManager!.invalidateAllCaches();
   }
 

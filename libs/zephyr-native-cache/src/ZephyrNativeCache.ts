@@ -3,6 +3,7 @@ import NativeMFECache from './NativeMFECache';
 import {
   checkForUpdates,
   clearCache,
+  confirmNativeRelease,
   getCacheStatus,
   register,
   startUpdatePolling,
@@ -25,6 +26,7 @@ export interface ZephyrNativeCacheApi {
   startUpdatePolling(intervalMs?: number): void;
   stopUpdatePolling(): void;
   clearCache(): Promise<void>;
+  confirmNativeRelease(): Promise<void>;
   /** Reloads the React Native JS context without terminating the native app. */
   reloadApp(): void;
 }
@@ -41,6 +43,7 @@ export const ZephyrNativeCache: ZephyrNativeCacheApi = {
   startUpdatePolling,
   stopUpdatePolling,
   clearCache,
+  confirmNativeRelease,
   reloadApp,
 };
 

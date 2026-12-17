@@ -8,12 +8,17 @@ import { zeUploadSnapshot } from '../edge-actions';
 import {
   assetsUploadDoneData,
   assetsUploadEmptyData,
+  warnOversizedFile,
 } from '../edge-actions/upload-log-data';
 import { update_hash_list } from '../edge-hash-list/distributed-hash-control';
 import { getApplicationConfiguration } from '../edge-requests/get-application-configuration';
 import { ZeErrors, ZephyrError } from '../errors';
 import { makeRequest } from '../http/http-request';
-import type { UploadFileProps } from '../http/upload-file';
+import {
+  fileSizeRefusal,
+  type OversizedFile,
+  type UploadFileProps,
+} from '../http/upload-file';
 import { ze_log } from '../logging';
 import { white, whiteBright } from '../logging/picocolor';
 import type { ZeApplicationConfig } from '../node-persist/upload-provider-options';
@@ -23,7 +28,7 @@ import {
   uploadBuildStatsAndEnableEnvs,
 } from './upload-base';
 
-const AWS_MAX_BODY_SIZE = 20971520;
+const AWS_MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024;
 const AWS_UPLOAD_CONCURRENCY = 6;
 
 export async function awsUploadStrategy(
@@ -31,24 +36,13 @@ export async function awsUploadStrategy(
   { snapshot, getDashData, assets: { assetsMap, missingAssets } }: UploadOptions
 ): Promise<string> {
   const snapshotSize = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
-  if (snapshotSize > AWS_MAX_BODY_SIZE) {
+  if (snapshotSize > AWS_MAX_SNAPSHOT_BYTES) {
     const opts = {
       entity_name: 'snapshot',
       entity_size: snapshotSize,
-      max_allowed_size: AWS_MAX_BODY_SIZE,
+      max_allowed_size: AWS_MAX_SNAPSHOT_BYTES,
     };
     throw new ZephyrError(ZeErrors.ERR_MAX_PAYLOAD_SIZE_EXCEEDED, opts);
-  }
-
-  for (const missingAsset of missingAssets) {
-    if (missingAsset.size > AWS_MAX_BODY_SIZE) {
-      const opts = {
-        entity_name: missingAsset.path,
-        entity_size: missingAsset.size,
-        max_allowed_size: AWS_MAX_BODY_SIZE,
-      };
-      throw new ZephyrError(ZeErrors.ERR_MAX_PAYLOAD_SIZE_EXCEEDED, opts);
-    }
   }
 
   await createBucket(zephyr_engine.application_uid);
@@ -101,22 +95,24 @@ async function uploadAssets(
   zephyr_engine: ZephyrEngine,
   { assetsMap, missingAssets }: UploadAssetsOptions
 ) {
-  const upload_success = await zeUploadAssets(zephyr_engine, {
+  const skippedHashes = await zeUploadAssets(zephyr_engine, {
     missingAssets,
     assetsMap,
   });
-  if (upload_success && missingAssets.length) {
+  if (missingAssets.length) {
     const application_uid = zephyr_engine.application_uid;
-    await update_hash_list(application_uid, Object.keys(assetsMap));
+    await update_hash_list(
+      application_uid,
+      Object.keys(assetsMap).filter((hash) => !skippedHashes.has(hash))
+    );
   }
-
-  return upload_success;
 }
 
 async function zeUploadAssets(
   zephyr_engine: ZephyrEngine,
   { missingAssets, assetsMap }: ZeUploadAssetsOptions
-): Promise<boolean> {
+): Promise<Set<string>> {
+  const skippedHashes = new Set<string>();
   const count = Object.keys(assetsMap).length;
   const logger = await zephyr_engine.logger;
   const appConfig = await zephyr_engine.application_configuration;
@@ -129,7 +125,7 @@ async function zeUploadAssets(
       message: `No assets to upload, ${white('skipping')}...`,
     });
 
-    return true;
+    return skippedHashes;
   }
 
   const start = Date.now();
@@ -142,23 +138,30 @@ async function zeUploadAssets(
   );
 
   const durationMs = Date.now() - start;
+  const uploaded = missingAssets.filter((asset) => !skippedHashes.has(asset.hash));
   logger({
     level: 'info',
     action: 'snapshot:assets:upload:done',
     data: assetsUploadDoneData({
-      missingAssets,
+      missingAssets: uploaded,
+      skippedCount: skippedHashes.size,
       assetsMap,
       bytes: totalBytes,
       durationMs,
     }),
     message: white(
       `(${whiteBright(
-        missingAssets.length.toString()
+        uploaded.length.toString()
       )}/${white(count.toString())} assets uploaded in ${whiteBright(durationMs.toString())}ms, ${whiteBright(totalSize.toFixed(2))}kb)`
     ),
   });
 
-  return true;
+  return skippedHashes;
+
+  function skip(asset: ZeBuildAsset, result: OversizedFile) {
+    skippedHashes.add(asset.hash);
+    warnOversizedFile(logger, asset, result, 'aws');
+  }
 
   async function upload_missing_asset(asset: ZeBuildAsset): Promise<void> {
     const start = Date.now();
@@ -173,7 +176,16 @@ async function zeUploadAssets(
       appConfig
     );
 
-    if (result.message) {
+    if ('outcome' in result) {
+      if (result.outcome !== 'skipped_too_large') {
+        throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
+          type: 'uploadUrl',
+          cause: new Error('Unexpected upload URL response'),
+        });
+      }
+      return skip(asset, result);
+    }
+    if ('message' in result) {
       // File exists
       return;
     }
@@ -190,6 +202,8 @@ async function zeUploadAssets(
     );
 
     if (!ok) {
+      const refusal = fileSizeRefusal(cause);
+      if (refusal) return skip(asset, refusal);
       throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
         type: 'file',
         cause,
@@ -209,7 +223,7 @@ async function zeUploadAssets(
   async function getUploadUrl(
     { hash, asset }: UploadFileProps,
     { EDGE_URL, jwt }: ZeApplicationConfig
-  ): Promise<{ url: string; contentType: string; message?: string }> {
+  ) {
     const type = 'uploadUrl';
     const options: RequestInit = {
       method: 'POST',
@@ -221,7 +235,9 @@ async function zeUploadAssets(
       },
     };
 
-    const [ok, cause, data] = await makeRequest<{ url: string; contentType: string }>(
+    const [ok, cause, data] = await makeRequest<
+      { url: string; contentType: string } | { message: string } | OversizedFile
+    >(
       {
         path: '/upload',
         base: EDGE_URL,

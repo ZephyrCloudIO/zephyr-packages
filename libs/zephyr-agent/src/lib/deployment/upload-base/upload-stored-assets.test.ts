@@ -45,10 +45,12 @@ function setup(assets: ZeBuildAsset[], platform = 'akamai') {
     ),
   } as unknown as Snapshot;
   const assetsMap: ZeBuildAssetsMap = Object.fromEntries(assets.map((a) => [a.hash, a]));
+  const logger = rs.fn();
   const engine = {
+    logger: Promise.resolve(logger),
     application_configuration: Promise.resolve({ ...appConfig, PLATFORM: platform }),
   };
-  return { snapshot, assetsMap, engine: engine as never };
+  return { snapshot, assetsMap, engine: engine as never, logger };
 }
 
 function reply(status: number, body: unknown = ''): Response {
@@ -198,6 +200,29 @@ describe('uploadStoredAssets', () => {
     });
     expect(put?.body).toEqual(raw);
     expect(gzip).not.toHaveBeenCalled();
+  });
+
+  it('warns on a refused bucket PUT without recording a stored object or retrying EdgeKV', async () => {
+    mocks.fetchWithRetries
+      .mockResolvedValueOnce(reply(200, PRESIGNED))
+      .mockResolvedValueOnce(reply(413));
+    const { snapshot, assetsMap, engine, logger } = setup([big]);
+    const result = await uploadStoredAssets(engine, snapshot, assetsMap, [big]);
+    expect(result.regularAssets).toEqual([]);
+    expect(result.storedHashes.size).toBe(0);
+    expect(result.skippedHashes?.has(big.hash)).toBe(true);
+    expect(snapshot.assets[big.path]?.store).toBeUndefined();
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'warn',
+        data: expect.objectContaining({
+          provider: 'akamai',
+          file_name: big.path,
+          http_status: 413,
+          stored_size_bytes: expect.any(Number),
+        }),
+      })
+    );
   });
 
   it('fails the upload and leaves the snapshot untouched when a PUT fails', async () => {

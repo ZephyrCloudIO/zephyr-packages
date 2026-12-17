@@ -23,6 +23,7 @@ rs.mock('./debug', () => ({
 }));
 
 import { ZeErrors, ZephyrError } from '../errors';
+import { warnOversizedFile } from '../edge-actions/upload-log-data';
 import { logger } from './ze-log-event';
 
 describe('remote Zephyr logging', () => {
@@ -79,6 +80,48 @@ describe('remote Zephyr logging', () => {
   function sentEvents(callIndex = 0): Array<Record<string, unknown>> {
     return JSON.parse(String(mocks.makeRequest.mock.calls[callIndex]?.[2]));
   }
+
+  it('ships one size warning with build identity and original and encoded byte counts', async () => {
+    const logEvent = logger({ application_uid: 'app.project.org', buildId: '42', git });
+    const warn = rs.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      warnOversizedFile(
+        logEvent,
+        { path: 'vendor.bundle', hash: 'file-hash', size: 600_000 },
+        {
+          outcome: 'skipped_too_large',
+          stored_size_bytes: 1_200_000,
+          limit_bytes: 999_999,
+        },
+        'akamai',
+        'staging'
+      );
+      await logEvent.flush();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(mocks.makeRequest).toHaveBeenCalledTimes(1);
+      const events = sentEvents();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        application_uid: 'app.project.org',
+        zeBuildId: '42',
+        logLevel: 'warn',
+        actionType: 'snapshot:assets:upload:skipped',
+        data: {
+          file_name: 'vendor.bundle',
+          provider: 'akamai',
+          environment: 'staging',
+          hash: 'file-hash',
+          size_bytes: 600_000,
+          stored_size_bytes: 1_200_000,
+          limit_bytes: 999_999,
+          outcome: 'skipped_too_large',
+        },
+      });
+      expect(events[0]).not.toHaveProperty('error');
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it('sends context, data and a structured error next to the unchanged message', async () => {
     const logEvent = logger({

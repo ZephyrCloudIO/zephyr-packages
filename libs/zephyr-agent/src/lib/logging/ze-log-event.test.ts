@@ -87,11 +87,11 @@ describe('remote Zephyr logging', () => {
     try {
       warnOversizedFile(
         logEvent,
-        { path: 'vendor.bundle', hash: 'file-hash', size: 600_000 },
+        { path: 'vendor.bundle', hash: 'file-hash', size: 300_000 },
         {
           outcome: 'skipped_too_large',
-          stored_size_bytes: 1_200_000,
-          limit_bytes: 999_999,
+          stored_size_bytes: 600_000,
+          limit_bytes: 500_000,
         },
         'akamai',
         'staging'
@@ -106,14 +106,16 @@ describe('remote Zephyr logging', () => {
         zeBuildId: '42',
         logLevel: 'warn',
         actionType: 'snapshot:assets:upload:skipped',
+        message: expect.stringMatching(/Akamai EdgeKV.*500 KB \(500000 bytes\)/),
         data: {
           file_name: 'vendor.bundle',
+          storage: 'edgekv',
           provider: 'akamai',
           environment: 'staging',
           hash: 'file-hash',
-          size_bytes: 600_000,
-          stored_size_bytes: 1_200_000,
-          limit_bytes: 999_999,
+          size_bytes: 300_000,
+          stored_size_bytes: 600_000,
+          limit_bytes: 500_000,
           outcome: 'skipped_too_large',
         },
       });

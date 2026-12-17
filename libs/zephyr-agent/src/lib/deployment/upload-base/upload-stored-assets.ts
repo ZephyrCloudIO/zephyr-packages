@@ -20,10 +20,8 @@ import { ze_log } from '../../logging';
 import type { ZeApplicationConfig } from '../../node-persist/upload-provider-options';
 
 /**
- * Raw size above which an asset goes to the Akamai bucket instead of EdgeKV. EdgeKV holds
- * at most 999,999 bytes per value, and the worker stores binary files as latin1 text, so
- * every byte >= 0x80 takes two bytes there: a 500 KB binary file can already exceed the
- * limit.
+ * Akamai EdgeKV budget per encoded value. Each high byte in the worker's latin1
+ * representation takes two UTF-8 bytes.
  */
 export const STORE_THRESHOLD_BYTES = 500_000;
 const UPLOAD_CONCURRENCY = 3;
@@ -113,15 +111,24 @@ export interface StoredAssetsResult {
  * HTML and the manifest must stay readable by the worker; `.gz` files are already
  * compressed.
  */
-function isStorable(asset: SnapshotAsset): boolean {
+function isStorable(asset: SnapshotAsset, buffer: Buffer): boolean {
   const path = asset.path.toLowerCase();
-  return (
-    asset.size > STORE_THRESHOLD_BYTES &&
-    !path.endsWith('.html') &&
-    !path.endsWith('.htm') &&
-    !path.endsWith('zephyr-manifest.json') &&
-    !path.endsWith('.gz')
-  );
+  if (
+    path.endsWith('.html') ||
+    path.endsWith('.htm') ||
+    path.endsWith('zephyr-manifest.json') ||
+    path.endsWith('.gz')
+  ) {
+    return false;
+  }
+  if (buffer.length > STORE_THRESHOLD_BYTES) return true;
+  if (buffer.length * 2 <= STORE_THRESHOLD_BYTES) return false;
+  let encodedSize = buffer.length;
+  for (const byte of buffer) {
+    if (byte >= 0x80) encodedSize++;
+    if (encodedSize > STORE_THRESHOLD_BYTES) return true;
+  }
+  return false;
 }
 
 function isCompressible(asset: SnapshotAsset): boolean {
@@ -141,16 +148,38 @@ async function prepare({ asset, buffer }: Candidate): Promise<StoredObject> {
 async function requestUploadUrl(
   { asset, store }: StoredObject,
   { EDGE_URL, jwt }: ZeApplicationConfig
-): Promise<UploadUrl | typeof NO_BUCKET | typeof NOT_STORABLE> {
-  const [ok, cause, data] = await makeRequest<UploadUrl>(
+): Promise<UploadUrl | OversizedFile | typeof NO_BUCKET | typeof NOT_STORABLE> {
+  const [ok, cause, data] = await makeRequest<UploadUrl | OversizedFile>(
     {
       path: '/upload',
       base: EDGE_URL,
       query: { type: 'uploadUrl', hash: store.object, filename: asset.path },
     },
-    { method: 'POST', headers: { 'x-file-path': asset.path, can_write_jwt: jwt } }
+    {
+      method: 'POST',
+      headers: {
+        'x-file-path': asset.path,
+        'x-file-size': String(asset.size),
+        'x-stored-size': String(store.size),
+        can_write_jwt: jwt,
+      },
+    }
   );
-  if (ok) return data;
+  if (ok) {
+    if (
+      data &&
+      typeof data === 'object' &&
+      ('outcome' in data
+        ? data.outcome === 'skipped_too_large'
+        : typeof data.url === 'string' && data.url.length > 0)
+    ) {
+      return data;
+    }
+    throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
+      type: 'uploadUrl',
+      cause: new Error('Unexpected Object Storage signing response'),
+    });
+  }
   if (isNotImplementedError(cause)) return NO_BUCKET;
   if (getHttpErrorStatus(cause) === UNSUPPORTED_MEDIA_TYPE) return NOT_STORABLE;
   throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, { type: 'file', cause });
@@ -195,7 +224,7 @@ async function putObject(
 
 type StoreObject = (
   object: StoredObject,
-  url: UploadUrl
+  url: UploadUrl | OversizedFile
 ) => Promise<StoredObject | undefined>;
 
 /** Stores one asset once the edge is known to have a bucket. */
@@ -266,8 +295,10 @@ export async function uploadStoredAssets(
 
   const candidates = Object.values(snapshot.assets).flatMap((asset) => {
     const buffer = assetsMap[asset.hash]?.buffer;
-    if (!buffer || !isStorable(asset)) return [];
-    return [{ asset, buffer: Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer) }];
+    if (!buffer) return [];
+    const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    if (!isStorable(asset, bytes)) return [];
+    return [{ asset, buffer: bytes }];
   });
   // Probe with assets that need no gzip first: an edge without a bucket then costs none.
   candidates.sort(
@@ -277,13 +308,13 @@ export async function uploadStoredAssets(
 
   const skippedHashes = new Set<string>();
   const store: StoreObject = async (object, url) => {
-    const skipped = await putObject(object, url);
+    const skipped = 'outcome' in url ? url : await putObject(object, url);
     if (!skipped) return object;
     // Report immediately, even if a different PUT later fails the batch.
     warnOversizedFile(
       await zephyr_engine.logger,
       object.asset,
-      skipped,
+      { ...skipped, storage: 'object_storage' },
       appConfig.PLATFORM
     );
     skippedHashes.add(object.asset.hash);

@@ -116,6 +116,10 @@ describe('uploadStoredAssets', () => {
     expect(snapshot.assets['index.html']?.store).toBeUndefined();
 
     expect(presigned()[0]?.searchParams.get('hash')).toBe(store?.object);
+    expect(requests()[0]?.[1].headers).toMatchObject({
+      'x-file-size': String(big.size),
+      'x-stored-size': String(store?.size),
+    });
     const [put] = puts();
     expect(put?.headers).toEqual({
       'x-amz-content-sha256': 'signed-hash',
@@ -180,6 +184,49 @@ describe('uploadStoredAssets', () => {
     expect(snapshot.assets['last.xml']?.store).toBeUndefined();
     expect(snapshot.assets['main.bundle']?.store).toBeDefined();
     expect(puts()).toHaveLength(1);
+  });
+
+  it('routes by encoded KV bytes, leaving exact-limit files and the manifest in KV', async () => {
+    const exact = asset('exact.js', 500_000);
+    const binary = asset('image.png', 250_001);
+    (binary.buffer as Buffer).fill(0xff);
+    const manifest = asset('zephyr-manifest.json', 500_001);
+    const inputs = [exact, binary, manifest];
+    const { snapshot, assetsMap, engine } = setup(inputs);
+    const result = await uploadStoredAssets(engine, snapshot, assetsMap, inputs);
+    expect(result.regularAssets.map((a) => a.path)).toEqual([exact.path, manifest.path]);
+    expect([...result.storedHashes]).toEqual([binary.hash]);
+    expect(presigned()).toHaveLength(1);
+  });
+
+  it('records an oversized object from the signing response without a PUT or EdgeKV retry', async () => {
+    const { snapshot, assetsMap, engine, logger } = setup([big]);
+    const skip = {
+      outcome: 'skipped_too_large',
+      size_bytes: 6_000_000_000,
+      stored_size_bytes: 5_000_000_001,
+      limit_bytes: 5_000_000_000,
+    };
+    edge(() => reply(202, skip));
+    const result = await uploadStoredAssets(engine, snapshot, assetsMap, [big]);
+    expect(puts()).toHaveLength(0);
+    expect(result.regularAssets).toEqual([]);
+    expect(result.skippedHashes?.has(big.hash)).toBe(true);
+    expect(snapshot.assets[big.path]?.store).toBeUndefined();
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'warn',
+        message: expect.stringMatching(
+          /Akamai Object Storage.*5 GB \(5000000000 bytes\)/
+        ),
+        data: expect.objectContaining({
+          ...skip,
+          storage: 'object_storage',
+          file_name: big.path,
+          provider: 'akamai',
+        }),
+      })
+    );
   });
 
   it('stores already-compressed types as they are', async () => {

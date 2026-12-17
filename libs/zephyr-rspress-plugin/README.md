@@ -73,11 +73,11 @@ import { withZephyr } from 'zephyr-rspress-plugin';
 
 export default defineConfig({
   ssg: true,
-  plugins: [withZephyr({ target: 'tap-app' })],
+  plugins: [withZephyr()],
 });
 ```
 
-The optional `target` accepts `web`, `ios`, `android`, or `tap-app`. It is
+The optional `target` accepts `web`, `ios`, or `android`. It is
 forwarded through both the normal Rsbuild and SSG publication paths.
 
 ---

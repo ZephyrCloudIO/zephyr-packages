@@ -343,14 +343,6 @@ export class XPackBuildCoordinator {
     baseHref: string | null | undefined
   ): void {
     this.assertParticipant(participant);
-    // TAP descriptors lock paths relative to the package root. Compiler public paths
-    // and output directories are local transport details, never package prefixes.
-    if (this.engine.env?.target === 'tap-app') {
-      this.participantBaseHrefs.set(participant, '');
-      this.applicationBaseHref = '';
-      this.engine.buildProperties.baseHref = '';
-      return;
-    }
     const normalizedBaseHref = normalizeBasePath(baseHref);
     const existingParticipantBase = this.participantBaseHrefs.get(participant);
     if (

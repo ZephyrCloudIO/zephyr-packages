@@ -3,7 +3,7 @@ import type { ZephyrEngine } from '../../../zephyr-engine';
 import { zeBuildAssets } from '../ze-build-assets';
 import { createSnapshot } from '../ze-build-snapshot';
 
-function engine(baseHref: string, target: 'web' | 'tap-app' = 'web'): ZephyrEngine {
+function engine(baseHref: string, target: 'web' | 'ios' = 'web'): ZephyrEngine {
   return {
     build_id: Promise.resolve('build-1'),
     application_configuration: Promise.resolve({
@@ -89,7 +89,7 @@ describe('createSnapshot baseHref entrypoint handling', () => {
     expect(snapshot.entrypoint).toBe('releases/current/server/index.js');
   });
 
-  it('forwards tap-app while applying ordinary snapshot path handling', async () => {
+  it('forwards a native target while applying ordinary snapshot path handling', async () => {
     const entry = zeBuildAssets({
       filepath: 'server/index.mjs',
       content: 'server',
@@ -99,7 +99,7 @@ describe('createSnapshot baseHref entrypoint handling', () => {
       content: 'app',
     });
 
-    const snapshot = await createSnapshot(engine('/web-routing-base/', 'tap-app'), {
+    const snapshot = await createSnapshot(engine('/web-routing-base/', 'ios'), {
       mfConfig: undefined,
       assets: { [entry.hash]: entry, [asset.hash]: asset },
       snapshotType: 'ssr',
@@ -109,6 +109,6 @@ describe('createSnapshot baseHref entrypoint handling', () => {
     expect(snapshot.assets).toHaveProperty('web-routing-base/server/index.mjs');
     expect(snapshot.assets).toHaveProperty('web-routing-base/assets/app.js');
     expect(snapshot.entrypoint).toBe('web-routing-base/server/index.mjs');
-    expect(snapshot.target).toBe('tap-app');
+    expect(snapshot.target).toBe('ios');
   });
 });

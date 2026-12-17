@@ -4,13 +4,10 @@ import {
   handleGlobalError,
   isZephyrDisabled,
   zeBuildDashData,
-  ZeErrors,
   ZephyrEngine,
-  ZephyrError,
   assertZephyrBundlerBuildTarget,
   type ZephyrBuildHooks,
   type ZephyrBundlerBuildTarget,
-  type ZephyrBuildTarget,
 } from 'zephyr-agent';
 import type {
   ZephyrBuildStats,
@@ -29,7 +26,7 @@ const getInputFolder = (options: InputOptions): string => {
 };
 
 export interface ZephyrRolldownPluginOptions {
-  /** Zephyr build target, including the `tap-app` mini-app artifact family. */
+  /** Zephyr build target: `web`, `ios` or `android`. */
   target?: ZephyrBundlerBuildTarget;
   hooks?: ZephyrBuildHooks;
   /** Every independently published Module Federation container in the snapshot. */
@@ -52,67 +49,6 @@ function getLegacyModuleFederationConfig(
     return undefined;
   }
   return config as ZephyrLegacyModuleFederationConfig;
-}
-
-function assertTapModuleFederationMetadata(
-  target: ZephyrBuildTarget | undefined,
-  mfConfigs: readonly ZephyrModuleFederationConfig[] | undefined,
-  federation: readonly ZephyrModuleFederationBuildMetadata[] | undefined
-): void {
-  if (target !== 'tap-app') return;
-
-  const metadataError = (message: string) =>
-    new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-      message: `Rolldown tap-app Module Federation metadata is invalid: ${message}`,
-    });
-  if (!Array.isArray(mfConfigs) || mfConfigs.length === 0) {
-    throw metadataError('mfConfigs must be a non-empty array.');
-  }
-  if (!Array.isArray(federation) || federation.length === 0) {
-    throw metadataError('federation must be a non-empty array.');
-  }
-  if (mfConfigs.length !== federation.length) {
-    throw metadataError(
-      'mfConfigs and federation must contain the same number of entries.'
-    );
-  }
-
-  const federationByName = new Map<string, ZephyrModuleFederationBuildMetadata>();
-  const remotes = new Set<string>();
-  for (const entry of federation) {
-    if (typeof entry.name !== 'string' || !entry.name.trim()) {
-      throw metadataError('every federation entry must have a non-empty name.');
-    }
-    if (typeof entry.remote !== 'string' || !entry.remote.trim()) {
-      throw metadataError('every federation entry must have a non-empty remote.');
-    }
-    if (federationByName.has(entry.name) || remotes.has(entry.remote)) {
-      throw metadataError('federation entries must not duplicate names or remotes.');
-    }
-    federationByName.set(entry.name, entry);
-    remotes.add(entry.remote);
-  }
-
-  const names = new Set<string>();
-  const filenames = new Set<string>();
-  for (const config of mfConfigs) {
-    if (typeof config.name !== 'string' || !config.name.trim()) {
-      throw metadataError('every mfConfigs entry must have a non-empty name.');
-    }
-    if (typeof config.filename !== 'string' || !config.filename.trim()) {
-      throw metadataError('every mfConfigs entry must have a non-empty filename.');
-    }
-    if (names.has(config.name) || filenames.has(config.filename)) {
-      throw metadataError('mfConfigs entries must not duplicate names or filenames.');
-    }
-    if (federationByName.get(config.name)?.remote !== config.filename) {
-      throw metadataError(
-        `mfConfigs entry ${JSON.stringify(config.name)} must pair with a federation remote matching ${JSON.stringify(config.filename)}.`
-      );
-    }
-    names.add(config.name);
-    filenames.add(config.filename);
-  }
 }
 
 function attachFederationBuildStats(
@@ -141,11 +77,6 @@ export function withZephyr(options: ZephyrRolldownPluginOptions = {}) {
   if (options.target !== undefined) {
     assertZephyrBundlerBuildTarget(options.target, 'withZephyr({ target })');
   }
-  assertTapModuleFederationMetadata(
-    options.target,
-    options.mfConfigs,
-    options.federation
-  );
   // Skip mode: build the bundle without an engine, a token, git information or a request.
   if (isZephyrDisabled()) {
     return { name: 'with-zephyr-disabled', ...createZephyrDisabledBuildHooks() };
@@ -182,19 +113,10 @@ export function withZephyr(options: ZephyrRolldownPluginOptions = {}) {
       let buildInProgress = false;
       try {
         zephyr_engine = await zephyr_engine_defer;
-        // Options are user-owned arrays, so validate them again at publication in
-        // case a build integration mutated them after plugin setup.
-        assertTapModuleFederationMetadata(target, mfConfigs, federation);
         // create() has already allocated generation zero.
         buildInProgress = true;
 
-        // TAP SDK paths are part of its signed artifact graph. Rolldown's output
-        // directory is a local filesystem detail and must not become a snapshot prefix.
-        if (zephyr_engine.env.target === 'tap-app') {
-          zephyr_engine.buildProperties.baseHref = '';
-        } else {
-          zephyr_engine.buildProperties.baseHref = _options.dir;
-        }
+        zephyr_engine.buildProperties.baseHref = _options.dir;
 
         // Start a new build
         await zephyr_engine.start_new_build();

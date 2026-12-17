@@ -10,22 +10,21 @@ read_when:
 
 `zephyr-edge-contract` owns the public list of build targets (`ZEPHYR_BUILD_TARGETS`):
 
-| Target    | Meaning                                                              |
-| --------- | -------------------------------------------------------------------- |
-| `web`     | Browser build (default).                                             |
-| `ios`     | React Native iOS bundle.                                             |
-| `android` | React Native Android bundle.                                         |
-| `tap-app` | Opaque TAP mini-app artifact, see [tap-app](tap-app-publication.md). |
-| `worker`  | Worker build, published with `ze-cli`.                               |
+| Target    | Meaning                                |
+| --------- | -------------------------------------- |
+| `web`     | Browser build (default).               |
+| `ios`     | React Native iOS bundle.               |
+| `android` | React Native Android bundle.           |
+| `worker`  | Worker build, published with `ze-cli`. |
 
 ## Who accepts what
 
-| Entry point                                                                                     | `web`, `ios`, `android`, `tap-app` | `worker`     |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------- | ------------ |
-| `ze-cli` (`deploy`, run command)                                                                | accepted                           | accepted     |
-| `zephyr-agent` engine and upload helpers                                                        | accepted                           | accepted     |
-| JS bundler plugins (webpack, rspack, rsbuild, rollup, rolldown, vite, parcel, astro, nuxt, ...) | accepted                           | **rejected** |
-| Metro and Re.Pack                                                                               | `ios`, `android` only              | **rejected** |
+| Entry point                                                                                     | `web`, `ios`, `android` | `worker`     |
+| ----------------------------------------------------------------------------------------------- | ----------------------- | ------------ |
+| `ze-cli` (`deploy`, run command)                                                                | accepted                | accepted     |
+| `zephyr-agent` engine and upload helpers                                                        | accepted                | accepted     |
+| JS bundler plugins (webpack, rspack, rsbuild, rollup, rolldown, vite, parcel, astro, nuxt, ...) | accepted                | **rejected** |
+| Metro and Re.Pack                                                                               | `ios`, `android` only   | **rejected** |
 
 Bundler plugins validate their `target` option with `assertZephyrBundlerBuildTarget`
 (exported by `zephyr-edge-contract` and re-exported by `zephyr-agent`). Their public option

@@ -1,38 +1,27 @@
-import { basename, resolve } from 'node:path';
-import { readDirRecursiveWithContents, type ZephyrBuildTarget } from 'zephyr-agent';
+import { basename, resolve, sep } from 'node:path';
+import { readDirRecursiveWithContents } from 'zephyr-agent';
 import type { ZephyrOutputAsset } from '../types/zephyr-output';
-import {
-  normalizeFilesystemVitePath,
-  normalizeVitePath,
-} from '../utils/normalize-vite-path';
+import { normalizeVitePath } from '../utils/normalize-vite-path';
 
 interface LoadPublicDirOptions {
   outDir: string;
   publicDir: string;
-  target?: ZephyrBuildTarget;
 }
 
 export async function load_public_dir({
   publicDir,
   outDir,
-  target,
 }: LoadPublicDirOptions): Promise<ZephyrOutputAsset[]> {
-  const files =
-    target === 'tap-app'
-      ? await readDirRecursiveWithContents(publicDir, {
-          includeIgnoredPaths: true,
-          failOnError: true,
-        })
-      : await readDirRecursiveWithContents(publicDir);
+  const files = await readDirRecursiveWithContents(publicDir);
   const normalizedOutDir = resolve(outDir);
+  const outDirPrefix = normalizedOutDir + sep;
 
   return files
     .filter(
       (file) =>
         // Skip outDir and its contents to avoid including build outputs as public assets
         // (e.g., when publicDir = '/project' and outDir = '/project/dist')
-        file.fullPath !== normalizedOutDir &&
-        !file.fullPath.startsWith(normalizedOutDir + '/')
+        file.fullPath !== normalizedOutDir && !file.fullPath.startsWith(outDirPrefix)
     )
     .map((file) => {
       const fileName = basename(file.fullPath);
@@ -43,10 +32,7 @@ export async function load_public_dir({
         needsCodeReference: false,
         source: file.content,
         type: 'asset' as const,
-        fileName:
-          target === 'tap-app'
-            ? normalizeFilesystemVitePath(file.relativePath)
-            : normalizeVitePath(file.relativePath),
+        fileName: normalizeVitePath(file.relativePath),
         originalFileName: fileName,
         originalFileNames: [fileName],
       };

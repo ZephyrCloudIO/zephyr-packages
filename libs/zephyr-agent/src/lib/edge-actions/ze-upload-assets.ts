@@ -9,7 +9,9 @@ import { get_missing_assets } from '../edge-hash-list/get-missing-assets';
 import { assetsUploadDoneData, assetsUploadEmptyData } from './upload-log-data';
 import { getApplicationHashList } from '../edge-requests/get-application-hash-list';
 import { uploadFile } from '../http/upload-file';
+import { ZephyrError } from '../errors';
 import { ze_log } from '../logging';
+import type { JsonValue } from '../logging/ze-log-event';
 import { white, whiteBright } from '../logging/picocolor';
 import type {
   EnvironmentConfig,
@@ -86,13 +88,23 @@ export async function zeUploadAssets(
     const assetWithBuffer = assetsMap[asset.hash];
     const assetSize = assetWithBuffer?.buffer?.length / 1024;
 
-    await uploadFile(
-      {
-        hash: asset.hash,
-        asset: assetWithBuffer,
-      },
-      appConfig
-    );
+    try {
+      await uploadFile(
+        {
+          hash: asset.hash,
+          asset: assetWithBuffer,
+        },
+        appConfig
+      );
+    } catch (error) {
+      logger({
+        level: 'info',
+        action: 'snapshot:assets:upload:failed',
+        data: ZephyrError.is(error) ? (error.data as Record<string, JsonValue>) : {},
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
 
     const fileUploaded = Date.now() - start;
 

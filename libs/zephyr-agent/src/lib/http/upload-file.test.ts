@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, rs } from '@rstest/core';
 
-import { createHttpResponseError } from './http-failure';
+import { createHttpResponseError, createUnreachableError } from './http-failure';
 import * as httpRequest from './http-request';
 import { uploadFile } from './upload-file';
 import type { UploadableAsset } from 'zephyr-edge-contract';
@@ -121,5 +121,71 @@ describe('uploadFile', () => {
     } as never);
 
     await expect(upload).rejects.toThrow(/assets\/model\.bin.*734003 bytes/);
+  });
+
+  describe('when the edge fails', () => {
+    const asset: UploadableAsset = {
+      path: 'assets/canvaskit.wasm',
+      size: 9_338_200,
+      buffer: Buffer.alloc(1),
+    };
+    const config = { EDGE_URL: 'https://edge.example', jwt: 'jwt' } as never;
+    const serverError = () =>
+      createHttpResponseError({
+        method: 'POST',
+        url: 'https://edge.example/upload',
+        status: 500,
+        content: 'storage is busy',
+      });
+
+    it('retries a 500 and names the asset, status and body when it keeps failing', async () => {
+      mockMakeRequest.mockResolvedValue([false, serverError()]);
+
+      const error = await uploadFile({ hash: 'abc123', asset }, config).catch((e) => e);
+
+      expect(mockMakeRequest).toHaveBeenCalledTimes(4);
+      expect(error.message).toContain('assets/canvaskit.wasm');
+      expect(error.message).toContain('abc123');
+      expect(error.message).toContain('9338200 bytes');
+      expect(error.message).toContain('HTTP 500: storage is busy');
+      expect(error.message).toContain('after retries (4 attempts)');
+      expect(error.data).toMatchObject({ status: 500, attempts: 4, hash: 'abc123' });
+    });
+
+    it('retries a socket error and succeeds when the edge recovers', async () => {
+      mockMakeRequest
+        .mockResolvedValueOnce([
+          false,
+          createUnreachableError({
+            method: 'POST',
+            url: 'https://edge.example/upload',
+            failure: 'network',
+            detail: 'The request failed (ECONNRESET)',
+          }),
+        ])
+        .mockResolvedValueOnce([true, null]);
+
+      await uploadFile({ hash: 'abc123', asset }, config);
+
+      expect(mockMakeRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not retry a status that retrying cannot fix, nor say it retried', async () => {
+      mockMakeRequest.mockResolvedValue([
+        false,
+        createHttpResponseError({
+          method: 'POST',
+          url: 'https://edge.example/upload',
+          status: 400,
+          content: 'bad request',
+        }),
+      ]);
+
+      const error = await uploadFile({ hash: 'abc123', asset }, config).catch((e) => e);
+
+      expect(mockMakeRequest).toHaveBeenCalledTimes(1);
+      expect(error.message).toContain('HTTP 400: bad request');
+      expect(error.message).not.toContain('after retries');
+    });
   });
 });

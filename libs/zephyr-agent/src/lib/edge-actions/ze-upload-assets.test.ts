@@ -12,6 +12,7 @@ rs.mock('../edge-requests/get-application-hash-list', () => ({
 rs.mock('../http/upload-file', () => ({ uploadFile: mocks.uploadFile }));
 rs.mock('../logging', () => ({ ze_log: { upload: rs.fn() } }));
 
+import { ZeErrors, ZephyrError } from '../errors';
 import { zeUploadAssets } from './ze-upload-assets';
 
 function createAssets(count: number): {
@@ -90,5 +91,33 @@ describe('zeUploadAssets environment fanout', () => {
 
     expect(mocks.uploadFile).toHaveBeenCalledTimes(8);
     expect(maximumActiveUploads).toBe(6);
+  });
+
+  it('logs the asset and cause of a failed upload before the build fails', async () => {
+    const { assets, assetsMap } = createAssets(1);
+    const logger = rs.fn();
+    const failure = new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
+      type: 'file "assets/0.js"',
+      data: { path: 'assets/0.js', hash: 'hash-0', status: 500, attempts: 4 },
+    });
+    mocks.uploadFile.mockRejectedValue(failure);
+
+    await expect(
+      zeUploadAssets(
+        { ...(createEngine(0) as object), logger: Promise.resolve(logger) } as never,
+        {
+          missingAssets: assets,
+          assetsMap,
+        }
+      )
+    ).rejects.toBe(failure);
+
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'info',
+        action: 'snapshot:assets:upload:failed',
+        data: { path: 'assets/0.js', hash: 'hash-0', status: 500, attempts: 4 },
+      })
+    );
   });
 });

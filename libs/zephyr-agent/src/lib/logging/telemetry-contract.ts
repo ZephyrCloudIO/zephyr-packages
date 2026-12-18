@@ -14,6 +14,9 @@ export const ZeLogFields = {
   BUILD_ID: 'build_id',
   FILE_NAME: 'file_name',
   SIZE_BYTES: 'size_bytes',
+  LIMIT_BYTES: 'limit_bytes',
+  STORED_SIZE_BYTES: 'stored_size_bytes',
+  ASSETS_SKIPPED_TOO_LARGE: 'assets_skipped_too_large',
   DURATION_MS: 'duration_ms',
   BYTES: 'bytes',
   ASSETS_UPLOADED: 'assets_uploaded',
@@ -39,6 +42,8 @@ export const ZephyrAttributes = {
   CORRELATION_ID: 'zephyr.correlation.id',
   ASSET_NAME: 'zephyr.asset.name',
   ASSET_SIZE_BYTES: 'zephyr.asset.size_bytes',
+  ASSET_LIMIT_BYTES: 'zephyr.asset.limit_bytes',
+  ASSET_STORED_SIZE_BYTES: 'zephyr.asset.stored_size_bytes',
   UPLOAD_OUTCOME: 'zephyr.upload.outcome',
 } as const;
 
@@ -58,5 +63,7 @@ export const ZE_LOG_FIELD_ATTRIBUTES = {
   'context.ci': ZephyrAttributes.IS_CI,
   'data.file_name': ZephyrAttributes.ASSET_NAME,
   'data.size_bytes': ZephyrAttributes.ASSET_SIZE_BYTES,
+  'data.limit_bytes': ZephyrAttributes.ASSET_LIMIT_BYTES,
+  'data.stored_size_bytes': ZephyrAttributes.ASSET_STORED_SIZE_BYTES,
   'data.outcome': ZephyrAttributes.UPLOAD_OUTCOME,
 } as const satisfies Record<string, ZephyrAttributeName>;

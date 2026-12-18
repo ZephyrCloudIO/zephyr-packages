@@ -89,6 +89,29 @@ ze-cli deploy ./dist --ssr
 ze-cli deploy ./dist --format json
 ```
 
+#### Oversized asset warnings
+
+When an edge declines a file because it is too large, the CLI warns once for
+that file on each affected edge and continues deploying. **A successful deploy
+can still leave a runtime file unavailable.** Check the named target, reduce
+or split the file, redeploy and verify that the app loads. For a skipped source
+map, keep a local copy for debugging.
+
+The warning shows the provider, file size and any limit or encoded size the
+edge reports. An HTTP 413 on a file upload or signed PUT can omit the limit.
+On Akamai, configure Object Storage for eligible large files. HTML and Zephyr
+manifests must still fit in EdgeKV. A 413 on a signing request, required
+snapshot or publication request remains an error.
+
+The upload summary counts successful writes to the primary edge, including
+Object Storage PUTs. A skipped file stays eligible on other edges and its hash
+isn't added to the affected edge's cache. To investigate a build, look for
+`snapshot:assets:upload:skipped` events with its `zeBuildId` and the
+`skipped_too_large` outcome. Older edges that acknowledge a write before
+storage rejects it cannot signal the skip to the CLI.
+
+#### JSON output
+
 With `--format json`, a successful deploy prints
 `{"applicationUid":"…","versionUrl":"https://…","targetUrls":["https://…"]}`.
 `versionUrl` is the immutable URL of this version and is `null` if Zephyr returned

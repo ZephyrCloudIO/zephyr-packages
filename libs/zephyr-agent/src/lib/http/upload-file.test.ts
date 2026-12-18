@@ -61,6 +61,27 @@ describe('uploadFile', () => {
     );
   });
 
+  it('distinguishes a storage-limit skip from a file already on the edge', async () => {
+    const skip = {
+      outcome: 'skipped_too_large',
+      size_bytes: 78000000,
+      limit_bytes: 26214400,
+    };
+    mockMakeRequest.mockResolvedValueOnce([true, null, skip]);
+    mockMakeRequest.mockResolvedValueOnce([
+      true,
+      null,
+      { message: 'Skipping upload for existing files.' },
+    ]);
+    const file = {
+      hash: 'abc123',
+      asset: { path: 'main.bundle', size: skip.size_bytes, buffer: Buffer.alloc(1) },
+    };
+    const config = { EDGE_URL: 'https://edge.example', jwt: 'jwt' } as never;
+    await expect(uploadFile(file, config)).resolves.toEqual(skip);
+    await expect(uploadFile(file, config)).resolves.toBe('skipped_existing');
+  });
+
   it('should throw error if upload fails', async () => {
     // Mock error response
     const errorCause = new Error('Upload failed');
@@ -98,7 +119,7 @@ describe('uploadFile', () => {
     expect(errorThrown).not.toBeNull();
   });
 
-  it('names the file and its size when the edge cannot hold it (413)', async () => {
+  it('recognizes file-body 413s from older edges without guessing a limit', async () => {
     mockMakeRequest.mockResolvedValueOnce([
       false,
       createHttpResponseError({
@@ -120,6 +141,9 @@ describe('uploadFile', () => {
       PLATFORM: 'akamai',
     } as never);
 
-    await expect(upload).rejects.toThrow(/assets\/model\.bin.*734003 bytes/);
+    await expect(upload).resolves.toEqual({
+      outcome: 'skipped_too_large',
+      http_status: 413,
+    });
   });
 });

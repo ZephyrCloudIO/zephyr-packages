@@ -17,19 +17,30 @@ function asset(hash: string): ZeBuildAsset {
 }
 
 describe('uploadAssets', () => {
-  it('does not record bucket-only hashes as present in the edge storage', async () => {
-    mocks.zeUploadAssets.mockResolvedValue(true);
-    const assets = [asset('kept'), asset('stored'), asset('uploaded')];
+  it('keeps bucket-only and oversized files out of the edge hash cache', async () => {
+    mocks.zeUploadAssets.mockResolvedValue(new Set(['oversized', 'bucket-skip']));
+    const assets = [
+      asset('kept'),
+      asset('stored'),
+      asset('uploaded'),
+      asset('oversized'),
+      asset('bucket-skip'),
+    ];
     const assetsMap: ZeBuildAssetsMap = Object.fromEntries(
       assets.map((a) => [a.hash, a])
     );
 
     await uploadAssets({ application_uid: 'app' } as never, {
       assetsMap,
-      missingAssets: [asset('uploaded')],
+      missingAssets: [asset('uploaded'), asset('oversized')],
       storedHashes: new Set(['stored']),
+      skippedHashes: new Set(['bucket-skip']),
     });
 
+    expect(mocks.zeUploadAssets).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ skippedHashes: new Set(['bucket-skip']) })
+    );
     expect(mocks.updateHashList).toHaveBeenCalledWith('app', ['kept', 'uploaded']);
   });
 });

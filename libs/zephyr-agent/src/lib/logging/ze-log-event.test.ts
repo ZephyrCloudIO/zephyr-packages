@@ -23,6 +23,7 @@ rs.mock('./debug', () => ({
 }));
 
 import { ZeErrors, ZephyrError } from '../errors';
+import { warnOversizedFile } from '../edge-actions/upload-log-data';
 import { logger } from './ze-log-event';
 
 describe('remote Zephyr logging', () => {
@@ -79,6 +80,86 @@ describe('remote Zephyr logging', () => {
   function sentEvents(callIndex = 0): Array<Record<string, unknown>> {
     return JSON.parse(String(mocks.makeRequest.mock.calls[callIndex]?.[2]));
   }
+
+  it('ships one size warning with build identity and original and encoded byte counts', async () => {
+    const logEvent = logger({ application_uid: 'app.project.org', buildId: '42', git });
+    const warn = rs.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      warnOversizedFile(
+        logEvent,
+        { path: 'vendor.bundle', hash: 'file-hash', size: 300_000 },
+        {
+          outcome: 'skipped_too_large',
+          stored_size_bytes: 600_000,
+          limit_bytes: 500_000,
+        },
+        'akamai',
+        'staging'
+      );
+      await logEvent.flush();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(mocks.makeRequest).toHaveBeenCalledTimes(1);
+      const events = sentEvents();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        application_uid: 'app.project.org',
+        zeBuildId: '42',
+        logLevel: 'warn',
+        actionType: 'snapshot:assets:upload:skipped',
+        message: expect.stringMatching(/Akamai EdgeKV.*500 KB \(500000 bytes\)/),
+        data: {
+          file_name: 'vendor.bundle',
+          storage: 'edgekv',
+          provider: 'akamai',
+          target: 'environment',
+          environment: 'staging',
+          hash: 'file-hash',
+          size_bytes: 300_000,
+          stored_size_bytes: 600_000,
+          limit_bytes: 500_000,
+          outcome: 'skipped_too_large',
+        },
+      });
+      expect(events[0]).not.toHaveProperty('error');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('correlates a bare file 413 with the build without inventing a provider limit', async () => {
+    const logEvent = logger({ application_uid: 'app.project.org', buildId: '43', git });
+    const warn = rs.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      warnOversizedFile(
+        logEvent,
+        { path: 'app.js', hash: 'file-hash', size: 78213 },
+        { outcome: 'skipped_too_large', http_status: 413 },
+        'aws'
+      );
+      await logEvent.flush();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/app.js.*primary edge.*78213.*unavailable/)
+      );
+      const [event] = sentEvents();
+      expect(event).toMatchObject({
+        zeBuildId: '43',
+        logLevel: 'warn',
+        actionType: 'snapshot:assets:upload:skipped',
+        data: {
+          file_name: 'app.js',
+          target: 'primary',
+          provider: 'aws',
+          http_status: 413,
+          outcome: 'skipped_too_large',
+          size_bytes: 78213,
+        },
+      });
+      expect(event.data).not.toHaveProperty('limit_bytes');
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it('sends context, data and a structured error next to the unchanged message', async () => {
     const logEvent = logger({

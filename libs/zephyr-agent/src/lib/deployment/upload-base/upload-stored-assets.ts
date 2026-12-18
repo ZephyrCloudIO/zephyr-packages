@@ -14,14 +14,22 @@ import type { ZephyrEngine } from '../../../zephyr-engine';
 import { ZeErrors, ZephyrError } from '../../errors';
 import { getHttpErrorStatus, isNotImplementedError } from '../../http/http-failure';
 import { makeRequest } from '../../http/http-request';
+import {
+  fileSizeRefusal,
+  oversizedFile,
+  type FileUploadResponse,
+  type OversizedFile,
+} from '../../http/upload-file';
+import {
+  warnOversizedFile,
+  type UploadedAsset,
+} from '../../edge-actions/upload-log-data';
 import { ze_log } from '../../logging';
 import type { ZeApplicationConfig } from '../../node-persist/upload-provider-options';
 
 /**
- * Raw size above which an asset goes to the Akamai bucket instead of EdgeKV. EdgeKV holds
- * at most 999,999 bytes per value, and the worker stores binary files as latin1 text, so
- * every byte >= 0x80 takes two bytes there: a 500 KB binary file can already exceed the
- * limit.
+ * Akamai EdgeKV budget per encoded value. Each high byte in the worker's latin1
+ * representation takes two UTF-8 bytes.
  */
 export const STORE_THRESHOLD_BYTES = 500_000;
 const UPLOAD_CONCURRENCY = 3;
@@ -99,6 +107,9 @@ interface BucketProbe {
 }
 
 export interface StoredAssetsResult {
+  bucketUploads?: readonly UploadedAsset[];
+  /** Files refused by the bucket must not be sent to EdgeKV or cached as present. */
+  skippedHashes?: ReadonlySet<string>;
   /** Missing assets left for the regular upload. */
   regularAssets: ZeBuildAsset[];
   /** Hashes whose bytes live only in the bucket, not in the edge's own storage. */
@@ -109,15 +120,24 @@ export interface StoredAssetsResult {
  * HTML and the manifest must stay readable by the worker; `.gz` files are already
  * compressed.
  */
-function isStorable(asset: SnapshotAsset): boolean {
+function isStorable(asset: SnapshotAsset, buffer: Buffer): boolean {
   const path = asset.path.toLowerCase();
-  return (
-    asset.size > STORE_THRESHOLD_BYTES &&
-    !path.endsWith('.html') &&
-    !path.endsWith('.htm') &&
-    !path.endsWith('zephyr-manifest.json') &&
-    !path.endsWith('.gz')
-  );
+  if (
+    path.endsWith('.html') ||
+    path.endsWith('.htm') ||
+    path.endsWith('zephyr-manifest.json') ||
+    path.endsWith('.gz')
+  ) {
+    return false;
+  }
+  if (buffer.length > STORE_THRESHOLD_BYTES) return true;
+  if (buffer.length * 2 <= STORE_THRESHOLD_BYTES) return false;
+  let encodedSize = buffer.length;
+  for (const byte of buffer) {
+    if (byte >= 0x80) encodedSize++;
+    if (encodedSize > STORE_THRESHOLD_BYTES) return true;
+  }
+  return false;
 }
 
 function isCompressible(asset: SnapshotAsset): boolean {
@@ -137,16 +157,39 @@ async function prepare({ asset, buffer }: Candidate): Promise<StoredObject> {
 async function requestUploadUrl(
   { asset, store }: StoredObject,
   { EDGE_URL, jwt }: ZeApplicationConfig
-): Promise<UploadUrl | typeof NO_BUCKET | typeof NOT_STORABLE> {
-  const [ok, cause, data] = await makeRequest<UploadUrl>(
+): Promise<UploadUrl | OversizedFile | typeof NO_BUCKET | typeof NOT_STORABLE> {
+  const [ok, cause, data] = await makeRequest<FileUploadResponse & Partial<UploadUrl>>(
     {
       path: '/upload',
       base: EDGE_URL,
       query: { type: 'uploadUrl', hash: store.object, filename: asset.path },
     },
-    { method: 'POST', headers: { 'x-file-path': asset.path, can_write_jwt: jwt } }
+    {
+      method: 'POST',
+      headers: {
+        'x-file-path': asset.path,
+        'x-file-size': String(asset.size),
+        'x-stored-size': String(store.size),
+        can_write_jwt: jwt,
+      },
+    }
   );
-  if (ok) return data;
+  if (ok) {
+    const skipped = oversizedFile(data);
+    if (skipped) return skipped;
+    if (
+      typeof data?.url === 'string' &&
+      data.url &&
+      typeof data.contentType === 'string' &&
+      data.contentType
+    ) {
+      return { url: data.url, contentType: data.contentType, headers: data.headers };
+    }
+    throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
+      type: 'uploadUrl',
+      cause: new Error('Unexpected Object Storage signing response'),
+    });
+  }
   if (isNotImplementedError(cause)) return NO_BUCKET;
   if (getHttpErrorStatus(cause) === UNSUPPORTED_MEDIA_TYPE) return NOT_STORABLE;
   throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, { type: 'file', cause });
@@ -159,7 +202,7 @@ async function requestUploadUrl(
 async function putObject(
   { asset, bytes, store }: StoredObject,
   { url, contentType, headers: signed }: UploadUrl
-): Promise<void> {
+): Promise<OversizedFile | undefined> {
   const start = Date.now();
   const headers: Record<string, string> = { ...signed, 'Content-Type': contentType };
   if (store.encoding) headers['Content-Encoding'] = store.encoding;
@@ -167,6 +210,8 @@ async function putObject(
   // must not opt into invalidating the stored Zephyr credentials.
   const [ok, cause] = await makeRequest(url, { method: 'PUT', headers }, bytes);
   if (!ok) {
+    const refusal = fileSizeRefusal(cause);
+    if (refusal) return refusal;
     const status = ZephyrError.is(cause, ZeErrors.ERR_AUTH_ERROR)
       ? 401
       : ZephyrError.is(cause, ZeErrors.ERR_AUTH_FORBIDDEN_ERROR)
@@ -184,12 +229,19 @@ async function putObject(
   ze_log.upload(
     `stored ${asset.path} (${bytes.length}B ${store.encoding ?? 'raw'}) in ${Date.now() - start}ms`
   );
+  return undefined;
 }
+
+type StoreObject = (
+  object: StoredObject,
+  url: UploadUrl | OversizedFile
+) => Promise<StoredObject | undefined>;
 
 /** Stores one asset once the edge is known to have a bucket. */
 async function storeCandidate(
   candidate: Candidate,
-  appConfig: ZeApplicationConfig
+  appConfig: ZeApplicationConfig,
+  store: StoreObject
 ): Promise<StoredObject | undefined> {
   const object = await prepare(candidate);
   const uploadUrl = await requestUploadUrl(object, appConfig);
@@ -200,8 +252,7 @@ async function storeCandidate(
       cause: new Error('The worker stopped accepting stored assets during the upload'),
     });
   }
-  await putObject(object, uploadUrl);
-  return object;
+  return store(object, uploadUrl);
 }
 
 /**
@@ -210,15 +261,15 @@ async function storeCandidate(
  */
 async function probeBucket(
   candidates: Candidate[],
-  appConfig: ZeApplicationConfig
+  appConfig: ZeApplicationConfig,
+  store: StoreObject
 ): Promise<BucketProbe | undefined> {
   for (const [index, candidate] of candidates.entries()) {
     const object = await prepare(candidate);
     const uploadUrl = await requestUploadUrl(object, appConfig);
     if (uploadUrl === NO_BUCKET) return undefined;
     if (uploadUrl === NOT_STORABLE) continue;
-    await putObject(object, uploadUrl);
-    return { first: object, next: index + 1 };
+    return { first: await store(object, uploadUrl), next: index + 1 };
   }
   return { next: candidates.length };
 }
@@ -238,9 +289,9 @@ function bucketOnlyHashes(snapshot: Snapshot, stored: StoredObject[]): Set<strin
 /**
  * Akamai: stores assets above {@link STORE_THRESHOLD_BYTES} in the worker's Object
  * Storage bucket (gzipped unless already compressed), records `store` on their snapshot
- * entries and returns the assets left for the regular upload. Resolves only after every
- * object is stored, so the snapshot never points at a missing object. Other platforms,
- * and Akamai workers without a bucket (501), get `missingAssets` back unchanged.
+ * entries and returns the assets left for the regular upload. Only successful PUTs get a
+ * bucket pointer. A size refusal is reported at the time of the PUT. Other platforms, and
+ * Akamai workers without a bucket (501), get `missingAssets` back unchanged.
  */
 export async function uploadStoredAssets(
   zephyr_engine: ZephyrEngine,
@@ -254,8 +305,10 @@ export async function uploadStoredAssets(
 
   const candidates = Object.values(snapshot.assets).flatMap((asset) => {
     const buffer = assetsMap[asset.hash]?.buffer;
-    if (!buffer || !isStorable(asset)) return [];
-    return [{ asset, buffer: Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer) }];
+    if (!buffer) return [];
+    const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    if (!isStorable(asset, bytes)) return [];
+    return [{ asset, buffer: bytes }];
   });
   // Probe with assets that need no gzip first: an edge without a bucket then costs none.
   candidates.sort(
@@ -263,7 +316,25 @@ export async function uploadStoredAssets(
       Number(isCompressible(left.asset)) - Number(isCompressible(right.asset))
   );
 
-  const probe = await probeBucket(candidates, appConfig);
+  const skippedHashes = new Set<string>();
+  const store: StoreObject = async (object, url) => {
+    const skipped = 'outcome' in url ? url : await putObject(object, url);
+    if (!skipped) return object;
+    // Report immediately, even if a different PUT later fails the batch.
+    warnOversizedFile(
+      await zephyr_engine.logger,
+      object.asset,
+      {
+        ...skipped,
+        stored_size_bytes: skipped.stored_size_bytes ?? object.store.size,
+        storage: 'object_storage',
+      },
+      appConfig.PLATFORM
+    );
+    skippedHashes.add(object.asset.hash);
+    return undefined;
+  };
+  const probe = await probeBucket(candidates, appConfig, store);
   if (!probe) {
     ze_log.upload(
       'Akamai worker has no Object Storage bucket (501); uploading large assets to EdgeKV'
@@ -273,15 +344,21 @@ export async function uploadStoredAssets(
   const rest = await forEachLimit(
     candidates
       .slice(probe.next)
-      .map((candidate) => () => storeCandidate(candidate, appConfig)),
+      .map((candidate) => () => storeCandidate(candidate, appConfig, store)),
     UPLOAD_CONCURRENCY
   );
   const stored = [probe.first, ...rest].filter((object) => object !== undefined);
-
-  for (const { asset, store } of stored) asset.store = store;
+  for (const object of stored) object.asset.store = object.store;
   const storedHashes = bucketOnlyHashes(snapshot, stored);
   return {
-    regularAssets: missingAssets.filter((asset) => !storedHashes.has(asset.hash)),
+    bucketUploads: stored.map(({ asset, store }) => ({
+      path: asset.path,
+      bytes: store.size,
+    })),
+    regularAssets: missingAssets.filter(
+      (asset) => !storedHashes.has(asset.hash) && !skippedHashes.has(asset.hash)
+    ),
     storedHashes,
+    skippedHashes,
   };
 }

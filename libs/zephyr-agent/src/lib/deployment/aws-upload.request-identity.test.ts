@@ -26,7 +26,6 @@ rs.mock('../edge-hash-list/distributed-hash-control', () => ({
 }));
 rs.mock('../edge-actions', () => ({ zeUploadSnapshot: mocks.zeUploadSnapshot }));
 rs.mock('./upload-base', () => ({
-  uploadAssets: rs.fn(),
   uploadBuildStatsAndEnableEnvs: mocks.uploadBuildStatsAndEnableEnvs,
 }));
 
@@ -58,7 +57,12 @@ function headerNames(headers: Record<string, string> | undefined): string[] {
 }
 
 describe('awsUploadStrategy request identity', () => {
-  const appConfig = { application_uid: 'app-id', EDGE_URL, jwt: 'write-token' };
+  const appConfig = {
+    PLATFORM: 'aws',
+    application_uid: 'app-id',
+    EDGE_URL,
+    jwt: 'write-token',
+  };
 
   beforeEach(() => {
     rs.clearAllMocks();

@@ -153,7 +153,9 @@ export async function makeHttpRequest<T = void>(
 
     const message = redactResponse(url, requestOptions, data, resText, startTime);
 
-    if (resText.trim() === 'Not Implemented') {
+    // Legacy routers can return a 200 with this sentinel. Preserve real error
+    // statuses so a rejected signing request cannot trigger a file upload.
+    if (response.status === 200 && resText.trim() === 'Not Implemented') {
       throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {
         message: NOT_IMPLEMENTED_MESSAGE,
       });

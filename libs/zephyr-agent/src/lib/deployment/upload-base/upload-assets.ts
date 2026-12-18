@@ -1,33 +1,16 @@
 import { update_hash_list } from '../../edge-hash-list/distributed-hash-control';
-import { zeUploadAssets } from '../../edge-actions/ze-upload-assets';
-import type { ZeBuildAsset, ZeBuildAssetsMap } from 'zephyr-edge-contract';
+import {
+  zeUploadAssets,
+  type UploadAssetsOptions,
+} from '../../edge-actions/ze-upload-assets';
 import type { ZephyrEngine } from '../../../zephyr-engine';
-
-export interface UploadAssetsOptions {
-  assetsMap: ZeBuildAssetsMap;
-  missingAssets: ZeBuildAsset[];
-  /** Hashes kept only in the edge's Object Storage bucket, never in its own storage. */
-  storedHashes?: ReadonlySet<string>;
-  skippedHashes?: ReadonlySet<string>;
-}
 
 export async function uploadAssets(
   zephyr_engine: ZephyrEngine,
-  {
-    assetsMap,
-    missingAssets,
-    storedHashes,
-    skippedHashes: bucketSkips,
-  }: UploadAssetsOptions
+  options: UploadAssetsOptions & { storedHashes?: ReadonlySet<string> }
 ) {
-  const skippedHashes = await zeUploadAssets(
-    zephyr_engine,
-    {
-      missingAssets,
-      assetsMap,
-    },
-    bucketSkips
-  );
+  const { missingAssets, assetsMap, storedHashes } = options;
+  const skippedHashes = await zeUploadAssets(zephyr_engine, options);
   if (missingAssets.length) {
     const application_uid = zephyr_engine.application_uid;
     // A bucket-only hash recorded here would be skipped by a later build against an
@@ -35,6 +18,6 @@ export async function uploadAssets(
     const hashes = Object.keys(assetsMap).filter(
       (hash) => !storedHashes?.has(hash) && !skippedHashes.has(hash)
     );
-    await update_hash_list(application_uid, hashes);
+    if (hashes.length) await update_hash_list(application_uid, hashes);
   }
 }

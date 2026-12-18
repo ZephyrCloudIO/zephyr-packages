@@ -111,6 +111,7 @@ describe('remote Zephyr logging', () => {
           file_name: 'vendor.bundle',
           storage: 'edgekv',
           provider: 'akamai',
+          target: 'environment',
           environment: 'staging',
           hash: 'file-hash',
           size_bytes: 300_000,
@@ -120,6 +121,41 @@ describe('remote Zephyr logging', () => {
         },
       });
       expect(events[0]).not.toHaveProperty('error');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('correlates a bare file 413 with the build without inventing a provider limit', async () => {
+    const logEvent = logger({ application_uid: 'app.project.org', buildId: '43', git });
+    const warn = rs.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      warnOversizedFile(
+        logEvent,
+        { path: 'app.js', hash: 'file-hash', size: 78213 },
+        { outcome: 'skipped_too_large', http_status: 413 },
+        'aws'
+      );
+      await logEvent.flush();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/app.js.*primary edge.*78213.*unavailable/)
+      );
+      const [event] = sentEvents();
+      expect(event).toMatchObject({
+        zeBuildId: '43',
+        logLevel: 'warn',
+        actionType: 'snapshot:assets:upload:skipped',
+        data: {
+          file_name: 'app.js',
+          target: 'primary',
+          provider: 'aws',
+          http_status: 413,
+          outcome: 'skipped_too_large',
+          size_bytes: 78213,
+        },
+      });
+      expect(event.data).not.toHaveProperty('limit_bytes');
     } finally {
       warn.mockRestore();
     }

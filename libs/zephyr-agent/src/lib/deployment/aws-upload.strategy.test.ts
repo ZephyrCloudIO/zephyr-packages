@@ -6,7 +6,6 @@ const mocks = rs.hoisted(() => ({
   makeRequest: rs.fn(),
   updateHashList: rs.fn(),
   zeUploadSnapshot: rs.fn(),
-  fallbackUploadAssets: rs.fn(),
   uploadBuildStatsAndEnableEnvs: rs.fn(),
 }));
 
@@ -23,7 +22,6 @@ rs.mock('../edge-hash-list/distributed-hash-control', () => ({
 }));
 rs.mock('../edge-actions', () => ({ zeUploadSnapshot: mocks.zeUploadSnapshot }));
 rs.mock('./upload-base', () => ({
-  uploadAssets: mocks.fallbackUploadAssets,
   uploadBuildStatsAndEnableEnvs: mocks.uploadBuildStatsAndEnableEnvs,
 }));
 
@@ -52,6 +50,7 @@ function createAssets(count: number): {
 
 describe('awsUploadStrategy', () => {
   const appConfig = {
+    PLATFORM: 'aws',
     application_uid: 'app-id',
     EDGE_URL: 'https://edge.example',
     jwt: 'write-token',

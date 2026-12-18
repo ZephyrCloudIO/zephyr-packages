@@ -41,11 +41,15 @@ export function warnOversizedFile(
   const limit = limit_bytes === undefined ? '' : ` of ${size(limit_bytes)}`;
   const hint = asset.path.endsWith('.map')
     ? 'Keep this source map separately for debugging.'
-    : 'Reduce or split this file. The app may fail to load without it.';
+    : 'Deployment will continue, but this runtime file may be unavailable. The app may fail to load. Reduce or split the file and redeploy.';
+  const bucketHint =
+    backend === 'edgekv' && !/\.(?:html?|gz)$|zephyr-manifest\.json$/i.test(asset.path)
+      ? ' For eligible files, configure Object Storage on the Akamai integration.'
+      : '';
   logger({
     level: 'warn',
     action: 'snapshot:assets:upload:skipped',
-    message: `Skipped "${asset.path}" on ${target} (${label}). File size ${size(size_bytes)}${stored}. The upload exceeds the target limit${limit}. ${hint}`,
+    message: `Skipped "${asset.path}" on ${target} (${label}). File size ${size(size_bytes)}${stored}. The upload exceeds the target limit${limit}. ${hint}${bucketHint}`,
     data: {
       outcome: skip.outcome,
       file_name: asset.path,
@@ -53,6 +57,7 @@ export function warnOversizedFile(
       size_bytes,
       provider,
       ...(backend && { storage: backend }),
+      target: environment === undefined ? 'primary' : 'environment',
       environment: environment ?? 'primary',
       ...(limit_bytes === undefined ? {} : { limit_bytes }),
       ...(stored_size_bytes === undefined ? {} : { stored_size_bytes }),
@@ -61,34 +66,27 @@ export function warnOversizedFile(
   });
 }
 
-/** Size of an asset as uploaded: its buffer when present, otherwise its declared size. */
-export function assetBytes(asset: ZeBuildAsset, assetsMap: ZeBuildAssetsMap): number {
-  return assetsMap[asset.hash]?.buffer?.length ?? asset.size ?? 0;
-}
+export type UploadedAsset = { path: string; bytes: number };
 
-/** `data` for `snapshot:assets:upload:done`. */
+/** Only count writes that completed on the primary target, including bucket PUTs. */
 export function assetsUploadDoneData(props: {
-  missingAssets: readonly ZeBuildAsset[];
-  assetsMap: ZeBuildAssetsMap;
+  uploaded: readonly UploadedAsset[];
+  count: number;
   bytes: number;
   durationMs: number;
-  skippedCount?: number;
+  skippedCount: number;
 }): Record<string, JsonValue> {
-  const { missingAssets, assetsMap, bytes, durationMs } = props;
-
-  const largest_assets = missingAssets
-    .map((asset) => ({ path: asset.path, bytes: assetBytes(asset, assetsMap) }))
-    .sort((left, right) => right.bytes - left.bytes)
-    .slice(0, LARGEST_ASSETS_LIMIT);
-
+  const { uploaded, count, bytes, durationMs, skippedCount } = props;
   return {
-    assets_uploaded: missingAssets.length,
-    ...(props.skippedCount ? { assets_skipped_too_large: props.skippedCount } : {}),
-    assets_total: Object.keys(assetsMap).length,
+    assets_uploaded: uploaded.length,
+    ...(skippedCount ? { assets_skipped_too_large: skippedCount } : {}),
+    assets_total: count,
     bytes,
     duration_ms: durationMs,
-    outcome: missingAssets.length ? 'uploaded' : 'skipped',
-    largest_assets,
+    outcome: uploaded.length ? 'uploaded' : 'skipped',
+    largest_assets: [...uploaded]
+      .sort((left, right) => right.bytes - left.bytes)
+      .slice(0, LARGEST_ASSETS_LIMIT),
   };
 }
 

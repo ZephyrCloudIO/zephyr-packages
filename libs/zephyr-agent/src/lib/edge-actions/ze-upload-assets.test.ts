@@ -137,11 +137,11 @@ describe('zeUploadAssets environment fanout', () => {
   it('includes a bucket refusal in the summary even with no regular assets left', async () => {
     const { assetsMap } = createAssets(1);
     const logger = rs.fn();
-    const skipped = await zeUploadAssets(
-      createEngine(0, logger),
-      { missingAssets: [], assetsMap },
-      new Set(['hash-0'])
-    );
+    const skipped = await zeUploadAssets(createEngine(0, logger), {
+      missingAssets: [],
+      assetsMap,
+      skippedHashes: new Set(['hash-0']),
+    });
     expect(skipped.has('hash-0')).toBe(true);
     expect(logger).toHaveBeenCalledWith(
       expect.objectContaining({

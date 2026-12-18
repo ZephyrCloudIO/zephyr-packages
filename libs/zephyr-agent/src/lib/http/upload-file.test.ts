@@ -79,7 +79,7 @@ describe('uploadFile', () => {
     };
     const config = { EDGE_URL: 'https://edge.example', jwt: 'jwt' } as never;
     await expect(uploadFile(file, config)).resolves.toEqual(skip);
-    await expect(uploadFile(file, config)).resolves.toBeUndefined();
+    await expect(uploadFile(file, config)).resolves.toBe('skipped_existing');
   });
 
   it('should throw error if upload fails', async () => {

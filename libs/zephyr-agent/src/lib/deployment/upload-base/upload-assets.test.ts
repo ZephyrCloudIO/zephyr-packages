@@ -39,8 +39,7 @@ describe('uploadAssets', () => {
 
     expect(mocks.zeUploadAssets).toHaveBeenCalledWith(
       expect.anything(),
-      expect.anything(),
-      new Set(['bucket-skip'])
+      expect.objectContaining({ skippedHashes: new Set(['bucket-skip']) })
     );
     expect(mocks.updateHashList).toHaveBeenCalledWith('app', ['kept', 'uploaded']);
   });

@@ -14,8 +14,16 @@ import type { ZephyrEngine } from '../../../zephyr-engine';
 import { ZeErrors, ZephyrError } from '../../errors';
 import { getHttpErrorStatus, isNotImplementedError } from '../../http/http-failure';
 import { makeRequest } from '../../http/http-request';
-import { fileSizeRefusal, type OversizedFile } from '../../http/upload-file';
-import { warnOversizedFile } from '../../edge-actions/upload-log-data';
+import {
+  fileSizeRefusal,
+  oversizedFile,
+  type FileUploadResponse,
+  type OversizedFile,
+} from '../../http/upload-file';
+import {
+  warnOversizedFile,
+  type UploadedAsset,
+} from '../../edge-actions/upload-log-data';
 import { ze_log } from '../../logging';
 import type { ZeApplicationConfig } from '../../node-persist/upload-provider-options';
 
@@ -99,6 +107,7 @@ interface BucketProbe {
 }
 
 export interface StoredAssetsResult {
+  bucketUploads?: readonly UploadedAsset[];
   /** Files refused by the bucket must not be sent to EdgeKV or cached as present. */
   skippedHashes?: ReadonlySet<string>;
   /** Missing assets left for the regular upload. */
@@ -149,7 +158,7 @@ async function requestUploadUrl(
   { asset, store }: StoredObject,
   { EDGE_URL, jwt }: ZeApplicationConfig
 ): Promise<UploadUrl | OversizedFile | typeof NO_BUCKET | typeof NOT_STORABLE> {
-  const [ok, cause, data] = await makeRequest<UploadUrl | OversizedFile>(
+  const [ok, cause, data] = await makeRequest<FileUploadResponse & Partial<UploadUrl>>(
     {
       path: '/upload',
       base: EDGE_URL,
@@ -166,14 +175,15 @@ async function requestUploadUrl(
     }
   );
   if (ok) {
+    const skipped = oversizedFile(data);
+    if (skipped) return skipped;
     if (
-      data &&
-      typeof data === 'object' &&
-      ('outcome' in data
-        ? data.outcome === 'skipped_too_large'
-        : typeof data.url === 'string' && data.url.length > 0)
+      typeof data?.url === 'string' &&
+      data.url &&
+      typeof data.contentType === 'string' &&
+      data.contentType
     ) {
-      return data;
+      return { url: data.url, contentType: data.contentType, headers: data.headers };
     }
     throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
       type: 'uploadUrl',
@@ -201,7 +211,7 @@ async function putObject(
   const [ok, cause] = await makeRequest(url, { method: 'PUT', headers }, bytes);
   if (!ok) {
     const refusal = fileSizeRefusal(cause);
-    if (refusal) return { ...refusal, stored_size_bytes: bytes.length };
+    if (refusal) return refusal;
     const status = ZephyrError.is(cause, ZeErrors.ERR_AUTH_ERROR)
       ? 401
       : ZephyrError.is(cause, ZeErrors.ERR_AUTH_FORBIDDEN_ERROR)
@@ -314,7 +324,11 @@ export async function uploadStoredAssets(
     warnOversizedFile(
       await zephyr_engine.logger,
       object.asset,
-      { ...skipped, storage: 'object_storage' },
+      {
+        ...skipped,
+        stored_size_bytes: skipped.stored_size_bytes ?? object.store.size,
+        storage: 'object_storage',
+      },
       appConfig.PLATFORM
     );
     skippedHashes.add(object.asset.hash);
@@ -337,6 +351,10 @@ export async function uploadStoredAssets(
   for (const object of stored) object.asset.store = object.store;
   const storedHashes = bucketOnlyHashes(snapshot, stored);
   return {
+    bucketUploads: stored.map(({ asset, store }) => ({
+      path: asset.path,
+      bytes: store.size,
+    })),
     regularAssets: missingAssets.filter(
       (asset) => !storedHashes.has(asset.hash) && !skippedHashes.has(asset.hash)
     ),

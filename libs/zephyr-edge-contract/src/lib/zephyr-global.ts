@@ -63,6 +63,19 @@ export interface ZephyrNativeCacheControls {
 }
 
 export interface ZephyrNativeCacheRefs {
+  /** The opt-in Metro host pins each verified remote for the entire JS session. */
+  nativeSelection?: {
+    sha256: (text: string) => Promise<string>;
+    download: (url: string, key: string) => Promise<string>;
+    install: (selection: {
+      namespace: string;
+      poll: () => Promise<boolean>;
+      load: (bundleUrl: string) => Promise<void>;
+      confirm: () => Promise<void>;
+      clear: () => Promise<void>;
+      name: string;
+    }) => void;
+  };
   cacheLayer?: unknown;
   bundleHashes?: Record<string, string>;
   /**

@@ -1,0 +1,227 @@
+import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
+import { Platform } from 'react-native';
+
+// In-memory device storage behind the native module.
+const { files, nativeCache } = rs.hoisted(() => {
+  const files = new Map<string, string>();
+  return {
+    files,
+    nativeCache: {
+      deleteFile: rs.fn(async (path: string) => {
+        files.delete(path);
+      }),
+      downloadFile: rs.fn(),
+      fileExists: rs.fn(async (path: string) => files.has(path)),
+      getDocumentDirectory: rs.fn(async () => '/documents'),
+      getFileSize: rs.fn(async (path: string) => files.get(path)?.length ?? 0),
+      readFile: rs.fn(async (path: string) => files.get(path) ?? ''),
+      writeFile: rs.fn(async (path: string, content: string) => {
+        files.set(path, content);
+      }),
+      restart: rs.fn(),
+    },
+  };
+});
+
+rs.mock('../src/NativeMFECache', () => ({ default: nativeCache }));
+
+import { BundleCacheLayer } from '../src/BundleCacheLayer';
+import createRuntimePlugin, { extractBundleHashes } from '../src/runtime-plugin';
+import { ensureZephyrNativeCacheRefs } from '../src/zephyr-global';
+
+const EDGE = 'https://edge.example';
+const MANIFEST_URL = `${EDGE}/mf-manifest.json`;
+const CONTAINER_URL = `${EDGE}/remote.container.bundle`;
+
+/** Split bundle URL as Metro 0.88 writes it into release bundles. */
+const metro088 = (path: string, platform = 'android') =>
+  `${EDGE}/${path}.bundle?platform=${platform}&modulesOnly=true&runModule=false`;
+/** Split bundle URL as earlier Metro versions write it. */
+const beforeMetro088 = (path: string) =>
+  `${EDGE}/${path}.bundle?modulesOnly=true&runModule=false`;
+
+describe('release split bundles across Metro versions', () => {
+  const originalFetch = globalThis.fetch;
+  const runningPlatform = Platform.OS;
+  let published: { container: string; App: string; lodash: string };
+  let offline: boolean;
+  // Bundle paths downloaded, in order. The edge serves files and ignores the query.
+  let downloads: string[];
+
+  function manifest() {
+    return {
+      metaData: {
+        publicPath: `${EDGE}/`,
+        buildInfo: { hash: published.container },
+        remoteEntry: { name: 'remote.container.bundle', path: '' },
+      },
+      exposes: [{ name: 'App', hash: published.App }],
+      shared: [
+        {
+          name: 'lodash',
+          hash: published.lodash,
+          assets: { js: { sync: ['shared/lodash.js'] } },
+        },
+      ],
+    };
+  }
+
+  function served(path: string): string | undefined {
+    return {
+      [CONTAINER_URL]: published.container,
+      [`${EDGE}/exposed/App.bundle`]: published.App,
+      [`${EDGE}/shared/lodash.bundle`]: published.lodash,
+    }[path];
+  }
+
+  /** A JS session: resolving the remote runs the runtime plugin against its manifest. */
+  function launch(): BundleCacheLayer {
+    (globalThis as { __ZEPHYR__?: unknown }).__ZEPHYR__ = undefined;
+    const layer = new BundleCacheLayer();
+    ensureZephyrNativeCacheRefs().cacheLayer = layer;
+    createRuntimePlugin().afterResolve?.({
+      origin: {
+        snapshotHandler: { manifestCache: new Map([[MANIFEST_URL, manifest()]]) },
+      },
+      remoteInfo: { entry: CONTAINER_URL },
+      remote: { name: 'remote', entry: MANIFEST_URL },
+    } as never);
+    return layer;
+  }
+
+  beforeEach(() => {
+    rs.clearAllMocks();
+    files.clear();
+    globalThis.__DEV__ = false;
+    published = { container: 'container-v1', App: 'app-v1', lodash: 'lodash-v1' };
+    offline = false;
+    downloads = [];
+    globalThis.fetch = rs.fn(async (input: string | URL | Request) => {
+      if (offline) throw new TypeError('Network request failed');
+      if (String(input) === MANIFEST_URL) return Response.json(manifest());
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+    nativeCache.downloadFile.mockImplementation(async (url: string, dest: string) => {
+      if (offline) throw new Error('offline');
+      const path = url.replace(/[?#].*$/, '');
+      const hash = served(path);
+      downloads.push(path);
+      files.set(dest, `// ${path}@${hash}`);
+      return { sha256: hash, bytesWritten: 1 };
+    });
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    Platform.OS = runningPlatform;
+  });
+
+  it.each([
+    { metro: '0.88', platform: 'android', split: (path: string) => metro088(path) },
+    { metro: '0.88', platform: 'ios', split: (path: string) => metro088(path, 'ios') },
+    { metro: '0.87', platform: 'android', split: beforeMetro088 },
+  ])(
+    'downloads each Metro $metro split bundle once on $platform and reports its update',
+    async ({ platform, split }) => {
+      Platform.OS = platform;
+      const layer = launch();
+      const onUpdate = rs.fn();
+      layer.events.on('update:available', onUpdate);
+
+      expect(await layer.loadBundle(CONTAINER_URL)).toEqual({ status: 'downloaded' });
+      expect(await layer.loadBundle(split('exposed/App'))).toEqual({
+        status: 'downloaded',
+      });
+
+      // The poll prefetches only the lazy shared bundle, which then loads from disk.
+      expect(await layer.checkForUpdates()).toEqual({
+        checked: 3,
+        updated: 0,
+        applied: false,
+      });
+      expect(await layer.loadBundle(split('shared/lodash'))).toEqual({
+        status: 'cache-hit',
+      });
+      expect(downloads).toEqual([
+        CONTAINER_URL,
+        `${EDGE}/exposed/App.bundle`,
+        `${EDGE}/shared/lodash.bundle`,
+      ]);
+
+      // A publish that changes only the exposed bundle is an update of the loaded one.
+      published = { ...published, App: 'app-v2' };
+      expect((await layer.checkForUpdates()).updated).toBe(1);
+      expect(onUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ oldHash: 'app-v1', newHash: 'app-v2' })
+      );
+      expect(layer.getStatus().pendingUpdates).toEqual(['exposed/App']);
+      expect(downloads.slice(3)).toEqual([`${EDGE}/exposed/App.bundle`]);
+    }
+  );
+
+  it("doesn't serve the running platform's bundle for another platform's URL", async () => {
+    Platform.OS = 'android';
+    const layer = launch();
+
+    expect(await layer.loadBundle(metro088('exposed/App', 'ios'))).toEqual({
+      status: 'skipped',
+    });
+    expect(downloads).toEqual([]);
+  });
+
+  it('starts offline from the bundles a Metro 0.88 launch loaded and a poll prefetched', async () => {
+    Platform.OS = 'android';
+    const first = launch();
+    await first.loadBundle(CONTAINER_URL);
+    await first.loadBundle(metro088('exposed/App'));
+    await first.checkForUpdates();
+    downloads = [];
+
+    offline = true;
+    const next = launch();
+
+    // What the embedded-remotes runtime asks before reusing the persisted manifest.
+    expect(
+      await next.hasCachedBundles(extractBundleHashes(manifest(), MANIFEST_URL))
+    ).toBe(true);
+    for (const url of [
+      CONTAINER_URL,
+      metro088('exposed/App'),
+      metro088('shared/lodash'),
+    ]) {
+      expect(await next.loadBundle(url)).toEqual({ status: 'cache-hit' });
+    }
+    expect(downloads).toEqual([]);
+  });
+
+  it('loads bundles an earlier version prefetched without the platform', async () => {
+    Platform.OS = 'android';
+    const now = Date.now();
+    files.set(
+      '/documents/mfe-bundles/cache-manifest.json',
+      JSON.stringify({
+        bundles: [
+          {
+            remoteName: 'exposed/App',
+            bundleHash: 'app-v1',
+            filePath: 'https_edge.example/exposed/App.app-v1.bundle',
+            bundleUrl: beforeMetro088('exposed/App'),
+            downloadedAt: now,
+            lastUsedAt: now,
+            status: 'active',
+            retryCount: 0,
+            lastRetryAt: null,
+          },
+        ],
+      })
+    );
+    files.set('/documents/mfe-bundles/https_edge.example/exposed/App.app-v1.bundle', '');
+    offline = true;
+
+    const layer = launch();
+
+    expect(await layer.loadBundle(metro088('exposed/App'))).toEqual({
+      status: 'cache-hit',
+    });
+  });
+});

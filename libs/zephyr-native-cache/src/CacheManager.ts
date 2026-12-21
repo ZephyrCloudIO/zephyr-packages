@@ -7,6 +7,7 @@ import type {
 } from './types';
 import { getBundleCacheKey, getBundleCacheVariant } from './cache-key';
 import {
+  COLD_LOAD_VERSION_INFO_TIMEOUT_MS,
   fetchVersionInfo,
   toVersionedBundleUrl,
   VERSION_INFO_TIMEOUT_MS,
@@ -187,19 +188,15 @@ export class CacheManager {
   cacheVerifiedBundle(
     remoteName: string,
     bundleUrl: string,
-    expectedHash: string,
-    versionInfoTimeoutMs?: number
+    expectedHash: string
   ): Promise<VerifiedBundle | null> {
     // Cache keys drop the fragment, so `#` separates the key from the hash.
     const key = `${getBundleCacheKey(bundleUrl)}#${expectedHash}`;
     let pending = this.inflightDownloads.get(key);
     if (!pending) {
-      pending = this.fetchVerifiedBundle(
-        remoteName,
-        bundleUrl,
-        expectedHash,
-        versionInfoTimeoutMs
-      ).finally(() => this.inflightDownloads.delete(key));
+      pending = this.fetchVerifiedBundle(remoteName, bundleUrl, expectedHash).finally(
+        () => this.inflightDownloads.delete(key)
+      );
       this.inflightDownloads.set(key, pending);
     }
     return pending;
@@ -339,8 +336,7 @@ export class CacheManager {
   private async fetchVerifiedBundle(
     remoteName: string,
     bundleUrl: string,
-    expectedHash: string,
-    versionInfoTimeoutMs: number | undefined
+    expectedHash: string
   ): Promise<VerifiedBundle | null> {
     const cached = await this.getCachedBundle(bundleUrl);
     if (cached?.metadata.bundleHash === expectedHash) {
@@ -348,11 +344,12 @@ export class CacheManager {
     }
 
     const destPath = await this.getBundleDestPath(remoteName, bundleUrl, expectedHash);
+    // A foreground load can join even when a background check started the download.
     const downloaded = await this.downloadVerifiedBundle(
       bundleUrl,
       destPath,
       expectedHash,
-      versionInfoTimeoutMs
+      COLD_LOAD_VERSION_INFO_TIMEOUT_MS
     );
     if (!downloaded) return null;
 

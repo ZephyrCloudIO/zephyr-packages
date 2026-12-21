@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 import { Platform } from 'react-native';
+import { setImmediate as settle } from 'node:timers/promises';
 
 // In-memory device storage behind the native module.
 const { files, nativeCache } = rs.hoisted(() => {
@@ -57,32 +58,21 @@ describe('release split bundles across Metro versions', () => {
 
   /** Hold the next download of `path` until the test releases or fails it. */
   function holdDownload(path: string) {
-    let requested!: () => void;
-    let release!: () => void;
-    let fail!: (error: Error) => void;
-    const response = new Promise<void>((resolve, reject) => {
-      release = resolve;
-      fail = reject;
-    });
-    const started = new Promise<void>((resolve) => {
-      requested = resolve;
-    });
-    held.set(path, { requested, response });
-    return { started, release, fail };
+    const request = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<void>();
+    held.set(path, { requested: request.resolve, response: response.promise });
+    return { started: request.promise, release: response.resolve, fail: response.reject };
   }
 
   /** Settles once the next update check of `layer` has read the remote's manifest. */
   function manifestRead(layer: BundleCacheLayer): Promise<void> {
-    return new Promise((resolve) => {
-      layer.registerManifestSource(MANIFEST_URL, (manifest, manifestUrl) => {
-        resolve();
-        return extractBundleHashes(manifest, manifestUrl);
-      });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    layer.registerManifestSource(MANIFEST_URL, (manifest, manifestUrl) => {
+      resolve();
+      return extractBundleHashes(manifest, manifestUrl);
     });
+    return promise;
   }
-
-  /** Run everything already started that waits on nothing but other promises. */
-  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
   function manifest() {
     return {
@@ -199,6 +189,38 @@ describe('release split bundles across Metro versions', () => {
         ]);
       }
     );
+
+    it('bounds a stalled version lookup when a cold load joins a prefetch', async () => {
+      Platform.OS = 'android';
+      const layer = launch();
+      await layer.loadBundle(CONTAINER_URL);
+      const respond = globalThis.fetch;
+      const lookup = Promise.withResolvers<void>();
+      globalThis.fetch = (input, init) => {
+        if (!String(input).endsWith('/__get_version_info__')) return respond(input, init);
+        globalThis.fetch = respond;
+        const request = Promise.withResolvers<Response>();
+        init?.signal?.addEventListener('abort', () =>
+          request.reject(new Error('aborted'))
+        );
+        lookup.resolve();
+        return request.promise;
+      };
+
+      rs.useFakeTimers();
+      try {
+        const poll = layer.checkForUpdates();
+        await lookup.promise;
+        const load = layer.loadBundle(metro088('exposed/App'));
+        await rs.advanceTimersByTimeAsync(1_500);
+        expect(evaluated).toContain(`${APP_PATH}@app-v1`);
+        expect(await load).toEqual({ status: 'downloaded' });
+        await poll;
+        expect(downloads).toEqual([CONTAINER_URL, APP_PATH, LODASH_PATH]);
+      } finally {
+        rs.useRealTimers();
+      }
+    });
 
     it('fail together and the next load downloads again', async () => {
       Platform.OS = 'android';

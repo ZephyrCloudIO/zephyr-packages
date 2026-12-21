@@ -6,7 +6,7 @@ const VERSION_INFO_PATH = '/__get_version_info__';
  * connection but never answers must not stall first launch for long.
  */
 export const COLD_LOAD_VERSION_INFO_TIMEOUT_MS = 1_500;
-/** Background update checks aren't on a load path and can wait longer. */
+/** Background metadata refreshes that never block a bundle load can wait longer. */
 export const VERSION_INFO_TIMEOUT_MS = 5_000;
 
 // Parsed by hand: React Native's URL polyfill doesn't implement the setters.

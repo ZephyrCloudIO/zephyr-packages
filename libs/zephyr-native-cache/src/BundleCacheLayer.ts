@@ -14,7 +14,6 @@ import type {
 } from './types';
 import { ensureZephyrNativeCacheRefs } from './zephyr-global';
 import { getBundleCacheKey } from './cache-key';
-import { COLD_LOAD_VERSION_INFO_TIMEOUT_MS } from './version-info';
 
 const LOG_PREFIX = '[MFE-Cache]';
 
@@ -573,8 +572,7 @@ export class BundleCacheLayer {
     const cached = await this.cacheManager!.cacheVerifiedBundle(
       remoteName,
       bundleUrl,
-      expectedHash,
-      COLD_LOAD_VERSION_INFO_TIMEOUT_MS
+      expectedHash
     );
 
     if (!cached) {

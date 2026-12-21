@@ -99,9 +99,13 @@ map, keep a local copy for debugging.
 
 The warning shows the provider, file size and any limit or encoded size the
 edge reports. An HTTP 413 on a file upload or signed PUT can omit the limit.
-On Akamai, configure Object Storage for eligible large files. HTML and Zephyr
-manifests must still fit in EdgeKV. A 413 on a signing request, required
-snapshot or publication request remains an error.
+A 413 on a signing request, required snapshot or publication request remains
+an error.
+
+If Akamai is the primary edge, you can configure Object Storage for eligible
+large files. HTML and Zephyr manifests must still fit in EdgeKV. A separate
+Akamai environment edge receives files directly in EdgeKV, so reduce or split
+oversized files for that target.
 
 The upload summary counts successful writes to the primary edge, including
 Object Storage PUTs. A skipped file stays eligible on other edges and its hash

@@ -43,7 +43,9 @@ export function warnOversizedFile(
     ? 'Keep this source map separately for debugging.'
     : 'Deployment will continue, but this runtime file may be unavailable. The app may fail to load. Reduce or split the file and redeploy.';
   const bucketHint =
-    backend === 'edgekv' && !/\.(?:html?|gz)$|zephyr-manifest\.json$/i.test(asset.path)
+    environment === undefined &&
+    backend === 'edgekv' &&
+    !/\.(?:html?|gz)$|zephyr-manifest\.json$/i.test(asset.path)
       ? ' For eligible files, configure Object Storage on the Akamai integration.'
       : '';
   logger({

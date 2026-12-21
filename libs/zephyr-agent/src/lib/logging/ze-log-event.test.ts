@@ -81,7 +81,22 @@ describe('remote Zephyr logging', () => {
     return JSON.parse(String(mocks.makeRequest.mock.calls[callIndex]?.[2]));
   }
 
-  it('ships one size warning with build identity and original and encoded byte counts', async () => {
+  it('suggests Object Storage for an eligible file on the primary Akamai edge', () => {
+    const log = rs.fn();
+    warnOversizedFile(
+      log,
+      { path: 'vendor.bundle', hash: 'file-hash', size: 600_000 },
+      { outcome: 'skipped_too_large', limit_bytes: 500_000 },
+      'akamai'
+    );
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('configure Object Storage'),
+      })
+    );
+  });
+
+  it('reports Akamai environment sizes without suggesting an unusable bucket', async () => {
     const logEvent = logger({ application_uid: 'app.project.org', buildId: '42', git });
     const warn = rs.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
@@ -101,6 +116,8 @@ describe('remote Zephyr logging', () => {
       expect(mocks.makeRequest).toHaveBeenCalledTimes(1);
       const events = sentEvents();
       expect(events).toHaveLength(1);
+      expect(events[0].message).not.toContain('Object Storage');
+      expect(warn.mock.calls[0][0]).not.toContain('Object Storage');
       expect(events[0]).toMatchObject({
         application_uid: 'app.project.org',
         zeBuildId: '42',

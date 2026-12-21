@@ -4,6 +4,7 @@
 export {
   ZE_UPLOAD_OUTCOMES_HEADER,
   type FileUploadSkip,
+  type UploadUrlResponse,
 } from './lib/edge-api/upload-outcome';
 export {
   assertZephyrBuildTarget,

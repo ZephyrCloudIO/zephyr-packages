@@ -1,7 +1,8 @@
 import type { ZeBuildAsset, ZeBuildAssetsMap } from 'zephyr-edge-contract';
 import type { JsonValue, LogEvent } from '../logging/ze-log-event';
 import { canRouteToObjectStorage } from '../http/akamai-storage';
-import type { OversizedFile } from '../http/upload-file';
+import { UploadProviderType } from '../node-persist/upload-provider-options';
+import type { OversizedFile } from '../http/upload-response';
 
 const LARGEST_ASSETS_LIMIT = 5;
 
@@ -41,7 +42,7 @@ export function warnOversizedFile(
   const target = environment === undefined ? 'primary' : 'environment';
   const destination =
     target === 'primary' ? 'the primary edge' : `environment "${environment}"`;
-  const akamai = provider === 'akamai';
+  const akamai = provider === UploadProviderType.AKAMAI;
   const backend = skip.storage ?? (akamai ? 'edgekv' : undefined);
   const label = akamai
     ? backend === 'object_storage'

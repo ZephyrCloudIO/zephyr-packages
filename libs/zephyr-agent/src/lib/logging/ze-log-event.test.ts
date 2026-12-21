@@ -97,6 +97,25 @@ describe('remote Zephyr logging', () => {
     );
   });
 
+  it.each([
+    'index.htm',
+    'page.xhtml',
+    'logo.SVG',
+    'data.xml',
+    'app.gz',
+    'zephyr-manifest.json',
+  ])('does not suggest Object Storage for %s on a primary Akamai edge', (path) => {
+    const log = rs.fn();
+    warnOversizedFile(
+      log,
+      { path, hash: 'file-hash', size: 1_000_000 },
+      { outcome: 'skipped_too_large', limit_bytes: 999_999 },
+      'akamai'
+    );
+    expect(log.mock.calls[0][0].message).not.toContain('Object Storage');
+    expect(log.mock.calls[0][0].message).toContain('Reduce or split');
+  });
+
   it('reports Akamai environment sizes without suggesting an unusable bucket', async () => {
     const logEvent = logger({ application_uid: 'app.project.org', buildId: '42', git });
     const warn = rs.spyOn(console, 'warn').mockImplementation(() => undefined);

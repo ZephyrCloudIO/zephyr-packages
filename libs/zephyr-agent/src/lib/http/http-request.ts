@@ -19,6 +19,8 @@ export type HttpResponse<T> =
   | [ok: false, error: Error];
 
 export interface HttpRequestOptions extends RequestInit {
+  /** Optional budget across all attempts, in milliseconds. */
+  deadlineMs?: number;
   /**
    * The credential this request authenticates with. A 401 invalidates only this
    * credential, so a delayed response cannot remove a newer token persisted by another
@@ -107,17 +109,19 @@ export async function makeHttpRequest<T = void>(
   const startTime = Date.now();
   const {
     credentialToken,
+    deadlineMs,
     invalidateCredentialOn401 = false,
     ...requestOptions
   } = options;
 
   try {
     // TODO(ZephyrCloudIO/zephyr-cloud-io#4595): propagate trace context (ST-16 OpenTelemetry).
-    const response = await fetchWithRetries(url, {
+    const init = {
       ...requestOptions,
       // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): a typed body instead of a cast.
       body: data as BodyInit | null | undefined,
-    });
+    };
+    const response = await fetchWithRetries(url, init, undefined, deadlineMs);
 
     const resText = await response.text();
 

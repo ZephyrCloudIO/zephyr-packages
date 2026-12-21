@@ -8,6 +8,7 @@ import {
   type Snapshot,
   type SnapshotAsset,
   type SnapshotAssetStore,
+  type UploadUrlResponse,
   type ZeBuildAsset,
   type ZeBuildAssetsMap,
 } from 'zephyr-edge-contract';
@@ -18,16 +19,19 @@ import { canRouteToObjectStorage } from '../../http/akamai-storage';
 import { makeRequest } from '../../http/http-request';
 import {
   fileSizeRefusal,
-  oversizedFile,
-  type FileUploadResponse,
+  fileUploadResult,
+  parseUploadUrlResponse,
   type OversizedFile,
-} from '../../http/upload-file';
+} from '../../http/upload-response';
 import {
   warnOversizedFile,
   type UploadedAsset,
 } from '../../edge-actions/upload-log-data';
 import { ze_log } from '../../logging';
-import type { ZeApplicationConfig } from '../../node-persist/upload-provider-options';
+import {
+  UploadProviderType,
+  type ZeApplicationConfig,
+} from '../../node-persist/upload-provider-options';
 
 /**
  * Route eligible files above this encoded size to a configured bucket. EdgeKV accepts up
@@ -35,6 +39,8 @@ import type { ZeApplicationConfig } from '../../node-persist/upload-provider-opt
  */
 export const STORE_THRESHOLD_BYTES = 500_000;
 const UPLOAD_CONCURRENCY = 3;
+// Allow large objects the signer's two-minute window, including retries.
+const OBJECT_PUT_DEADLINE_MS = 120_000;
 const UNSUPPORTED_MEDIA_TYPE = 415;
 
 /**
@@ -94,13 +100,6 @@ interface StoredObject {
   bytes: Buffer;
 }
 
-interface UploadUrl {
-  url: string;
-  contentType: string;
-  /** Signed headers the PUT must carry too (the body's `x-amz-content-sha256`). */
-  headers?: Record<string, string>;
-}
-
 interface BucketProbe {
   /** The object stored while probing, if the edge took one. */
   first?: StoredObject;
@@ -148,8 +147,8 @@ async function prepare({ asset, buffer }: Candidate): Promise<StoredObject> {
 async function requestUploadUrl(
   { asset, store }: StoredObject,
   { EDGE_URL, jwt }: ZeApplicationConfig
-): Promise<UploadUrl | OversizedFile | typeof NO_BUCKET | typeof NOT_STORABLE> {
-  const [ok, cause, data] = await makeRequest<FileUploadResponse & Partial<UploadUrl>>(
+): Promise<UploadUrlResponse | OversizedFile | typeof NO_BUCKET | typeof NOT_STORABLE> {
+  const [ok, cause, data] = await makeRequest<unknown>(
     {
       path: '/upload',
       base: EDGE_URL,
@@ -167,20 +166,10 @@ async function requestUploadUrl(
     }
   );
   if (ok) {
-    const skipped = oversizedFile(data);
-    if (skipped) return skipped;
-    if (
-      typeof data?.url === 'string' &&
-      data.url &&
-      typeof data.contentType === 'string' &&
-      data.contentType
-    ) {
-      return { url: data.url, contentType: data.contentType, headers: data.headers };
-    }
-    throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
-      type: 'uploadUrl',
-      cause: new Error('Unexpected Object Storage signing response'),
-    });
+    const skipped = fileUploadResult(data);
+    if (skipped && skipped !== 'skipped_existing') return skipped;
+    // The bucket path requires a signed PUT before recording a store pointer.
+    return parseUploadUrlResponse(data);
   }
   if (isNotImplementedError(cause)) return NO_BUCKET;
   if (getHttpErrorStatus(cause) === UNSUPPORTED_MEDIA_TYPE) return NOT_STORABLE;
@@ -193,17 +182,24 @@ async function requestUploadUrl(
  */
 async function putObject(
   { asset, bytes, store }: StoredObject,
-  { url, contentType, headers: signed }: UploadUrl
+  { url, contentType, headers: signed }: UploadUrlResponse
 ): Promise<OversizedFile | undefined> {
   const start = Date.now();
   const headers: Record<string, string> = { ...signed, 'Content-Type': contentType };
   if (store.encoding) headers['Content-Encoding'] = store.encoding;
   // Third-party bucket URL: its 401/403 is a signature refusal, not Zephyr auth, so it
   // must not opt into invalidating the stored Zephyr credentials.
-  const [ok, cause] = await makeRequest(url, { method: 'PUT', headers }, bytes);
+  const [ok, cause] = await makeRequest(
+    url,
+    { method: 'PUT', headers, deadlineMs: OBJECT_PUT_DEADLINE_MS },
+    bytes
+  );
   if (!ok) {
     const refusal = fileSizeRefusal(cause);
-    if (refusal) return refusal;
+    if (refusal) {
+      // A bucket only sees the compressed bytes. Keep the original file size distinct.
+      return { ...refusal, size_bytes: asset.size, stored_size_bytes: bytes.length };
+    }
     const status = ZephyrError.is(cause, ZeErrors.ERR_AUTH_ERROR)
       ? 401
       : ZephyrError.is(cause, ZeErrors.ERR_AUTH_FORBIDDEN_ERROR)
@@ -226,7 +222,7 @@ async function putObject(
 
 type StoreObject = (
   object: StoredObject,
-  url: UploadUrl | OversizedFile
+  url: UploadUrlResponse | OversizedFile
 ) => Promise<StoredObject | undefined>;
 
 /** Stores one asset once the edge is known to have a bucket. */
@@ -293,7 +289,7 @@ export async function uploadStoredAssets(
 ): Promise<StoredAssetsResult> {
   const unchanged = { regularAssets: missingAssets, storedHashes: new Set<string>() };
   const appConfig = await zephyr_engine.application_configuration;
-  if (appConfig.PLATFORM !== 'akamai') return unchanged;
+  if (appConfig.PLATFORM !== UploadProviderType.AKAMAI) return unchanged;
 
   const candidates = Object.values(snapshot.assets).flatMap((asset) => {
     const buffer = assetsMap[asset.hash]?.buffer;

@@ -96,7 +96,10 @@ that file on each affected edge and continues deploying. **An environment
 can move to a version with a missing runtime file**, even in CI with
 `ZE_FAIL_BUILD=true` or `ZE_CI_TOKEN`. Check the named target, reduce or
 split the file, redeploy and verify that the app loads. For a skipped source
-map, keep a local copy for debugging.
+map, keep a local copy for debugging. Bundler integrations with an
+`onDeployComplete` hook receive the same `skippedFiles` list as the CLI's
+JSON result. This hook runs after deployment. Throwing from it cannot
+prevent promotion or fail the build.
 
 The warning shows the provider, file size and any limit or encoded size the
 edge reports. An HTTP 413 on a file upload or signed PUT can omit the limit.
@@ -105,17 +108,19 @@ an error.
 
 On Akamai, EdgeKV accepts up to 999,999 encoded bytes per value. Above
 500,000 encoded bytes, the CLI routes eligible files to the primary edge's
-configured Object Storage bucket. Without a bucket, the full EdgeKV capacity
-remains available. HTML, Zephyr manifests and separate Akamai environment
-uploads stay in EdgeKV.
+configured Object Storage bucket (up to 5 GB after compression per PUT).
+Without a bucket, the full EdgeKV capacity remains available. HTML, XHTML,
+SVG, XML, `.gz` files, Zephyr manifests, snapshots and uploads to separate
+Akamai environment edges stay in EdgeKV.
 
 The upload summary counts successful writes to the primary edge, including
 Object Storage PUTs. A skipped file stays eligible on other edges and its hash
-isn't added to the affected edge's cache. To investigate a build, look for
+isn't added to the affected edge's cache. If you have remote log access, look for
 `snapshot:assets:upload:skipped` events with its `zeBuildId` and the
 `skipped_too_large` outcome. Older edges that acknowledge a write before
-storage rejects it cannot signal the skip to the CLI. CLI versions through
-1.11.0 lack these warnings and the `skippedFiles` field.
+storage rejects it cannot signal the skip to the CLI. Updated edges return
+HTTP 413 for a size refusal to CLI versions through 1.11.0. These clients
+fail the upload. Upgrade the CLI or reduce the file size.
 
 #### JSON output
 

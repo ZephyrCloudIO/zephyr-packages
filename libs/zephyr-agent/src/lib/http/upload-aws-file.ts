@@ -3,16 +3,14 @@ import { ZeErrors, ZephyrError } from '../errors';
 import type { ZeApplicationConfig } from '../node-persist/upload-provider-options';
 import { isNotImplementedError } from './http-failure';
 import { makeRequest } from './http-request';
+import { uploadFile, type UploadFileProps } from './upload-file';
 import {
   fileSizeRefusal,
-  isExistingFile,
-  uploadFile,
-  oversizedFile,
-  type FileUploadResponse,
+  fileUploadResult,
+  parseUploadUrlResponse,
   type FileUploadResult,
   type OversizedFile,
-  type UploadFileProps,
-} from './upload-file';
+} from './upload-response';
 
 // Keep the existing file policy during rollout to workers that still sign oversized PUTs.
 const AWS_MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -32,9 +30,7 @@ export async function uploadAwsFile(
   config: ZeApplicationConfig
 ): Promise<FileUploadResult> {
   const { hash, asset } = file;
-  const [ok, cause, result] = await makeRequest<
-    FileUploadResponse & { url?: string; contentType?: string }
-  >(
+  const [ok, cause, result] = await makeRequest<unknown>(
     {
       path: '/upload',
       base: config.EDGE_URL,
@@ -65,27 +61,14 @@ export async function uploadAwsFile(
     if (isNotImplementedError(cause)) return legacyRefusal ?? uploadFile(file, config);
     throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, { type: 'uploadUrl', cause });
   }
-  const skipped = oversizedFile(result);
+  const skipped = fileUploadResult(result);
   if (skipped) return skipped;
-  if (result && isExistingFile(result)) return 'skipped_existing';
-  if (
-    !result ||
-    typeof result.url !== 'string' ||
-    !result.url ||
-    typeof result.contentType !== 'string' ||
-    !result.contentType
-  ) {
-    throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
-      type: 'uploadUrl',
-      cause: new Error('Unexpected upload URL response'),
-    });
-  }
-
+  const { url, contentType, headers } = parseUploadUrlResponse(result);
   if (legacyRefusal) return legacyRefusal;
 
   const [stored, error] = await makeRequest(
-    result.url,
-    { method: 'PUT', headers: { 'Content-Type': result.contentType } },
+    url,
+    { method: 'PUT', headers: { ...headers, 'Content-Type': contentType } },
     asset.buffer
   );
   if (!stored) {

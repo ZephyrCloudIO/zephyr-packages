@@ -122,6 +122,9 @@ describe('uploadStoredAssets', () => {
       'x-stored-size': String(store?.size),
     });
     const [put] = puts();
+    expect(mocks.fetchWithRetries.mock.calls[0][3]).toBeUndefined();
+    expect(mocks.fetchWithRetries.mock.calls[1][3]).toBe(120_000);
+    expect(put).not.toHaveProperty('deadlineMs');
     expect(put?.headers).toEqual({
       'x-amz-content-sha256': 'signed-hash',
       'Content-Type': PRESIGNED.contentType,
@@ -134,6 +137,11 @@ describe('uploadStoredAssets', () => {
   });
 
   it.each([
+    [
+      'a worker returning Problem Details',
+      501,
+      { status: 501, title: 'Not Implemented' },
+    ],
     [
       'a worker without a bucket (501)',
       501,
@@ -162,14 +170,31 @@ describe('uploadStoredAssets', () => {
     }
   );
 
+  it('keeps document types, manifests and pre-gzipped files out of the signer', async () => {
+    const files = [
+      'index.htm',
+      'page.HTML',
+      'page.xhtml',
+      'image.SVG',
+      'data.xml',
+      'app.gz',
+      'zephyr-manifest.json',
+    ].map((path) => asset(path, big.size));
+    const { snapshot, assetsMap, engine } = setup(files);
+    const result = await uploadStoredAssets(engine, snapshot, assetsMap, files);
+    expect(result.regularAssets).toEqual(files);
+    expect(mocks.fetchWithRetries).not.toHaveBeenCalled();
+    expect(gzip).not.toHaveBeenCalled();
+  });
+
   it('keeps assets the edge refuses to store (415) for EdgeKV and stores the others', async () => {
     edge((path) =>
-      path.endsWith('.xml')
-        ? reply(415, 'This file type cannot be stored.')
+      path.endsWith('.other')
+        ? reply(415, { status: 415, title: 'Unsupported Media Type' })
         : reply(200, PRESIGNED)
     );
-    const first = asset('first.xml', big.size);
-    const last = asset('last.xml', big.size);
+    const first = asset('first.other', big.size);
+    const last = asset('last.other', big.size);
     const { snapshot, assetsMap, engine } = setup([first, big, last]);
 
     const { regularAssets, storedHashes } = await uploadStoredAssets(
@@ -181,8 +206,8 @@ describe('uploadStoredAssets', () => {
 
     expect(regularAssets).toEqual([first, last]);
     expect([...storedHashes]).toEqual([big.hash]);
-    expect(snapshot.assets['first.xml']?.store).toBeUndefined();
-    expect(snapshot.assets['last.xml']?.store).toBeUndefined();
+    expect(snapshot.assets[first.path]?.store).toBeUndefined();
+    expect(snapshot.assets[last.path]?.store).toBeUndefined();
     expect(snapshot.assets['main.bundle']?.store).toBeDefined();
     expect(puts()).toHaveLength(1);
   });
@@ -253,7 +278,7 @@ describe('uploadStoredAssets', () => {
   it('warns on a refused bucket PUT without recording a stored object or retrying EdgeKV', async () => {
     mocks.fetchWithRetries
       .mockResolvedValueOnce(reply(200, PRESIGNED))
-      .mockResolvedValueOnce(reply(413));
+      .mockResolvedValueOnce(reply(413, { size_bytes: 1234, limit_bytes: 1000 }));
     const { snapshot, assetsMap, engine, logger } = setup([big]);
     const result = await uploadStoredAssets(engine, snapshot, assetsMap, [big]);
     expect(result.regularAssets).toEqual([]);
@@ -267,7 +292,9 @@ describe('uploadStoredAssets', () => {
           provider: 'akamai',
           file_name: big.path,
           http_status: 413,
-          stored_size_bytes: expect.any(Number),
+          size_bytes: big.size,
+          stored_size_bytes: (puts()[0].body as Buffer).length,
+          limit_bytes: 1000,
         }),
       })
     );

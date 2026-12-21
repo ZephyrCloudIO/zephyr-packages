@@ -161,6 +161,8 @@ export interface ZephyrBuildHooks {
 
 export interface DeploymentInfo {
   url: string;
+  /** Size refusals on this deployment. The hook runs after targets can move. */
+  skippedFiles: SkippedFile[];
   snapshotId: string | null;
   snapshot: Snapshot;
   federatedDependencies: ZeResolvedDependency[];
@@ -847,6 +849,9 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
           const snapshotId = await zephyr_engine.snapshotId;
           const deploymentInfo: DeploymentInfo = {
             url: zephyr_engine.version_url,
+            skippedFiles: (zephyr_engine.skipped_files ?? []).map((file) => ({
+              ...file,
+            })),
             snapshotId,
             snapshot,
             federatedDependencies: zephyr_engine.federated_dependencies || [],

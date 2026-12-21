@@ -45,10 +45,12 @@ function setup(assets: ZeBuildAsset[], platform = 'akamai') {
     ),
   } as unknown as Snapshot;
   const assetsMap: ZeBuildAssetsMap = Object.fromEntries(assets.map((a) => [a.hash, a]));
+  const logger = rs.fn();
   const engine = {
+    logger: Promise.resolve(logger),
     application_configuration: Promise.resolve({ ...appConfig, PLATFORM: platform }),
   };
-  return { snapshot, assetsMap, engine: engine as never };
+  return { snapshot, assetsMap, engine: engine as never, logger };
 }
 
 function reply(status: number, body: unknown = ''): Response {
@@ -114,7 +116,15 @@ describe('uploadStoredAssets', () => {
     expect(snapshot.assets['index.html']?.store).toBeUndefined();
 
     expect(presigned()[0]?.searchParams.get('hash')).toBe(store?.object);
+    expect(requests()[0]?.[1].headers).toMatchObject({
+      'x-ze-upload-outcomes': '1',
+      'x-file-size': String(big.size),
+      'x-stored-size': String(store?.size),
+    });
     const [put] = puts();
+    expect(mocks.fetchWithRetries.mock.calls[0][3]).toBeUndefined();
+    expect(mocks.fetchWithRetries.mock.calls[1][3]).toBe(120_000);
+    expect(put).not.toHaveProperty('deadlineMs');
     expect(put?.headers).toEqual({
       'x-amz-content-sha256': 'signed-hash',
       'Content-Type': PRESIGNED.contentType,
@@ -127,6 +137,11 @@ describe('uploadStoredAssets', () => {
   });
 
   it.each([
+    [
+      'a worker returning Problem Details',
+      501,
+      { status: 501, title: 'Not Implemented' },
+    ],
     [
       'a worker without a bucket (501)',
       501,
@@ -155,14 +170,31 @@ describe('uploadStoredAssets', () => {
     }
   );
 
+  it('keeps document types, manifests and pre-gzipped files out of the signer', async () => {
+    const files = [
+      'index.htm',
+      'page.HTML',
+      'page.xhtml',
+      'image.SVG',
+      'data.xml',
+      'app.gz',
+      'zephyr-manifest.json',
+    ].map((path) => asset(path, big.size));
+    const { snapshot, assetsMap, engine } = setup(files);
+    const result = await uploadStoredAssets(engine, snapshot, assetsMap, files);
+    expect(result.regularAssets).toEqual(files);
+    expect(mocks.fetchWithRetries).not.toHaveBeenCalled();
+    expect(gzip).not.toHaveBeenCalled();
+  });
+
   it('keeps assets the edge refuses to store (415) for EdgeKV and stores the others', async () => {
     edge((path) =>
-      path.endsWith('.xml')
-        ? reply(415, 'This file type cannot be stored.')
+      path.endsWith('.other')
+        ? reply(415, { status: 415, title: 'Unsupported Media Type' })
         : reply(200, PRESIGNED)
     );
-    const first = asset('first.xml', big.size);
-    const last = asset('last.xml', big.size);
+    const first = asset('first.other', big.size);
+    const last = asset('last.other', big.size);
     const { snapshot, assetsMap, engine } = setup([first, big, last]);
 
     const { regularAssets, storedHashes } = await uploadStoredAssets(
@@ -174,10 +206,53 @@ describe('uploadStoredAssets', () => {
 
     expect(regularAssets).toEqual([first, last]);
     expect([...storedHashes]).toEqual([big.hash]);
-    expect(snapshot.assets['first.xml']?.store).toBeUndefined();
-    expect(snapshot.assets['last.xml']?.store).toBeUndefined();
+    expect(snapshot.assets[first.path]?.store).toBeUndefined();
+    expect(snapshot.assets[last.path]?.store).toBeUndefined();
     expect(snapshot.assets['main.bundle']?.store).toBeDefined();
     expect(puts()).toHaveLength(1);
+  });
+
+  it('routes by encoded KV bytes, leaving exact-limit files and the manifest in KV', async () => {
+    const exact = asset('exact.js', 500_000);
+    const binary = asset('image.png', 250_001);
+    (binary.buffer as Buffer).fill(0xff);
+    const manifest = asset('zephyr-manifest.json', 500_001);
+    const inputs = [exact, binary, manifest];
+    const { snapshot, assetsMap, engine } = setup(inputs);
+    const result = await uploadStoredAssets(engine, snapshot, assetsMap, inputs);
+    expect(result.regularAssets.map((a) => a.path)).toEqual([exact.path, manifest.path]);
+    expect([...result.storedHashes]).toEqual([binary.hash]);
+    expect(presigned()).toHaveLength(1);
+  });
+
+  it('records an oversized object from the signing response without a PUT or EdgeKV retry', async () => {
+    const { snapshot, assetsMap, engine, logger } = setup([big]);
+    const skip = {
+      outcome: 'skipped_too_large',
+      size_bytes: 6_000_000_000,
+      stored_size_bytes: 5_000_000_001,
+      limit_bytes: 5_000_000_000,
+    };
+    edge(() => reply(202, skip));
+    const result = await uploadStoredAssets(engine, snapshot, assetsMap, [big]);
+    expect(puts()).toHaveLength(0);
+    expect(result.regularAssets).toEqual([]);
+    expect(result.skippedHashes?.has(big.hash)).toBe(true);
+    expect(snapshot.assets[big.path]?.store).toBeUndefined();
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'warn',
+        message: expect.stringMatching(
+          /Akamai Object Storage.*5 GB \(5000000000 bytes\)/
+        ),
+        data: expect.objectContaining({
+          ...skip,
+          storage: 'object_storage',
+          file_name: big.path,
+          provider: 'akamai',
+        }),
+      })
+    );
   });
 
   it('stores already-compressed types as they are', async () => {
@@ -198,6 +273,31 @@ describe('uploadStoredAssets', () => {
     });
     expect(put?.body).toEqual(raw);
     expect(gzip).not.toHaveBeenCalled();
+  });
+
+  it('warns on a refused bucket PUT without recording a stored object or retrying EdgeKV', async () => {
+    mocks.fetchWithRetries
+      .mockResolvedValueOnce(reply(200, PRESIGNED))
+      .mockResolvedValueOnce(reply(413, { size_bytes: 1234, limit_bytes: 1000 }));
+    const { snapshot, assetsMap, engine, logger } = setup([big]);
+    const result = await uploadStoredAssets(engine, snapshot, assetsMap, [big]);
+    expect(result.regularAssets).toEqual([]);
+    expect(result.storedHashes.size).toBe(0);
+    expect(result.skippedHashes?.has(big.hash)).toBe(true);
+    expect(snapshot.assets[big.path]?.store).toBeUndefined();
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'warn',
+        data: expect.objectContaining({
+          provider: 'akamai',
+          file_name: big.path,
+          http_status: 413,
+          size_bytes: big.size,
+          stored_size_bytes: (puts()[0].body as Buffer).length,
+          limit_bytes: 1000,
+        }),
+      })
+    );
   });
 
   it('fails the upload and leaves the snapshot untouched when a PUT fails', async () => {

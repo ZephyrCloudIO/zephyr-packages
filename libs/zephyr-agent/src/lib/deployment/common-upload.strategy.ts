@@ -9,7 +9,8 @@ export async function commonUploadStrategy(
   { snapshot, getDashData, assets: { assetsMap, missingAssets } }: UploadOptions
 ): Promise<string> {
   // Stored objects must exist before the snapshot that points at them is published.
-  const { regularAssets, storedHashes } = await uploadStoredAssets(
+  const startedAt = Date.now();
+  const { regularAssets, ...bucket } = await uploadStoredAssets(
     zephyr_engine,
     snapshot,
     assetsMap,
@@ -20,7 +21,8 @@ export async function commonUploadStrategy(
     uploadAssets(zephyr_engine, {
       assetsMap,
       missingAssets: regularAssets,
-      storedHashes,
+      startedAt,
+      ...bucket,
     }),
   ]);
 

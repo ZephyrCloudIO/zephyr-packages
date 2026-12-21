@@ -2,14 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { ZeErrors, ZephyrError } from 'zephyr-agent';
 import type {
-  ZephyrBuildTarget,
   ZephyrLegacyModuleFederationConfig,
   ZephyrModuleFederationBuildMetadata,
   ZephyrModuleFederationConfig,
 } from 'zephyr-edge-contract';
 
 /**
- * Serializable publication metadata written by a TAP SDK or compatible bundler.
+ * Serializable Module Federation publication metadata written by a bundler or SDK.
  *
  * `mfConfigs` is retained on the snapshot and `federation` is retained in build
  * statistics. The legacy singular field is only populated when the sidecar declares one
@@ -25,7 +24,6 @@ export interface LoadPublicationMetadataOptions {
   /** Path supplied through `--metadata`, resolved from the CLI working directory. */
   metadataPath?: string;
   cwd: string;
-  target?: ZephyrBuildTarget;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -248,54 +246,8 @@ function assertFederationShape(value: unknown): ZephyrModuleFederationBuildMetad
   });
 }
 
-function assertTapMetadataContract(metadata: CliPublicationMetadata): void {
-  const { mfConfig, mfConfigs, federation } = metadata;
-  if (!mfConfigs || mfConfigs.length === 0) {
-    throw metadataError('tap-app metadata must include a non-empty mfConfigs array.');
-  }
-  if (!federation || federation.length === 0) {
-    throw metadataError('tap-app metadata must include a non-empty federation array.');
-  }
-  if (mfConfigs.length !== federation.length) {
-    throw metadataError(
-      'tap-app metadata must include the same number of mfConfigs and federation entries.'
-    );
-  }
-
-  const federationByName = new Map(
-    federation.map((entry) => [entry.name as string, entry] as const)
-  );
-  for (const config of mfConfigs) {
-    const federationEntry = federationByName.get(config.name as string);
-    if (!federationEntry || federationEntry.remote !== config.filename) {
-      throw metadataError(
-        `tap-app metadata must pair mfConfigs entry ${JSON.stringify(config.name)} with a federation entry using remote ${JSON.stringify(config.filename)}.`
-      );
-    }
-  }
-
-  if (mfConfig) {
-    if (
-      mfConfigs.length !== 1 ||
-      mfConfig.name !== mfConfigs[0]?.name ||
-      mfConfig.filename !== mfConfigs[0]?.filename
-    ) {
-      throw metadataError(
-        'mfConfig is allowed for tap-app metadata only when it is the same single container in mfConfigs.'
-      );
-    }
-  }
-}
-
-/**
- * Validates parsed sidecar JSON. TAP metadata intentionally has a stricter contract:
- * every snapshot config must have one matching build-stat entry. This prevents a CLI
- * upload from dropping an SDK-produced target or choosing an arbitrary first container.
- */
-export function parsePublicationMetadata(
-  value: unknown,
-  target?: ZephyrBuildTarget
-): CliPublicationMetadata {
+/** Validates parsed sidecar JSON. */
+export function parsePublicationMetadata(value: unknown): CliPublicationMetadata {
   if (!isJsonRecord(value)) {
     throw metadataError('the top-level value must be an object.');
   }
@@ -313,37 +265,25 @@ export function parsePublicationMetadata(
     : undefined;
 
   // A singular snapshot value is safe only when the array itself has one container. Do
-  // not manufacture it from mfConfigs[0] for a multi-target package.
+  // not manufacture it from mfConfigs[0] for a multi-container sidecar.
   const mfConfig =
     explicitMfConfig ??
     (mfConfigs?.length === 1
       ? (mfConfigs[0] as ZephyrLegacyModuleFederationConfig)
       : undefined);
-  const metadata: CliPublicationMetadata = {
+  return {
     ...(mfConfig ? { mfConfig } : {}),
     ...(mfConfigs ? { mfConfigs } : {}),
     ...(federation ? { federation } : {}),
   };
-
-  if (target === 'tap-app') {
-    assertTapMetadataContract(metadata);
-  }
-
-  return metadata;
 }
 
-/**
- * Reads a publication metadata sidecar. TAP uploads require one so the CLI cannot
- * silently publish a package while omitting its independently addressable containers.
- */
+/** Reads the optional publication metadata sidecar given with `--metadata`. */
 export async function loadPublicationMetadata(
   options: LoadPublicationMetadataOptions
 ): Promise<CliPublicationMetadata | undefined> {
-  const { metadataPath, cwd, target } = options;
+  const { metadataPath, cwd } = options;
   if (!metadataPath?.trim()) {
-    if (target === 'tap-app') {
-      throw metadataError('tap-app publication requires --metadata <path>.');
-    }
     return undefined;
   }
 
@@ -363,5 +303,5 @@ export async function loadPublicationMetadata(
     throw metadataError(`could not parse JSON from ${metadataFile}.`, cause);
   }
 
-  return parsePublicationMetadata(parsed, target);
+  return parsePublicationMetadata(parsed);
 }

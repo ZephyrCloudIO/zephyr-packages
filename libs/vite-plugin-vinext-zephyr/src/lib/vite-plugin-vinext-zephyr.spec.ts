@@ -9,8 +9,12 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before doing any work
+//
 //   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
+//     Given a caller passes target "web", "ios" or "android"
 //     Then the target guard does not throw
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
@@ -94,23 +98,6 @@ rs.mock('./internal/vinext-output', () => ({
 
 import { withZephyrVinext } from './vite-plugin-vinext-zephyr';
 
-const TAP_FEDERATION_METADATA = {
-  mfConfigs: [
-    {
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
-      library: { type: 'module' },
-    },
-  ],
-  federation: [
-    {
-      name: 'desktop',
-      remote: 'targets/desktop/remoteEntry.mjs',
-      library_type: 'module',
-    },
-  ],
-};
-
 describe('withZephyrVinext', () => {
   beforeEach(() => {
     rs.clearAllMocks();
@@ -160,33 +147,22 @@ describe('withZephyrVinext', () => {
     expect(run).toThrow('ze-cli');
   });
 
-  it('keeps accepting the web target (tap-app is covered by the metadata tests)', () => {
-    expect(() => withZephyrVinext({ target: 'web' })).not.toThrow();
-  });
-
-  it('fails closed when TAP federation metadata is missing or not paired', () => {
-    expect(() => withZephyrVinext({ target: 'tap-app' })).toThrow(
-      'tap-app metadata must include a non-empty mfConfigs array'
+  it('rejects the retired tap-app target before creating an engine', () => {
+    expect(() => withZephyrVinext({ target: 'tap-app' as never })).toThrow(
+      'withZephyrVinext({ target }) must be one of'
     );
-    expect(() =>
-      withZephyrVinext({
-        target: 'tap-app',
-        mfConfigs: TAP_FEDERATION_METADATA.mfConfigs,
-        federation: [
-          {
-            name: 'desktop',
-            remote: 'targets/other/remoteEntry.mjs',
-            library_type: 'module',
-          },
-        ],
-      })
-    ).toThrow('tap-app metadata must pair mfConfigs entry');
     expect(mocks.deferCreate).not.toHaveBeenCalled();
   });
 
-  it('forwards tap-app before the Vinext build session is initialized', async () => {
-    const plugin = withZephyrVinext({ target: 'tap-app', ...TAP_FEDERATION_METADATA });
-    plugin.configResolved?.({ root: '/workspace/tap-package', plugins: [] } as never);
+  it('keeps accepting the web, ios and android targets', () => {
+    expect(() => withZephyrVinext({ target: 'web' })).not.toThrow();
+    expect(() => withZephyrVinext({ target: 'ios' })).not.toThrow();
+    expect(() => withZephyrVinext({ target: 'android' })).not.toThrow();
+  });
+
+  it('forwards the configured target before the Vinext build session is initialized', async () => {
+    const plugin = withZephyrVinext({ target: 'web' });
+    plugin.configResolved?.({ root: '/workspace/web-app', plugins: [] } as never);
 
     await (plugin.buildApp as { handler: (builder: unknown) => Promise<void> }).handler({
       environments: {
@@ -197,19 +173,19 @@ describe('withZephyrVinext', () => {
 
     expect(mocks.zephyrDeferCreate).toHaveBeenCalledWith({
       builder: 'vite',
-      context: '/workspace/tap-package',
-      target: 'tap-app',
+      context: '/workspace/web-app',
+      target: 'web',
     });
     expect(mocks.collectOutputDirectoryAssets).toHaveBeenCalledWith(
       expect.any(Object),
-      path.join('/workspace/tap-package', 'dist'),
-      { target: 'tap-app', mounts: [] }
+      path.join('/workspace/web-app', 'dist'),
+      { mounts: [] }
     );
     expect(mocks.injectRscAssetsManifest).toHaveBeenCalledWith(
       expect.any(Object),
-      path.join('/workspace/tap-package', 'dist'),
+      path.join('/workspace/web-app', 'dist'),
       undefined,
-      { target: 'tap-app', mounts: [] }
+      { mounts: [] }
     );
   });
 
@@ -238,60 +214,60 @@ describe('withZephyrVinext', () => {
     expect(mocks.collectOutputDirectoryAssets).toHaveBeenCalledWith(
       expect.any(Object),
       path.join('/workspace/app', 'dist'),
-      { target: undefined, mounts }
+      { mounts }
     );
     expect(mocks.injectRscAssetsManifest).toHaveBeenCalledWith(
       expect.any(Object),
       path.join('/workspace/app', 'dist'),
       undefined,
-      { target: undefined, mounts }
+      { mounts }
     );
   });
 
-  it('publishes every TAP federation container as CSR without selecting a legacy config', async () => {
+  it('publishes every federation container as an explicit CSR snapshot without selecting a legacy config', async () => {
     const mfConfigs = [
       {
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'shell',
+        filename: 'remotes/shell/remoteEntry.mjs',
         library: { type: 'module' },
       },
       {
-        name: 'quickjs',
-        filename: 'targets/quickjs/remoteEntry.mjs',
+        name: 'checkout',
+        filename: 'remotes/checkout/remoteEntry.mjs',
         library: { type: 'module' },
       },
     ];
     const federation = [
       {
-        name: 'desktop',
-        remote: 'targets/desktop/remoteEntry.mjs',
+        name: 'shell',
+        remote: 'remotes/shell/remoteEntry.mjs',
         library_type: 'module',
       },
       {
-        name: 'quickjs',
-        remote: 'targets/quickjs/remoteEntry.mjs',
+        name: 'checkout',
+        remote: 'remotes/checkout/remoteEntry.mjs',
         library_type: 'module',
       },
     ];
     mocks.collectOutputDirectoryAssets.mockImplementation(
       async (assets: Record<string, unknown>) => {
-        assets['targets/desktop/remoteEntry.mjs'] = {
+        assets['remotes/shell/remoteEntry.mjs'] = {
           content: Buffer.from('export default {}'),
           type: 'application/javascript',
         };
       }
     );
     mocks.buildAssetsMap.mockReturnValue({
-      remote: { path: 'targets/desktop/remoteEntry.mjs' },
+      remote: { path: 'remotes/shell/remoteEntry.mjs' },
     });
-    const plugin = withZephyrVinext({ target: 'tap-app', mfConfigs, federation });
-    plugin.configResolved?.({ root: '/workspace/tap-package', plugins: [] } as never);
+    const plugin = withZephyrVinext({ snapshotType: 'csr', mfConfigs, federation });
+    plugin.configResolved?.({ root: '/workspace/web-app', plugins: [] } as never);
 
     await (plugin.buildApp as { handler: (builder: unknown) => Promise<void> }).handler({
       environments: {
-        desktop: { isBuilt: true },
-        mobile: { isBuilt: true },
-        quickjs: { isBuilt: true },
+        client: { isBuilt: true },
+        ssr: { isBuilt: true },
+        rsc: { isBuilt: true },
       },
     });
 
@@ -318,15 +294,15 @@ describe('withZephyrVinext', () => {
   it('retains a complete singleton federation config for legacy consumers', async () => {
     const mfConfigs = [
       {
-        name: 'desktop',
-        filename: 'targets/desktop/remoteEntry.mjs',
+        name: 'shell',
+        filename: 'remotes/shell/remoteEntry.mjs',
         library: { type: 'module' },
       },
     ];
     const federation = [
       {
-        name: 'desktop',
-        remote: 'targets/desktop/remoteEntry.mjs',
+        name: 'shell',
+        remote: 'remotes/shell/remoteEntry.mjs',
         library_type: 'module',
       },
     ];
@@ -344,13 +320,9 @@ describe('withZephyrVinext', () => {
     expect(upload.buildStats).toEqual({ build: 'stats', federation });
   });
 
-  it('keeps server entrypoint discovery and SSR transport when explicitly requested', async () => {
-    const plugin = withZephyrVinext({
-      target: 'tap-app',
-      snapshotType: 'ssr',
-      ...TAP_FEDERATION_METADATA,
-    });
-    plugin.configResolved?.({ root: '/workspace/tap-package', plugins: [] } as never);
+  it('defaults to SSR transport with server entrypoint discovery', async () => {
+    const plugin = withZephyrVinext();
+    plugin.configResolved?.({ root: '/workspace/web-app', plugins: [] } as never);
 
     await (plugin.buildApp as { handler: (builder: unknown) => Promise<void> }).handler({
       environments: { server: { isBuilt: true } },
@@ -359,7 +331,7 @@ describe('withZephyrVinext', () => {
 
     expect(mocks.detectEntrypointFromAssets).toHaveBeenCalled();
     expect(mocks.resolveVinextEntrypoint).toHaveBeenCalledWith(
-      path.join('/workspace/tap-package', 'dist'),
+      path.join('/workspace/web-app', 'dist'),
       'server/index.js',
       undefined
     );

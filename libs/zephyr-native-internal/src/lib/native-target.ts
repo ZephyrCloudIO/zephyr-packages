@@ -4,8 +4,6 @@ export const NATIVE_BUILD_TARGETS = ['ios', 'android'] as const;
 
 export type NativeBuildTarget = (typeof NATIVE_BUILD_TARGETS)[number];
 
-const BUNDLER_LABELS = { metro: 'Metro', repack: 'Re.Pack' } as const;
-
 function formatTarget(target: unknown): string {
   if (target === undefined) {
     return 'undefined';
@@ -19,13 +17,12 @@ function formatTarget(target: unknown): string {
 }
 
 /**
- * Metro and Re.Pack produce React Native platform bundles; neither can publish a TAP ESM
- * artifact, even when plain-JS callers bypass TypeScript.
+ * Metro and Re.Pack produce React Native platform bundles only, so every other target is
+ * rejected, even when plain-JS callers bypass TypeScript.
  */
 export function assertNativeBuildTarget(
   target: unknown,
-  source: string,
-  bundler: 'metro' | 'repack'
+  source: string
 ): asserts target is NativeBuildTarget {
   if (target === 'ios' || target === 'android') {
     return;
@@ -37,6 +34,6 @@ export function assertNativeBuildTarget(
   }
 
   throw new TypeError(
-    `${source} must be "ios" or "android"; received ${formatTarget(target)}. ${BUNDLER_LABELS[bundler]} cannot publish tap-app artifacts.`
+    `${source} must be "ios" or "android"; received ${formatTarget(target)}.`
   );
 }

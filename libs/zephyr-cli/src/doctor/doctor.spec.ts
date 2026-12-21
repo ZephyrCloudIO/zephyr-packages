@@ -131,10 +131,17 @@ describe('Zephyr Doctor Rsbuild fixtures', () => {
         DoctorFindingCode.ExposeKeyInvalid,
         DoctorFindingCode.RemotesMustBeObject,
         DoctorFindingCode.RemoteDependencyAliasMismatch,
-        DoctorFindingCode.WebWatchUsesTapCommand,
+        DoctorFindingCode.ZeCliWatchUnsupported,
         DoctorFindingCode.DtsDiagnosticFailure,
       ])
     );
+    expect(report.watch.recommendedCommand).toBe('rsbuild build --watch');
+    expect(
+      report.findings.find(({ code }) => code === DoctorFindingCode.ZeCliWatchUnsupported)
+    ).toMatchObject({
+      evidence: [{ path: 'package.json', detail: 'script: watch' }],
+      remediation: expect.stringContaining('"rsbuild build --watch"'),
+    });
     expect(report.dts).toMatchObject({
       logs: ['apps/remote/.mf/typesGenerate.log'],
       temporaryArtifacts: [
@@ -463,34 +470,35 @@ describe('Zephyr Doctor review regressions', () => {
 });
 
 describe('Zephyr Doctor exit classes', () => {
-  it('distinguishes TAP watch requirements from web watch mode', async () => {
+  it('flags every ze-cli watch script, also one written for the retired tap-app target', async () => {
     const project = await makeTemporaryDirectory();
-    await fs.promises.writeFile(
-      path.join(project, 'package.json'),
-      JSON.stringify({
-        name: 'tap-package',
-        private: true,
-        scripts: {
-          watch: 'ze-cli watch ./dist',
-        },
-        devDependencies: {
-          'zephyr-tap-runtime': '1.2.0',
-        },
-      })
-    );
+    await writeJson(path.join(project, 'package.json'), {
+      name: 'former-tap-package',
+      private: true,
+      'zephyr:target': 'tap-app',
+      scripts: {
+        watch:
+          'ze-cli watch ./dist --target tap-app --metadata ./dist/zephyr-publication.json',
+      },
+      devDependencies: {
+        'zephyr-tap-runtime': '1.2.0',
+      },
+    });
 
     const report = await analyzeProject(project);
-    const codes = report.findings.map(({ code }) => code);
 
-    expect(report.watch.mode).toBe('tap-app');
-    expect(report.watch.recommendedCommand).toContain('--target tap-app');
-    expect(codes).toEqual(
-      expect.arrayContaining([
-        DoctorFindingCode.TapWatchTargetMissing,
-        DoctorFindingCode.TapWatchMetadataMissing,
-      ])
-    );
-    expect(codes).not.toContain(DoctorFindingCode.WebWatchUsesTapCommand);
+    expect(report.watch).toEqual({
+      mode: 'unknown',
+      scriptNames: [{ path: 'package.json', names: ['watch'] }],
+      recommendedCommand: null,
+    });
+    expect(report.findings.filter(({ code }) => code.startsWith('ZD05'))).toEqual([
+      expect.objectContaining({
+        code: DoctorFindingCode.ZeCliWatchUnsupported,
+        severity: 'error',
+        evidence: [{ path: 'package.json', detail: 'script: watch' }],
+      }),
+    ]);
   });
 
   it('distinguishes an invalid project from diagnostic findings', async () => {
@@ -502,10 +510,10 @@ describe('Zephyr Doctor exit classes', () => {
     expect(report.findings[0]?.code).toBe(DoctorFindingCode.PackageJsonMissing);
   });
 
-  it('flags a TAP project without a ze-cli watch command', async () => {
+  it('asks no project for a ze-cli watch script', async () => {
     const project = await makeTemporaryDirectory();
     await writeJson(path.join(project, 'package.json'), {
-      name: 'tap-package',
+      name: 'former-tap-package',
       private: true,
       scripts: {
         watch: 'rsbuild build --watch',
@@ -517,11 +525,9 @@ describe('Zephyr Doctor exit classes', () => {
 
     const report = await analyzeProject(project);
 
-    expect(report.watch.mode).toBe('tap-app');
-    expect(report.findings).toContainEqual(
-      expect.objectContaining({
-        code: DoctorFindingCode.TapWatchTargetMissing,
-      })
+    expect(report.watch.mode).toBe('unknown');
+    expect(report.findings.map(({ code }) => code)).not.toContainEqual(
+      expect.stringMatching(/^ZD05/u)
     );
   });
 

@@ -88,12 +88,12 @@ Non-watch programmatic builds collect every output format and publish one combin
 snapshot when the bundler closes, after all expected writes succeed. External partial
 output is claimed and committed once for that snapshot. Library `formats` and explicit
 output arrays are both supported. Separate output directories are preserved relative
-to their common root; TAP artifact paths remain unchanged.
+to their common root.
 
 Direct SSR builds infer `snapshotType: 'ssr'` from the selected server build and use its
 emitted entry chunk, including renamed or hashed filenames. Explicit `snapshotType` and
 `entrypoint` options take precedence. Multiple server entry chunks require an explicit
-emitted `entrypoint`. TAP builds do not infer SSR unless explicitly requested.
+emitted `entrypoint`.
 
 For direct non-watch publication, Zephyr must observe the final `outputOptions`,
 `writeBundle` and `closeBundle` hooks. Output plugins are checked after normal option

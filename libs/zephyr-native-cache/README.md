@@ -306,6 +306,8 @@ With `embedRemotes` set in a Metro host's `zephyr.config.*` (see the `zephyr-met
 - React `>=19.0.0`
 - React Native `>=0.79.0`
 
+A host and its remotes can be built with different Metro versions. Metro 0.88 (React Native 0.89) adds the platform to the split bundle URLs of release builds, earlier versions don't. On a device, both forms of a bundle's URL share one cache entry: the bundle downloads once, works offline and update checks report its changes.
+
 ## License
 
 Licensed under the Apache-2.0 License. See [LICENSE](LICENSE) for more information.

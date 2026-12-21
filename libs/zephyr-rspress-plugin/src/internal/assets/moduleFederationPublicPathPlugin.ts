@@ -2,7 +2,6 @@ import {
   isModuleFederationPlugin,
   type ModuleFederationPlugin,
 } from 'zephyr-xpack-internal';
-import type { ZephyrBuildTarget } from 'zephyr-agent';
 
 type RsbuildOnBeforeCreateCompilerArgs = {
   bundlerConfigs?: RspackConfig[];
@@ -39,8 +38,6 @@ type ModuleFederationPluginLike = {
 };
 
 export interface ModuleFederationPublicPathPluginOptions {
-  /** TAP artifacts are SDK-locked and must retain their emitted public path verbatim. */
-  target?: ZephyrBuildTarget;
   /**
    * Receives Module Federation plugins from Rspress's deployable browser compilers. The
    * build-time node compiler emits SSG artifacts under the same container identity, so it
@@ -70,10 +67,8 @@ export function moduleFederationPublicPathPlugin(
               )
           );
 
-          if (options.target !== 'tap-app') {
-            for (const config of configs) {
-              setPortableModuleFederationPublicPath(config);
-            }
+          for (const config of configs) {
+            setPortableModuleFederationPublicPath(config);
           }
         },
       });

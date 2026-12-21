@@ -131,13 +131,15 @@ describe('Zephyr Doctor Rsbuild fixtures', () => {
         DoctorFindingCode.ExposeKeyInvalid,
         DoctorFindingCode.RemotesMustBeObject,
         DoctorFindingCode.RemoteDependencyAliasMismatch,
-        DoctorFindingCode.ZeCliWatchUnsupported,
+        DoctorFindingCode.WebWatchUsesTapCommand,
         DoctorFindingCode.DtsDiagnosticFailure,
       ])
     );
     expect(report.watch.recommendedCommand).toBe('rsbuild build --watch');
     expect(
-      report.findings.find(({ code }) => code === DoctorFindingCode.ZeCliWatchUnsupported)
+      report.findings.find(
+        ({ code }) => code === DoctorFindingCode.WebWatchUsesTapCommand
+      )
     ).toMatchObject({
       evidence: [{ path: 'package.json', detail: 'script: watch' }],
       remediation: expect.stringContaining('"rsbuild build --watch"'),
@@ -494,11 +496,51 @@ describe('Zephyr Doctor exit classes', () => {
     });
     expect(report.findings.filter(({ code }) => code.startsWith('ZD05'))).toEqual([
       expect.objectContaining({
-        code: DoctorFindingCode.ZeCliWatchUnsupported,
+        code: DoctorFindingCode.WebWatchUsesTapCommand,
         severity: 'error',
         evidence: [{ path: 'package.json', detail: 'script: watch' }],
       }),
     ]);
+  });
+
+  it('flags ze-cli watch after leading ze-cli options, but not watch words or values', async () => {
+    const project = await makeTemporaryDirectory();
+    await writeJson(path.join(project, 'package.json'), {
+      name: 'sample-watch-app',
+      private: true,
+      scripts: {
+        'retired:verbose': 'ze-cli --verbose watch ./dist',
+        'retired:chained': 'pnpm build&&ze-cli --verbose watch ./dist',
+        'retired:target': 'pnpm exec ze-cli --target tap-app watch ./dist',
+        'retired:metadata': 'ze-cli --metadata ./dist/sample-sidecar.json watch ./dist',
+        'retired:debounce': 'ZE_SAMPLE=1 ./node_modules/.bin/ze-cli --debounce 250 watch',
+        'retired:quoted': 'concurrently "ze-cli -t tap-app watch" "rsbuild dev"',
+        'run:script': 'ze-cli pnpm run watch',
+        'run:bundler': 'ze-cli rsbuild build --watch',
+        'run:value': 'ze-cli --metadata watch pnpm build',
+        'run:word': 'ze-cli watcher ./dist && sample-ze-cli watch',
+        bundler: 'rsbuild build --watch',
+      },
+    });
+
+    const report = await analyzeProject(project);
+
+    expect(
+      report.findings
+        .filter(({ code }) => code === DoctorFindingCode.WebWatchUsesTapCommand)
+        .map(({ evidence }) => evidence[0]?.detail)
+        .sort()
+    ).toEqual([
+      'script: retired:chained',
+      'script: retired:debounce',
+      'script: retired:metadata',
+      'script: retired:quoted',
+      'script: retired:target',
+      'script: retired:verbose',
+    ]);
+    expect(report.findings.map(({ code }) => code)).not.toContainEqual(
+      expect.stringMatching(/^ZD050[23]$/u)
+    );
   });
 
   it('distinguishes an invalid project from diagnostic findings', async () => {

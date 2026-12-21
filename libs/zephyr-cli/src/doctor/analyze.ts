@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import path from 'node:path';
+import { findCommandIndex } from '../cli';
 import {
   DOCTOR_SCHEMA_VERSION,
   DoctorExitCode,
@@ -991,9 +992,9 @@ function inspectWatchMode(
       scriptNames.push({ path: manifest.relativePath, names: matchedNames });
     }
     for (const [name, command] of manifestScripts) {
-      if (!/\bze-cli\s+watch\b/u.test(command)) continue;
+      if (!callsZeCliWatch(command)) continue;
       findings.push({
-        code: DoctorFindingCode.ZeCliWatchUnsupported,
+        code: DoctorFindingCode.WebWatchUsesTapCommand,
         severity: 'error',
         message: 'A script uses ze-cli watch, which ze-cli does not provide.',
         evidence: [
@@ -1014,6 +1015,21 @@ function inspectWatchMode(
     scriptNames,
     recommendedCommand,
   };
+}
+
+/**
+ * Whether a script runs the retired `ze-cli watch`, also after leading ze-cli options
+ * such as `--verbose` or `--target <target>`. Words split on whitespace; a quote or a
+ * shell separator next to `ze-cli` or `watch` does not hide the call.
+ */
+function callsZeCliWatch(command: string): boolean {
+  if (!command.includes('ze-cli') || !command.includes('watch')) return false;
+  const words = command.split(/\s+/u);
+  return words.some((word, index) => {
+    if (!/(?:^|[/\\"'`(;&|])ze-cli["']?$/u.test(word)) return false;
+    const subcommand = words[findCommandIndex(words, index + 1)];
+    return /^["']?watch(?:["'`);&|]|$)/u.test(subcommand ?? '');
+  });
 }
 
 async function inspectDtsEvidence(

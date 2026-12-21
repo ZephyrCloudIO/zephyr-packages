@@ -38,7 +38,12 @@ export const DoctorFindingCode = {
   ExposeKeyInvalid: 'ZD0410',
   RemotesMustBeObject: 'ZD0411',
   RemoteDependencyAliasMismatch: 'ZD0412',
-  ZeCliWatchUnsupported: 'ZD0501',
+  /** A script calls `ze-cli watch`, which ze-cli no longer provides. */
+  WebWatchUsesTapCommand: 'ZD0501',
+  /** Retired with the tap-app target; no longer reported. Kept for 1.11.0 consumers. */
+  TapWatchTargetMissing: 'ZD0502',
+  /** Retired with the tap-app target; no longer reported. Kept for 1.11.0 consumers. */
+  TapWatchMetadataMissing: 'ZD0503',
   DtsDiagnosticFailure: 'ZD0601',
   // Online checks (`doctor --online`)
   ApiUnreachable: 'ZD0701',

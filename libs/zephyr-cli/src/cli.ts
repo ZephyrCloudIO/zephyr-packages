@@ -19,17 +19,33 @@ export interface CliOptions {
   metadataPath?: string;
 }
 
-const OPTIONS_WITH_VALUE = new Set(['--target', '-t', '--metadata']);
+// `--debounce` is retired and rejected by parseArgs, but its value is still skipped so it
+// is not taken for the command.
+const OPTIONS_WITH_VALUE = new Set(['--target', '-t', '--metadata', '--debounce']);
+
+const DEBOUNCE_REMOVED =
+  '--debounce was removed with ze-cli watch. Use your bundler’s watch mode instead.';
+
+/**
+ * The index of the command (the first argument after the leading ze-cli options), or
+ * `args.length` when there is none. It does not validate the options.
+ */
+export function findCommandIndex(args: string[], start = 0): number {
+  let index = start;
+  while (index < args.length && args[index].startsWith('-')) {
+    const option = args[index++];
+    if (option === '--debounce' && args[index] === 'deploy') break;
+    if (OPTIONS_WITH_VALUE.has(option)) index++;
+  }
+  return Math.min(index, args.length);
+}
 
 /**
  * Whether the arguments ask for `deploy --format json`. It does not validate the
  * arguments, so a parse error can still be reported as the one JSON document.
  */
 export function isJsonDeploy(args: string[]): boolean {
-  let index = 0;
-  while (index < args.length && args[index].startsWith('-')) {
-    index += OPTIONS_WITH_VALUE.has(args[index]) ? 2 : 1;
-  }
+  const index = findCommandIndex(args);
   if (args[index] !== 'deploy') return false;
   // As in parseArgs: options start after the directory, and the last `--format` wins.
   let format: string | undefined;
@@ -98,6 +114,8 @@ export function parseArgs(args: string[]): CliOptions {
       }
       options.metadataPath = value;
       flags.push(arg, value);
+    } else if (arg === '--debounce' || arg.startsWith('--debounce=')) {
+      throw new Error(DEBOUNCE_REMOVED);
     } else if (arg === '--verbose') {
       options.verbose = true;
       flags.push(arg);
@@ -182,6 +200,8 @@ export function parseArgs(args: string[]): CliOptions {
           throw new Error('--metadata requires a JSON sidecar path.');
         }
         options.metadataPath = value;
+      } else if (arg === '--debounce' || arg.startsWith('--debounce=')) {
+        throw new Error(DEBOUNCE_REMOVED);
       } else if (arg === '--verbose') {
         options.verbose = true;
       } else if (arg === '--format') {

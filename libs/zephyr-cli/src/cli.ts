@@ -4,9 +4,21 @@ import {
   type ZephyrBuildTarget,
 } from 'zephyr-edge-contract';
 import { MAX_ONLINE_TIMEOUT_MS } from './doctor/online-limits';
+import {
+  isValidTagId,
+  isValidTagName,
+  parseApplicationUid,
+  type TagDeleteOptions,
+  type TagIdentity,
+} from './commands/tag';
+
+export type TagCliOptions =
+  | ({ action: 'ensure' } & TagIdentity)
+  | ({ action: 'delete' } & TagDeleteOptions);
 
 export interface CliOptions {
-  command: 'run' | 'deploy' | 'doctor';
+  command: 'run' | 'deploy' | 'doctor' | 'tag';
+  tag?: TagCliOptions;
   commandLine?: string; // For 'run' command
   directory?: string; // For 'deploy' and 'doctor' commands
   format?: 'json' | 'text'; // For 'doctor' and 'deploy'
@@ -41,15 +53,16 @@ export function findCommandIndex(args: string[], start = 0): number {
 }
 
 /**
- * Whether the arguments ask for `deploy --format json`. It does not validate the
- * arguments, so a parse error can still be reported as the one JSON document.
+ * Whether the arguments ask for `deploy --format json` or `tag … --format json`. It does
+ * not validate the arguments, so a parse error can still be reported as the one JSON
+ * document.
  */
-export function isJsonDeploy(args: string[]): boolean {
+export function isJsonOutput(args: string[]): boolean {
   const index = findCommandIndex(args);
-  if (args[index] !== 'deploy') return false;
-  // As in parseArgs: options start after the directory, and the last `--format` wins.
+  const command = args[index];
+  if (command !== 'deploy' && command !== 'tag') return false;
   let format: string | undefined;
-  for (let i = index + 2; i < args.length; i++) {
+  for (let i = index + (command === 'deploy' ? 2 : 1); i < args.length; i++) {
     if (args[i] === '--format') format = args[++i];
   }
   return format === 'json';
@@ -64,6 +77,10 @@ export function isJsonDeploy(args: string[]): boolean {
  * - Ze-cli deploy <directory> [options] - deploy command
  * - Ze-cli doctor [directory] [--format json|text] [--online [--timeout ms]] - inspect
  *   without mutation
+ * - Ze-cli tag ensure eph-pr-<number> --app <uid> --branch <branch> --ci true [--format
+ *   json|text]
+ * - Ze-cli tag delete eph-pr-<number> --app <uid> --branch <branch> --ci true --id <id>
+ *   [--format json|text]
  *
  * Examples:
  *
@@ -169,6 +186,10 @@ export function parseArgs(args: string[]): CliOptions {
     if (options.timeoutMs !== undefined && !options.online) {
       throw new Error('--timeout can only be used with --online.');
     }
+  } else if (firstArg === 'tag') {
+    options.command = 'tag';
+    options.format = 'text';
+    options.tag = parseTagArgs(args.slice(commandStartIndex + 1), options);
   } else if (firstArg === 'deploy') {
     options.command = 'deploy';
     const directory = args[commandStartIndex + 1];
@@ -221,6 +242,69 @@ export function parseArgs(args: string[]): CliOptions {
   return options;
 }
 
+const TAG_ENSURE_OPTIONS = new Set(['--app', '--branch', '--ci', '--format']);
+const TAG_DELETE_OPTIONS = new Set([...TAG_ENSURE_OPTIONS, '--id']);
+
+const TAG_USAGE =
+  'Usage: ze-cli tag ensure eph-pr-<number> --app <uid> --branch <branch> --ci true [--format json|text]\n' +
+  '       ze-cli tag delete eph-pr-<number> --app <uid> --branch <branch> --ci true --id <id> [--format json|text]';
+
+function parseTagArgs(args: string[], options: CliOptions): TagCliOptions {
+  const [action, name] = args;
+  if (action !== 'ensure' && action !== 'delete') {
+    throw new Error(`Unknown tag action: ${String(action)}.\n${TAG_USAGE}`);
+  }
+  if (!name || name.startsWith('-') || !isValidTagName(name)) {
+    throw new Error(
+      `tag ${action} requires a tag name eph-pr-<pull request number>, got "${String(name)}".\n${TAG_USAGE}`
+    );
+  }
+
+  const values = new Map<string, string>();
+  for (let i = 2; i < args.length; i++) {
+    const option = args[i];
+    if (!(action === 'ensure' ? TAG_ENSURE_OPTIONS : TAG_DELETE_OPTIONS).has(option)) {
+      throw new Error(`Unknown tag ${action} option: ${option}\n${TAG_USAGE}`);
+    }
+    const value = args[++i];
+    if (value === undefined || value === '') {
+      throw new Error(`${option} requires a value.\n${TAG_USAGE}`);
+    }
+    if (option === '--format') {
+      if (value !== 'json' && value !== 'text') {
+        throw new Error('--format must be either json or text.');
+      }
+      options.format = value;
+    } else if (values.has(option)) {
+      throw new Error(`${option} can only be given once.`);
+    } else {
+      values.set(option, value);
+    }
+  }
+
+  const applicationUid = values.get('--app');
+  const branch = values.get('--branch');
+  const ci = values.get('--ci');
+  if (applicationUid === undefined || branch === undefined || ci === undefined) {
+    throw new Error(
+      `tag ${action} requires --app, --branch and --ci true.\n${TAG_USAGE}`
+    );
+  }
+  parseApplicationUid(applicationUid);
+  if (ci !== 'true') {
+    throw new Error(`--ci must be true: only CI tags are supported, got "${ci}".`);
+  }
+  if (action === 'ensure') return { action, name, applicationUid, branch };
+
+  const id = values.get('--id');
+  if (id === undefined || !isValidTagId(id)) {
+    throw new Error(
+      `tag delete requires --id with the tag id (a UUID) that tag ensure printed, got "${String(id)}".`
+    );
+  }
+  return { action, name, applicationUid, branch, id };
+}
+
 function formatBuildTargets(): string {
   const targets = [...ZEPHYR_BUILD_TARGETS];
   const last = targets.pop();
@@ -232,6 +316,8 @@ function printHelp(): void {
 Usage: ze-cli [options] <command> [args...]
        ze-cli deploy <directory> [options]
        ze-cli doctor [directory] [--format json|text] [--online [--timeout ms]]
+       ze-cli tag ensure eph-pr-<number> --app <uid> --branch <branch> --ci true [--format json|text]
+       ze-cli tag delete eph-pr-<number> --app <uid> --branch <branch> --ci true --id <id> [--format json|text]
 
 Run a build command and automatically upload assets to Zephyr, or deploy
 pre-built assets from a directory.
@@ -240,18 +326,27 @@ Commands:
   <command> [args...]      Run a build command and upload (default)
   deploy <directory>       Upload pre-built assets from a directory
   doctor [directory]       Inspect project readiness without installing or building
+  tag ensure eph-pr-<n>    Find or create the pull request preview tag that follows the
+                           CI builds of --branch; Zephyr refuses a tag with other rules
+  tag delete eph-pr-<n>    Delete that tag, only while it still has --id and those rules
+                           Tag commands authenticate with ZE_CI_TOKEN only, need a Zephyr
+                           API with CI preview tags, and are not in ze-cli 1.11.1
 
 Options:
   --ssr                    Mark this snapshot as server-side rendered
   --target, -t <target>    Build target: ${formatBuildTargets()} (default: web)
   --metadata <path>        JSON sidecar for Module Federation publication metadata
   --verbose                Enable verbose output
-  --format <json|text>     Doctor report format, or deploy result format; json prints
-                           one JSON document on stdout and logs on stderr, also when
-                           deploy fails (default: text)
+  --format <json|text>     Doctor report format, or deploy and tag result format; json
+                           prints one JSON document on stdout and logs on stderr, also
+                           when deploy or tag fails (default: text)
   --online                 Doctor only: also check that Zephyr can be reached and that
                            the token and application work (read-only network requests)
   --timeout <milliseconds> Doctor --online only: limit for each check (default: 5000)
+  --app <uid>              Tag only: application UID, <app>.<repo>.<org>
+  --branch <branch>        Tag only: the exact source branch the tag follows
+  --ci true                Tag only: the tag follows CI builds only (the only supported value)
+  --id <id>                Tag delete only: the tag id that tag ensure printed
   --help, -h               Show this help message
 
 Examples:
@@ -274,6 +369,10 @@ Examples:
   ze-cli doctor .
   ze-cli doctor ./apps/host --format json
   ze-cli doctor . --online
+
+  # Manage a CI preview tag (JSON on stdout, logs on stderr)
+  ze-cli tag ensure eph-pr-42 --app host.example-repo.example-org --branch feat/example --ci true --format json
+  ze-cli tag delete eph-pr-42 --app host.example-repo.example-org --branch feat/example --ci true --id <id> --format json
 
   # Build without deploying (no Zephyr request, no token, no git information)
   ZE_DISABLED=true ze-cli pnpm build

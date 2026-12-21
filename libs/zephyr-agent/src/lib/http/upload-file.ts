@@ -1,4 +1,8 @@
-import { type UploadableAsset } from 'zephyr-edge-contract';
+import {
+  ZE_UPLOAD_OUTCOMES_HEADER,
+  type FileUploadSkip,
+  type UploadableAsset,
+} from 'zephyr-edge-contract';
 import { ZeErrors, ZephyrError } from '../errors';
 import type { ZeApplicationConfig } from '../node-persist/upload-provider-options';
 import { getHttpErrorStatus } from './http-failure';
@@ -11,13 +15,12 @@ export interface UploadFileProps {
   asset: UploadableAsset;
 }
 
-export interface OversizedFile {
-  outcome: 'skipped_too_large';
-  size_bytes?: number;
-  limit_bytes?: number;
-  stored_size_bytes?: number;
+export type OversizedFile = Omit<
+  Extract<FileUploadSkip, { outcome: 'skipped_too_large' }>,
+  'message'
+> & {
   http_status?: 413;
-}
+};
 
 export type FileUploadResult = OversizedFile | 'skipped_existing' | undefined;
 
@@ -42,11 +45,9 @@ export function oversizedFile(result: FileUploadResponse): OversizedFile | undef
 }
 
 export function isExistingFile(result: FileUploadResponse): boolean {
-  return (
-    result.outcome === 'skipped_existing' ||
-    result.message === 'Skipping upload for existing files.' ||
-    result.message === 'Already stored'
-  );
+  // Older workers have no discriminant. Never let their text override a newer outcome.
+  if (result.outcome !== undefined) return result.outcome === 'skipped_existing';
+  return result.message === 'Skipping upload for existing files.';
 }
 
 /** Only for requests carrying file bytes. A proxy or an older edge may omit the limit. */
@@ -65,6 +66,7 @@ export async function uploadFile(
   const options: RequestInit = {
     method: 'POST',
     headers: {
+      [ZE_UPLOAD_OUTCOMES_HEADER]: '1',
       'x-file-size': asset.size.toString(),
       'x-file-path': asset.path,
       can_write_jwt: jwt,

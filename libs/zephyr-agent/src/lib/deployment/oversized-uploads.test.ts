@@ -45,7 +45,9 @@ function deployment(platform: string, files: ZeBuildAsset[], environment?: strin
     },
   };
   mocks.config.mockResolvedValue(config);
+  const skippedFiles: unknown[] = [];
   const engine = {
+    skipped_files: skippedFiles,
     application_uid: 'app',
     env: { isCI: true },
     application_configuration: Promise.resolve(config),
@@ -59,6 +61,7 @@ function deployment(platform: string, files: ZeBuildAsset[], environment?: strin
   const strategy = platform === 'aws' ? awsUploadStrategy : commonUploadStrategy;
   return {
     logger,
+    skippedFiles,
     deploy: () =>
       strategy(engine, {
         snapshot,
@@ -79,7 +82,11 @@ describe('oversized uploads across deployment targets', () => {
   it.each(['aws', 'cloudflare'])(
     'warns once per distinct edge for a %s primary and continues publication',
     async (platform) => {
-      const { logger, deploy } = deployment(platform, [bundle, css], 'fastly');
+      const { logger, deploy, skippedFiles } = deployment(
+        platform,
+        [bundle, css],
+        'fastly'
+      );
       mocks.fetch.mockImplementation(async (url: URL) => {
         if (url.pathname === '/__get_application_hash_list__')
           return reply(200, { hashes: [css.hash] });
@@ -105,6 +112,22 @@ describe('oversized uploads across deployment targets', () => {
         .map(([event]) => event)
         .filter((e) => e.level === 'warn');
       expect(warnings).toHaveLength(2);
+      expect(skippedFiles).toMatchObject([
+        {
+          path: bundle.path,
+          target: 'environment',
+          environment: 'alpha',
+          provider: 'fastly',
+          httpStatus: 413,
+        },
+        {
+          path: bundle.path,
+          target: 'primary',
+          provider: platform,
+          sizeBytes: bundle.size,
+          limitBytes: 5,
+        },
+      ]);
       expect(warnings.map((w) => w.data)).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -116,7 +139,7 @@ describe('oversized uploads across deployment targets', () => {
           }),
           expect.objectContaining({
             provider: platform,
-            environment: 'primary',
+            target: 'primary',
             file_name: bundle.path,
             limit_bytes: 5,
           }),
@@ -140,6 +163,39 @@ describe('oversized uploads across deployment targets', () => {
     }
   );
 
+  it('lets EdgeKV decide whether files above the bucket threshold fit without a bucket', async () => {
+    const html = zeBuildAssets({
+      filepath: 'index.html',
+      content: Buffer.alloc(999_999),
+    });
+    const image = zeBuildAssets({
+      filepath: 'image.png',
+      content: Buffer.alloc(500_001),
+    });
+    const { deploy, skippedFiles } = deployment('akamai', [html, image]);
+    mocks.fetch.mockImplementation(async (url: URL, init: RequestInit) => {
+      const type = url.searchParams.get('type');
+      const headers = new Headers(init.headers);
+      if (type === 'snapshot') {
+        expect(headers.has('x-ze-upload-outcomes')).toBe(false);
+        return reply(200, { urls: { version } });
+      }
+      expect(headers.get('x-ze-upload-outcomes')).toBe('1');
+      if (type === 'uploadUrl') {
+        expect(url.searchParams.get('filename')).toBe(image.path);
+        return new Response('No bucket', { status: 501 });
+      }
+      expect(type).toBe('file');
+      return reply(200, {});
+    });
+    await expect(deploy()).resolves.toBe(version);
+    expect(skippedFiles).toEqual([]);
+    expect(mocks.cache).toHaveBeenCalledWith('app', [html.hash, image.hash]);
+    expect(
+      mocks.fetch.mock.calls.filter(([url]) => url.searchParams.get('type') === 'file')
+    ).toHaveLength(2);
+  });
+
   it('counts only successful bucket PUTs and regular uploads on the primary', async () => {
     const image = zeBuildAssets({
       filepath: 'image.png',
@@ -149,7 +205,7 @@ describe('oversized uploads across deployment targets', () => {
       filepath: 'movie.mp4',
       content: Buffer.alloc(500_002),
     });
-    const { logger, deploy } = deployment('akamai', [image, video, css]);
+    const { logger, deploy, skippedFiles } = deployment('akamai', [image, video, css]);
     mocks.fetch.mockImplementation(async (url: URL) => {
       if (url.searchParams.get('type') === 'uploadUrl') {
         return reply(200, {
@@ -162,6 +218,15 @@ describe('oversized uploads across deployment targets', () => {
     });
     await expect(deploy()).resolves.toBe(version);
     expect(mocks.cache).toHaveBeenCalledWith('app', [css.hash]);
+    expect(skippedFiles).toMatchObject([
+      {
+        path: video.path,
+        target: 'primary',
+        provider: 'akamai',
+        storedSizeBytes: video.size,
+        httpStatus: 413,
+      },
+    ]);
     expect(logger).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'snapshot:assets:upload:done',
@@ -215,6 +280,37 @@ describe('oversized uploads across deployment targets', () => {
       })
     );
   });
+
+  it.each([200, 501])(
+    'keeps the 20 MiB policy with a legacy AWS signer returning %i',
+    async (status) => {
+      const limit = 20 * 1024 * 1024;
+      const exact = { ...css, size: limit };
+      const over = { ...bundle, size: limit + 1 };
+      const { deploy, skippedFiles } = deployment('aws', [exact, over]);
+      mocks.fetch.mockImplementation(async (url: URL) => {
+        if (url.searchParams.get('type') === 'uploadUrl') {
+          return status === 501
+            ? new Response('Not Implemented', { status })
+            : reply(200, {
+                url: 'https://bucket.example/' + url.searchParams.get('filename'),
+                contentType: 'text/javascript',
+              });
+        }
+        return reply(200, { urls: { version } });
+      });
+      await expect(deploy()).resolves.toBe(version);
+      const writes = mocks.fetch.mock.calls.filter(
+        ([url, opts]) => opts.method === 'PUT' || url.searchParams.get('type') === 'file'
+      );
+      expect(writes).toHaveLength(1);
+      expect(writes[0][1].body).toEqual(css.buffer);
+      expect(skippedFiles).toMatchObject([
+        { path: bundle.path, sizeBytes: limit + 1, limitBytes: limit },
+      ]);
+      expect(mocks.cache).toHaveBeenCalledWith('app', [css.hash]);
+    }
+  );
 
   it('falls back per file for a legacy AWS signer, keeping direct file 413s nonfatal', async () => {
     const { logger, deploy } = deployment('aws', [bundle, css]);

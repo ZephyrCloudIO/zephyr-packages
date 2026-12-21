@@ -1,5 +1,6 @@
 import type { ZeBuildAsset, ZeBuildAssetsMap } from 'zephyr-edge-contract';
 import type { JsonValue, LogEvent } from '../logging/ze-log-event';
+import { canRouteToObjectStorage } from '../http/akamai-storage';
 import type { OversizedFile } from '../http/upload-file';
 
 const LARGEST_ASSETS_LIMIT = 5;
@@ -15,6 +16,18 @@ function formatSize(bytes: number, decimal: boolean): string {
     : `${(bytes / (1024 * 1024)).toFixed(1)} MiB (${bytes} bytes)`;
 }
 
+export interface SkippedFile {
+  path: string;
+  provider: string;
+  target: 'primary' | 'environment';
+  environment?: string;
+  sizeBytes: number;
+  limitBytes?: number;
+  storedSizeBytes?: number;
+  httpStatus?: 413;
+  outcome: 'skipped_too_large';
+}
+
 /** One local warning and one correlated remote event per declined file and target. */
 export function warnOversizedFile(
   logger: LogEvent,
@@ -22,10 +35,12 @@ export function warnOversizedFile(
   skip: OversizedFile & { storage?: 'object_storage' },
   provider: string,
   environment?: string
-) {
+): SkippedFile {
   const { limit_bytes, stored_size_bytes, http_status } = skip;
   const size_bytes = skip.size_bytes ?? asset.size;
-  const target = environment ? `environment "${environment}"` : 'the primary edge';
+  const target = environment === undefined ? 'primary' : 'environment';
+  const destination =
+    target === 'primary' ? 'the primary edge' : `environment "${environment}"`;
   const akamai = provider === 'akamai';
   const backend = skip.storage ?? (akamai ? 'edgekv' : undefined);
   const label = akamai
@@ -45,13 +60,13 @@ export function warnOversizedFile(
   const bucketHint =
     environment === undefined &&
     backend === 'edgekv' &&
-    !/\.(?:html?|gz)$|zephyr-manifest\.json$/i.test(asset.path)
+    canRouteToObjectStorage(asset.path)
       ? ' For eligible files, configure Object Storage on the Akamai integration.'
       : '';
   logger({
     level: 'warn',
     action: 'snapshot:assets:upload:skipped',
-    message: `Skipped "${asset.path}" on ${target} (${label}). File size ${size(size_bytes)}${stored}. The upload exceeds the target limit${limit}. ${hint}${bucketHint}`,
+    message: `Skipped "${asset.path}" on ${destination} (${label}). File size ${size(size_bytes)}${stored}. The upload exceeds the target limit${limit}. ${hint}${bucketHint}`,
     data: {
       outcome: skip.outcome,
       file_name: asset.path,
@@ -59,13 +74,24 @@ export function warnOversizedFile(
       size_bytes,
       provider,
       ...(backend && { storage: backend }),
-      target: environment === undefined ? 'primary' : 'environment',
-      environment: environment ?? 'primary',
+      target,
+      ...(environment === undefined ? {} : { environment }),
       ...(limit_bytes === undefined ? {} : { limit_bytes }),
       ...(stored_size_bytes === undefined ? {} : { stored_size_bytes }),
       ...(http_status === undefined ? {} : { http_status }),
     },
   });
+  return {
+    path: asset.path,
+    provider,
+    target,
+    environment,
+    outcome: skip.outcome,
+    sizeBytes: size_bytes,
+    limitBytes: limit_bytes,
+    storedSizeBytes: stored_size_bytes,
+    httpStatus: http_status,
+  };
 }
 
 export type UploadedAsset = { path: string; bytes: number };

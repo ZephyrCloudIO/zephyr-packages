@@ -117,6 +117,7 @@ describe('uploadStoredAssets', () => {
 
     expect(presigned()[0]?.searchParams.get('hash')).toBe(store?.object);
     expect(requests()[0]?.[1].headers).toMatchObject({
+      'x-ze-upload-outcomes': '1',
       'x-file-size': String(big.size),
       'x-stored-size': String(store?.size),
     });

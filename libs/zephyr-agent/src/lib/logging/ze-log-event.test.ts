@@ -25,6 +25,7 @@ rs.mock('./debug', () => ({
 import { ZeErrors, ZephyrError } from '../errors';
 import { warnOversizedFile } from '../edge-actions/upload-log-data';
 import { logger } from './ze-log-event';
+import { ZE_LOG_FIELD_ATTRIBUTES } from './telemetry-contract';
 
 describe('remote Zephyr logging', () => {
   beforeEach(() => {
@@ -173,6 +174,12 @@ describe('remote Zephyr logging', () => {
         },
       });
       expect(event.data).not.toHaveProperty('limit_bytes');
+      expect(event.data).not.toHaveProperty('environment');
+      expect(ZE_LOG_FIELD_ATTRIBUTES).toMatchObject({
+        'data.environment': 'zephyr.upload.environment',
+        'data.provider': 'zephyr.upload.provider',
+        'data.target': 'zephyr.upload.target',
+      });
     } finally {
       warn.mockRestore();
     }

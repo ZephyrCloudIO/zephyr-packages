@@ -17,7 +17,16 @@ import { uploadFile } from '../http/upload-file';
 import { additionalUploadTargets } from '../http/upload-targets';
 import { ze_log } from '../logging';
 import { white, whiteBright } from '../logging/picocolor';
-import type { ZeApplicationConfig } from '../node-persist/upload-provider-options';
+import {
+  UploadProviderType,
+  type ZeApplicationConfig,
+} from '../node-persist/upload-provider-options';
+
+async function prepareFileUpload(config: ZeApplicationConfig) {
+  if (config.PLATFORM !== UploadProviderType.AWS) return uploadFile;
+  await createBucket(config);
+  return uploadAwsFile;
+}
 
 const MAX_MATCH_SIZE = 6;
 const MAX_ENVIRONMENT_CONCURRENCY = 3;
@@ -40,6 +49,8 @@ export async function zeUploadAssets(
   }: UploadAssetsOptions
 ): Promise<Set<string>> {
   const skippedHashes = new Set(bucketSkips);
+  // Keep late completions from a failed batch on the original build's list.
+  const skippedFiles = (zephyr_engine.skipped_files ??= []);
   const logger = await zephyr_engine.logger;
   const appConfig = await zephyr_engine.application_configuration;
 
@@ -47,7 +58,7 @@ export async function zeUploadAssets(
   await forEachLimit(
     additionalUploadTargets(appConfig).map(([environment, target]) => async () => {
       const config = { ...appConfig, EDGE_URL: target.edgeUrl, PLATFORM: target.type };
-      if (config.PLATFORM === 'aws') await createBucket(config);
+      const send = await prepareFileUpload(config);
       const { hashes } = await getApplicationHashList({
         application_uid: zephyr_engine.application_uid,
         edge_url: target.edgeUrl,
@@ -57,12 +68,12 @@ export async function zeUploadAssets(
         assetsMap,
         hash_set: { hash_set: new Set(hashes) },
       });
-      await uploadToTarget(missing, config, environment);
+      await uploadToTarget(missing, config, send, environment);
     }),
     MAX_ENVIRONMENT_CONCURRENCY
   );
 
-  if (appConfig.PLATFORM === 'aws') await createBucket(appConfig);
+  const send = await prepareFileUpload(appConfig);
   if (!missingAssets.length && !skippedHashes.size && !bucketUploads.length) {
     logger({
       level: 'info',
@@ -75,7 +86,7 @@ export async function zeUploadAssets(
 
   const uploaded = [
     ...bucketUploads,
-    ...(await uploadToTarget(missingAssets, appConfig)),
+    ...(await uploadToTarget(missingAssets, appConfig, send)),
   ];
   const durationMs = Date.now() - startedAt;
   const bytes = uploaded.reduce((sum, asset) => sum + asset.bytes, 0);
@@ -101,9 +112,9 @@ export async function zeUploadAssets(
   async function uploadToTarget(
     assets: ZeBuildAsset[],
     config: ZeApplicationConfig,
+    send: typeof uploadFile,
     environment?: string
   ): Promise<UploadedAsset[]> {
-    const send = config.PLATFORM === 'aws' ? uploadAwsFile : uploadFile;
     const results = await forEachLimit(
       assets.map(({ hash }) => async () => {
         const started = Date.now();
@@ -112,7 +123,14 @@ export async function zeUploadAssets(
         if (result === 'skipped_existing') return;
         if (result) {
           if (environment === undefined) skippedHashes.add(hash);
-          warnOversizedFile(logger, asset, result, config.PLATFORM, environment);
+          const skipped = warnOversizedFile(
+            logger,
+            asset,
+            result,
+            config.PLATFORM,
+            environment
+          );
+          skippedFiles.push(skipped);
           return;
         }
 

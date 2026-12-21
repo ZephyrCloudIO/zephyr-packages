@@ -11,7 +11,7 @@ import {
 import type { ZephyrBuildTarget } from 'zephyr-edge-contract';
 import { extractAssetsFromDirectory } from '../lib/extract-assets';
 import { loadPublicationMetadata } from '../lib/publication-metadata';
-import { uploadAssets } from '../lib/upload';
+import { uploadAssets, type UploadResult } from '../lib/upload';
 
 export interface DeployOptions {
   directory: string;
@@ -24,12 +24,8 @@ export interface DeployOptions {
 }
 
 /** What `deploy --format json` prints. */
-export interface DeployResult {
+export interface DeployResult extends UploadResult {
   applicationUid: string;
-  /** The immutable URL of this version, or `null` when Zephyr returned none. */
-  versionUrl: string | null;
-  /** Tag and environment URLs this version now serves. */
-  targetUrls: string[];
 }
 
 /** What `deploy --format json` prints when `ZE_DISABLED=true` skipped the deployment. */

@@ -13,6 +13,9 @@ export const ZE_USER_AGENT_PRODUCT = 'zephyr-agent';
 export const ZeLogFields = {
   BUILD_ID: 'build_id',
   FILE_NAME: 'file_name',
+  ENVIRONMENT: 'environment',
+  PROVIDER: 'provider',
+  TARGET: 'target',
   SIZE_BYTES: 'size_bytes',
   LIMIT_BYTES: 'limit_bytes',
   STORED_SIZE_BYTES: 'stored_size_bytes',
@@ -45,6 +48,9 @@ export const ZephyrAttributes = {
   ASSET_LIMIT_BYTES: 'zephyr.asset.limit_bytes',
   ASSET_STORED_SIZE_BYTES: 'zephyr.asset.stored_size_bytes',
   UPLOAD_OUTCOME: 'zephyr.upload.outcome',
+  UPLOAD_ENVIRONMENT: 'zephyr.upload.environment',
+  UPLOAD_PROVIDER: 'zephyr.upload.provider',
+  UPLOAD_TARGET: 'zephyr.upload.target',
 } as const;
 
 export type ZephyrAttributeName =
@@ -66,4 +72,7 @@ export const ZE_LOG_FIELD_ATTRIBUTES = {
   'data.limit_bytes': ZephyrAttributes.ASSET_LIMIT_BYTES,
   'data.stored_size_bytes': ZephyrAttributes.ASSET_STORED_SIZE_BYTES,
   'data.outcome': ZephyrAttributes.UPLOAD_OUTCOME,
+  'data.environment': ZephyrAttributes.UPLOAD_ENVIRONMENT,
+  'data.provider': ZephyrAttributes.UPLOAD_PROVIDER,
+  'data.target': ZephyrAttributes.UPLOAD_TARGET,
 } as const satisfies Record<string, ZephyrAttributeName>;

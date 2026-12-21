@@ -51,6 +51,7 @@ describe('uploadFile', () => {
       {
         method: 'POST',
         headers: {
+          'x-ze-upload-outcomes': '1',
           'x-file-size': '1024',
           'x-file-path': 'assets/image.png',
           can_write_jwt: 'test-jwt-token',
@@ -73,6 +74,12 @@ describe('uploadFile', () => {
       null,
       { message: 'Skipping upload for existing files.' },
     ]);
+    mockMakeRequest.mockResolvedValueOnce([true, null, { outcome: 'skipped_existing' }]);
+    mockMakeRequest.mockResolvedValueOnce([
+      true,
+      null,
+      { outcome: 'stored', message: 'Skipping upload for existing files.' },
+    ]);
     const file = {
       hash: 'abc123',
       asset: { path: 'main.bundle', size: skip.size_bytes, buffer: Buffer.alloc(1) },
@@ -80,6 +87,8 @@ describe('uploadFile', () => {
     const config = { EDGE_URL: 'https://edge.example', jwt: 'jwt' } as never;
     await expect(uploadFile(file, config)).resolves.toEqual(skip);
     await expect(uploadFile(file, config)).resolves.toBe('skipped_existing');
+    await expect(uploadFile(file, config)).resolves.toBe('skipped_existing');
+    await expect(uploadFile(file, config)).resolves.toBeUndefined();
   });
 
   it('should throw error if upload fails', async () => {

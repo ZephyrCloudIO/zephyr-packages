@@ -2,6 +2,10 @@
 
 // edge api
 export {
+  ZE_UPLOAD_OUTCOMES_HEADER,
+  type FileUploadSkip,
+} from './lib/edge-api/upload-outcome';
+export {
   assertZephyrBuildTarget,
   assertZephyrBundlerBuildTarget,
   isZephyrBuildTarget,

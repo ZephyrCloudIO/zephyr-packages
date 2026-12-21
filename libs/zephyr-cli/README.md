@@ -92,9 +92,10 @@ ze-cli deploy ./dist --format json
 #### Oversized asset warnings
 
 When an edge declines a file because it is too large, the CLI warns once for
-that file on each affected edge and continues deploying. **A successful deploy
-can still leave a runtime file unavailable.** Check the named target, reduce
-or split the file, redeploy and verify that the app loads. For a skipped source
+that file on each affected edge and continues deploying. **An environment
+can move to a version with a missing runtime file**, even in CI with
+`ZE_FAIL_BUILD=true` or `ZE_CI_TOKEN`. Check the named target, reduce or
+split the file, redeploy and verify that the app loads. For a skipped source
 map, keep a local copy for debugging.
 
 The warning shows the provider, file size and any limit or encoded size the
@@ -102,25 +103,34 @@ edge reports. An HTTP 413 on a file upload or signed PUT can omit the limit.
 A 413 on a signing request, required snapshot or publication request remains
 an error.
 
-If Akamai is the primary edge, you can configure Object Storage for eligible
-large files. HTML and Zephyr manifests must still fit in EdgeKV. A separate
-Akamai environment edge receives files directly in EdgeKV, so reduce or split
-oversized files for that target.
+On Akamai, EdgeKV accepts up to 999,999 encoded bytes per value. Above
+500,000 encoded bytes, the CLI routes eligible files to the primary edge's
+configured Object Storage bucket. Without a bucket, the full EdgeKV capacity
+remains available. HTML, Zephyr manifests and separate Akamai environment
+uploads stay in EdgeKV.
 
 The upload summary counts successful writes to the primary edge, including
 Object Storage PUTs. A skipped file stays eligible on other edges and its hash
 isn't added to the affected edge's cache. To investigate a build, look for
 `snapshot:assets:upload:skipped` events with its `zeBuildId` and the
 `skipped_too_large` outcome. Older edges that acknowledge a write before
-storage rejects it cannot signal the skip to the CLI.
+storage rejects it cannot signal the skip to the CLI. CLI versions through
+1.11.0 lack these warnings and the `skippedFiles` field.
 
 #### JSON output
 
 With `--format json`, a successful deploy prints
-`{"applicationUid":"…","versionUrl":"https://…","targetUrls":["https://…"]}`.
+`{"applicationUid":"…","versionUrl":"https://…","targetUrls":["https://…"],"skippedFiles":[]}`.
 `versionUrl` is the immutable URL of this version and is `null` if Zephyr returned
 none; `targetUrls` lists the tag and environment URLs that now serve it. Tools that
 deploy on a user's behalf should read this line instead of parsing logs.
+
+`skippedFiles` lists each size refusal with its `path`, `provider`, `target`
+(`primary` or `environment`), `outcome` and `sizeBytes`. Named targets also
+include `environment`. Check `limitBytes`, `storedSizeBytes` and `httpStatus`
+when available. To flag missing runtime assets in CI after deployment, run
+`jq -e 'all(.skippedFiles[]; .path | endswith(".map"))'` on
+the success document.
 
 When the deploy fails, `--format json` still prints exactly one JSON document on stdout,
 the logs stay on stderr, and the exit code is 1:

@@ -1,5 +1,5 @@
 import type { ZeBuildAssetsMap } from 'zephyr-edge-contract';
-import type { ZephyrEngine } from 'zephyr-agent';
+import type { SkippedFile, ZephyrEngine } from 'zephyr-agent';
 import { logFn, ZephyrError } from 'zephyr-agent';
 import { getBuildStats } from './build-stats';
 import type { CliPublicationMetadata } from './publication-metadata';
@@ -17,6 +17,8 @@ export interface UploadResult {
   versionUrl: string | null;
   /** Tag and environment URLs this version now serves. */
   targetUrls: string[];
+  /** One entry per file and edge that refused its size. */
+  skippedFiles: SkippedFile[];
 }
 
 /**
@@ -59,6 +61,7 @@ export async function uploadAssets(options: UploadOptions): Promise<UploadResult
     const result: UploadResult = {
       versionUrl: zephyr_engine.version_url ?? null,
       targetUrls: [...(zephyr_engine.target_urls ?? [])],
+      skippedFiles: [...(zephyr_engine.skipped_files ?? [])],
     };
     await zephyr_engine.build_finished();
     return result;

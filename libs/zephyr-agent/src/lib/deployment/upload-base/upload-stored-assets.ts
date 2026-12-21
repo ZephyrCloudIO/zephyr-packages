@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import {
   forEachLimit,
+  ZE_UPLOAD_OUTCOMES_HEADER,
   type Snapshot,
   type SnapshotAsset,
   type SnapshotAssetStore,
@@ -13,6 +14,7 @@ import {
 import type { ZephyrEngine } from '../../../zephyr-engine';
 import { ZeErrors, ZephyrError } from '../../errors';
 import { getHttpErrorStatus, isNotImplementedError } from '../../http/http-failure';
+import { canRouteToObjectStorage } from '../../http/akamai-storage';
 import { makeRequest } from '../../http/http-request';
 import {
   fileSizeRefusal,
@@ -28,8 +30,8 @@ import { ze_log } from '../../logging';
 import type { ZeApplicationConfig } from '../../node-persist/upload-provider-options';
 
 /**
- * Akamai EdgeKV budget per encoded value. Each high byte in the worker's latin1
- * representation takes two UTF-8 bytes.
+ * Route eligible files above this encoded size to a configured bucket. EdgeKV accepts up
+ * to 999,999 encoded bytes when the file stays on the direct path.
  */
 export const STORE_THRESHOLD_BYTES = 500_000;
 const UPLOAD_CONCURRENCY = 3;
@@ -116,20 +118,9 @@ export interface StoredAssetsResult {
   storedHashes: ReadonlySet<string>;
 }
 
-/**
- * HTML and the manifest must stay readable by the worker; `.gz` files are already
- * compressed.
- */
 function isStorable(asset: SnapshotAsset, buffer: Buffer): boolean {
-  const path = asset.path.toLowerCase();
-  if (
-    path.endsWith('.html') ||
-    path.endsWith('.htm') ||
-    path.endsWith('zephyr-manifest.json') ||
-    path.endsWith('.gz')
-  ) {
-    return false;
-  }
+  if (!canRouteToObjectStorage(asset.path)) return false;
+  // Each high byte in the worker's latin1 representation takes two UTF-8 bytes.
   if (buffer.length > STORE_THRESHOLD_BYTES) return true;
   if (buffer.length * 2 <= STORE_THRESHOLD_BYTES) return false;
   let encodedSize = buffer.length;
@@ -167,6 +158,7 @@ async function requestUploadUrl(
     {
       method: 'POST',
       headers: {
+        [ZE_UPLOAD_OUTCOMES_HEADER]: '1',
         'x-file-path': asset.path,
         'x-file-size': String(asset.size),
         'x-stored-size': String(store.size),
@@ -317,11 +309,12 @@ export async function uploadStoredAssets(
   );
 
   const skippedHashes = new Set<string>();
+  const skippedFiles = (zephyr_engine.skipped_files ??= []);
   const store: StoreObject = async (object, url) => {
     const skipped = 'outcome' in url ? url : await putObject(object, url);
     if (!skipped) return object;
     // Report immediately, even if a different PUT later fails the batch.
-    warnOversizedFile(
+    const report = warnOversizedFile(
       await zephyr_engine.logger,
       object.asset,
       {
@@ -331,6 +324,7 @@ export async function uploadStoredAssets(
       },
       appConfig.PLATFORM
     );
+    skippedFiles.push(report);
     skippedHashes.add(object.asset.hash);
     return undefined;
   };

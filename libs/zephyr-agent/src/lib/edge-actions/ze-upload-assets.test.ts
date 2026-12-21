@@ -80,7 +80,7 @@ describe('zeUploadAssets environment fanout', () => {
         data: expect.objectContaining({
           file_name: 'vendor.chunk.bundle',
           provider: 'cloudflare',
-          environment: 'primary',
+          target: 'primary',
           size_bytes: 78000000,
           limit_bytes: 26214400,
           outcome: 'skipped_too_large',

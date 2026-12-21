@@ -98,7 +98,7 @@ describe('awsUploadStrategy', () => {
           null,
           { url: 'https://bucket.example', contentType: 'application/octet-stream' },
         ];
-      return [true, null, { message: 'Already stored' }];
+      return [true, null, { outcome: 'skipped_existing' }];
     });
     await awsUploadStrategy(
       {

@@ -1,3 +1,4 @@
+import { ZE_UPLOAD_OUTCOMES_HEADER } from 'zephyr-edge-contract';
 import { ZeErrors, ZephyrError } from '../errors';
 import type { ZeApplicationConfig } from '../node-persist/upload-provider-options';
 import { isNotImplementedError } from './http-failure';
@@ -9,8 +10,12 @@ import {
   oversizedFile,
   type FileUploadResponse,
   type FileUploadResult,
+  type OversizedFile,
   type UploadFileProps,
 } from './upload-file';
+
+// Keep the existing file policy during rollout to workers that still sign oversized PUTs.
+const AWS_MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 export async function createBucket({ EDGE_URL, jwt }: ZeApplicationConfig) {
   const url = new URL('/upload', EDGE_URL);
@@ -38,6 +43,7 @@ export async function uploadAwsFile(
     {
       method: 'POST',
       headers: {
+        [ZE_UPLOAD_OUTCOMES_HEADER]: '1',
         'x-file-size': String(asset.size),
         'x-file-path': asset.path,
         can_write_jwt: config.jwt,
@@ -46,9 +52,17 @@ export async function uploadAwsFile(
     }
   );
 
+  const legacyRefusal: OversizedFile | undefined =
+    asset.size > AWS_MAX_FILE_BYTES
+      ? {
+          outcome: 'skipped_too_large',
+          size_bytes: asset.size,
+          limit_bytes: AWS_MAX_FILE_BYTES,
+        }
+      : undefined;
   if (!ok) {
     // Older AWS workers only implement direct uploads. Retry just this file.
-    if (isNotImplementedError(cause)) return uploadFile(file, config);
+    if (isNotImplementedError(cause)) return legacyRefusal ?? uploadFile(file, config);
     throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, { type: 'uploadUrl', cause });
   }
   const skipped = oversizedFile(result);
@@ -66,6 +80,8 @@ export async function uploadAwsFile(
       cause: new Error('Unexpected upload URL response'),
     });
   }
+
+  if (legacyRefusal) return legacyRefusal;
 
   const [stored, error] = await makeRequest(
     result.url,

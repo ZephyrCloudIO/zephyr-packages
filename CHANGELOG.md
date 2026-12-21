@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.11.1 (2026-12-21)
+
+## What's Changed
+* chore(deps): update dependency @rspack/plugin-react-refresh to v2.0.4 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/841
+* chore(deps): update dependency @rslib/core to v1.1.2 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/840
+* chore(deps): update dependency vite to v8.3.7 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/845
+* refactor: retire tap-app publishing and the TAP runtime by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/834
+* fix(zephyr-native-cache): share cache entries between Metro 0.88 and earlier split bundle URLs by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/846
+* chore(deps): update dependency @tanstack/react-devtools to v0.10.17 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/848
+* chore(deps): update dependency @rslib/core to v1.1.3 by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/847
+* fix(agent): warn when an edge skips an oversized asset by @Nsttt in https://github.com/ZephyrCloudIO/zephyr-packages/pull/844
+* fix(zephyr-cli): preserve doctor codes and reject retired watch options by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/849
+* fix(zephyr-native-cache): share verified downloads between loads and update checks by @ryok90 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/850
+
+
+**Full Changelog**: https://github.com/ZephyrCloudIO/zephyr-packages/compare/v1.11.0...v1.11.1
+
 ## 1.11.0 (2026-12-11)
 
 ## What's Changed

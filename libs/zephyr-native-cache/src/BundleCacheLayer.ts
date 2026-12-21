@@ -40,10 +40,13 @@ export class BundleCacheLayer {
   // Manifest sources for polling: manifestUrl → ManifestSource
   private manifestSources = new Map<string, ManifestSource>();
 
-  // Inflight dedup: prevents concurrent downloads of the same bundle URL
+  // Foreground callers share evaluation as well as the download.
   private inflightLoads = new Map<
     string,
-    Promise<{ status: 'cache-hit' | 'downloaded' | 'skipped' }>
+    {
+      hash: string | undefined;
+      result: Promise<{ status: 'cache-hit' | 'downloaded' | 'skipped' }>;
+    }
   >();
 
   // Bundles evaluated in this JS session: canonical bundle URL → hash. Only these can be
@@ -122,10 +125,11 @@ export class BundleCacheLayer {
 
     // Deduplicate concurrent loads of the same bundle
     const inflight = this.inflightLoads.get(key);
-    if (inflight) return inflight;
+    if (inflight) return inflight.result;
 
-    const load = this.doLoadBundle(bundleUrl, key);
-    this.inflightLoads.set(key, load);
+    const hash = this.bundleHashMap[key];
+    const load = this.doLoadBundle(bundleUrl, key, hash);
+    this.inflightLoads.set(key, { hash, result: load });
     try {
       return await load;
     } finally {
@@ -135,11 +139,10 @@ export class BundleCacheLayer {
 
   private async doLoadBundle(
     bundleUrl: string,
-    bundleUrlNoQuery: string
+    bundleUrlNoQuery: string,
+    expectedHash: string | undefined
   ): Promise<{ status: 'cache-hit' | 'downloaded' | 'skipped' }> {
     try {
-      const expectedHash = this.bundleHashMap[bundleUrlNoQuery] as string | undefined;
-
       if (expectedHash) {
         return this.loadBundleWithVerification(bundleUrl, expectedHash);
       }
@@ -289,6 +292,14 @@ export class BundleCacheLayer {
       // Update hash map so subsequent loadBundle() calls use the latest hash.
       // loadBundle() uses the same canonical content-sensitive key.
       const key = getBundleCacheKey(bundleUrl);
+      const loading = this.inflightLoads.get(key);
+      if (loading && loading.hash !== newHash) {
+        // Saving a replacement deletes the previous file. Let the load read and
+        // record it first, even if a newer publish is already available.
+        await loading.result.catch(() => {
+          // A failed load of the old hash must not block fetching the new one.
+        });
+      }
       this.bundleHashMap[key] = newHash;
 
       // A fallback-loaded bundle takes the first manifest hash seen as its
@@ -557,58 +568,36 @@ export class BundleCacheLayer {
     bundleUrl: string,
     expectedHash: string
   ): Promise<{ status: 'cache-hit' | 'downloaded' | 'skipped' }> {
-    const cached = await this.cacheManager!.getCachedBundle(bundleUrl);
-
-    const cacheValid =
-      cached && cached.metadata.bundleHash && cached.metadata.bundleHash === expectedHash;
-
-    if (cacheValid) {
-      console.info(`${LOG_PREFIX} cache hit: ${getBundleCacheKey(bundleUrl)}`);
-      this.cacheManager!.updateLastUsedAt(bundleUrl).catch(() => {});
-      await this.evalFromFile(cached.filePath);
-      this.recordBundleLoad(
-        bundleUrl,
-        this.inferRemoteName(bundleUrl),
-        'cache-hit',
-        expectedHash,
-        cached.metadata.version
-      );
-      return { status: 'cache-hit' };
-    }
-
-    console.info(`${LOG_PREFIX} cache miss: ${getBundleCacheKey(bundleUrl)}`);
     const remoteName = this.inferRemoteName(bundleUrl);
-    const destPath = await this.cacheManager!.getBundleDestPath(
+    // Shared with an update check pre-downloading the same bytes; only this load evaluates.
+    const cached = await this.cacheManager!.cacheVerifiedBundle(
       remoteName,
       bundleUrl,
-      expectedHash
-    );
-    const downloaded = await this.cacheManager!.downloadVerifiedBundle(
-      bundleUrl,
-      destPath,
       expectedHash,
       COLD_LOAD_VERSION_INFO_TIMEOUT_MS
     );
 
-    if (!downloaded) {
+    if (!cached) {
       this.recordBundleLoad(bundleUrl, remoteName, 'skipped', undefined, undefined);
       return { status: 'skipped' };
     }
 
-    await this.cacheManager!.saveBundleToCache(remoteName, destPath, {
-      bundleUrl,
-      bundleHash: expectedHash,
-      version: downloaded.version,
-    });
-    await this.evalFromFile(destPath);
+    const status = cached.downloaded ? 'downloaded' : 'cache-hit';
+    console.info(
+      `${LOG_PREFIX} ${cached.downloaded ? 'downloaded' : 'cache hit'}: ${getBundleCacheKey(bundleUrl)}`
+    );
+    if (!cached.downloaded) {
+      this.cacheManager!.updateLastUsedAt(bundleUrl).catch(() => {});
+    }
+    await this.evalFromFile(cached.metadata.filePath);
     this.recordBundleLoad(
       bundleUrl,
       remoteName,
-      'downloaded',
+      status,
       expectedHash,
-      downloaded.version
+      cached.metadata.version
     );
-    return { status: 'downloaded' };
+    return { status };
   }
 
   private async ensureInitialized(): Promise<void> {

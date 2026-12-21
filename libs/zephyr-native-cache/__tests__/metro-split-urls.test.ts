@@ -28,10 +28,13 @@ rs.mock('../src/NativeMFECache', () => ({ default: nativeCache }));
 import { BundleCacheLayer } from '../src/BundleCacheLayer';
 import createRuntimePlugin, { extractBundleHashes } from '../src/runtime-plugin';
 import { ensureZephyrNativeCacheRefs } from '../src/zephyr-global';
+import type { CheckForUpdatesResult } from '../src/types';
 
 const EDGE = 'https://edge.example';
 const MANIFEST_URL = `${EDGE}/mf-manifest.json`;
 const CONTAINER_URL = `${EDGE}/remote.container.bundle`;
+const APP_PATH = `${EDGE}/exposed/App.bundle`;
+const LODASH_PATH = `${EDGE}/shared/lodash.bundle`;
 
 /** Split bundle URL as Metro 0.88 writes it into release bundles. */
 const metro088 = (path: string, platform = 'android') =>
@@ -47,6 +50,39 @@ describe('release split bundles across Metro versions', () => {
   let offline: boolean;
   // Bundle paths downloaded, in order. The edge serves files and ignores the query.
   let downloads: string[];
+  // Bundles evaluated, as `path@hash`.
+  let evaluated: string[];
+  // Downloads answered only once the test says so: bundle path → hold.
+  let held: Map<string, { requested: () => void; response: Promise<void> }>;
+
+  /** Hold the next download of `path` until the test releases or fails it. */
+  function holdDownload(path: string) {
+    let requested!: () => void;
+    let release!: () => void;
+    let fail!: (error: Error) => void;
+    const response = new Promise<void>((resolve, reject) => {
+      release = resolve;
+      fail = reject;
+    });
+    const started = new Promise<void>((resolve) => {
+      requested = resolve;
+    });
+    held.set(path, { requested, response });
+    return { started, release, fail };
+  }
+
+  /** Settles once the next update check of `layer` has read the remote's manifest. */
+  function manifestRead(layer: BundleCacheLayer): Promise<void> {
+    return new Promise((resolve) => {
+      layer.registerManifestSource(MANIFEST_URL, (manifest, manifestUrl) => {
+        resolve();
+        return extractBundleHashes(manifest, manifestUrl);
+      });
+    });
+  }
+
+  /** Run everything already started that waits on nothing but other promises. */
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
   function manifest() {
     return {
@@ -96,6 +132,9 @@ describe('release split bundles across Metro versions', () => {
     published = { container: 'container-v1', App: 'app-v1', lodash: 'lodash-v1' };
     offline = false;
     downloads = [];
+    evaluated = [];
+    held = new Map();
+    Object.assign(globalThis, { __evaluatedBundles: evaluated });
     globalThis.fetch = rs.fn(async (input: string | URL | Request) => {
       if (offline) throw new TypeError('Network request failed');
       if (String(input) === MANIFEST_URL) return Response.json(manifest());
@@ -104,9 +143,16 @@ describe('release split bundles across Metro versions', () => {
     nativeCache.downloadFile.mockImplementation(async (url: string, dest: string) => {
       if (offline) throw new Error('offline');
       const path = url.replace(/[?#].*$/, '');
+      // The edge answers with the bytes published when the request arrives.
       const hash = served(path);
       downloads.push(path);
-      files.set(dest, `// ${path}@${hash}`);
+      const hold = held.get(path);
+      if (hold) {
+        held.delete(path);
+        hold.requested();
+        await hold.response;
+      }
+      files.set(dest, `globalThis.__evaluatedBundles.push('${path}@${hash}');`);
       return { sha256: hash, bytesWritten: 1 };
     });
   });
@@ -114,6 +160,98 @@ describe('release split bundles across Metro versions', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     Platform.OS = runningPlatform;
+    Reflect.deleteProperty(globalThis, '__evaluatedBundles');
+  });
+
+  describe('a load and an update check of one bundle at once', () => {
+    it.each(['load', 'update check'])(
+      'download it once when the %s starts first',
+      async (first) => {
+        Platform.OS = 'android';
+        const layer = launch();
+        await layer.loadBundle(CONTAINER_URL);
+        const app = holdDownload(APP_PATH);
+
+        let load: Promise<{ status: string }>;
+        let poll: Promise<CheckForUpdatesResult>;
+        if (first === 'load') {
+          const read = manifestRead(layer);
+          load = layer.loadBundle(metro088('exposed/App'));
+          await app.started;
+          // The manifest lists the bundle without the platform.
+          poll = layer.checkForUpdates();
+          await read;
+        } else {
+          poll = layer.checkForUpdates();
+          await app.started;
+          load = layer.loadBundle(metro088('exposed/App'));
+        }
+        await settle();
+        app.release();
+
+        expect(await load).toEqual({ status: 'downloaded' });
+        expect(await poll).toEqual({ checked: 3, updated: 0, applied: false });
+        expect(downloads).toEqual([CONTAINER_URL, APP_PATH, LODASH_PATH]);
+        // Only the load evaluates it.
+        expect(evaluated).toEqual([
+          `${CONTAINER_URL}@container-v1`,
+          `${APP_PATH}@app-v1`,
+        ]);
+      }
+    );
+
+    it('fail together and the next load downloads again', async () => {
+      Platform.OS = 'android';
+      const layer = launch();
+      await layer.loadBundle(CONTAINER_URL);
+      const app = holdDownload(APP_PATH);
+      const read = manifestRead(layer);
+      const load = layer.loadBundle(metro088('exposed/App'));
+      await app.started;
+      const poll = layer.checkForUpdates();
+      await read;
+      await settle();
+      app.fail(new Error('connection lost'));
+
+      await expect(load).rejects.toThrow('connection lost');
+      expect(await poll).toEqual({ checked: 3, updated: 0, applied: false });
+      expect(evaluated).toEqual([`${CONTAINER_URL}@container-v1`]);
+
+      expect(await layer.loadBundle(beforeMetro088('exposed/App'))).toEqual({
+        status: 'downloaded',
+      });
+      expect(downloads).toEqual([CONTAINER_URL, APP_PATH, LODASH_PATH, APP_PATH]);
+      expect(evaluated).toEqual([`${CONTAINER_URL}@container-v1`, `${APP_PATH}@app-v1`]);
+    });
+
+    it('keeps the new hash cached when a publish lands during the load', async () => {
+      Platform.OS = 'android';
+      const layer = launch();
+      await layer.loadBundle(CONTAINER_URL);
+      const app = holdDownload(APP_PATH);
+      const load = layer.loadBundle(metro088('exposed/App'));
+      await app.started;
+
+      published = { ...published, App: 'app-v2' };
+      const read = manifestRead(layer);
+      const poll = layer.checkForUpdates();
+      await read;
+      await settle();
+      app.release();
+
+      expect(await load).toEqual({ status: 'downloaded' });
+      expect(await poll).toEqual({ checked: 3, updated: 1, applied: false });
+      expect(downloads).toEqual([CONTAINER_URL, APP_PATH, APP_PATH, LODASH_PATH]);
+      // The load evaluates the bytes it verified, not the publish the check found.
+      expect(evaluated).toEqual([`${CONTAINER_URL}@container-v1`, `${APP_PATH}@app-v1`]);
+
+      offline = true;
+      const next = launch();
+      expect(await next.loadBundle(metro088('exposed/App'))).toEqual({
+        status: 'cache-hit',
+      });
+      expect(evaluated.at(-1)).toBe(`${APP_PATH}@app-v2`);
+    });
   });
 
   it.each([

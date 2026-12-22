@@ -154,6 +154,7 @@ describe('ze-cli tag', () => {
       ['a url with a path', { value: { ...ensured, url: `${TAG_URL}/page` } }],
       ['a url with a trailing slash', { value: { ...ensured, url: `${TAG_URL}/` } }],
       ['a wildcard url', { value: { ...ensured, url: 'https://*.example.test' } }],
+      ['a nonstandard port', { value: { ...ensured, url: `${TAG_URL}:8443` } }],
       ['no url', { value: { ...ensured, url: undefined } }],
       ['a created flag that is not a boolean', { value: { ...ensured, created: 'yes' } }],
     ])('rejects a response with %s', async (_, body) => {

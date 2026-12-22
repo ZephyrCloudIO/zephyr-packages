@@ -3,10 +3,10 @@ import { ZEPHYR_API_ENDPOINT } from 'zephyr-edge-contract';
 
 export const TAG_REQUEST_TIMEOUT_MS = 30_000;
 
-const TAG_NAME_PATTERN = /^eph-pr-[1-9][0-9]*$/;
+const TAG_NAME_PATTERN = /^eph-pr-[1-9][0-9]{0,8}$/;
 const UID_PART_PATTERN = /^[a-z0-9-]+$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HOSTNAME_PATTERN = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
+const HOSTNAME_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const RETRY_LATER_STATUSES = new Set([408, 425, 429]);
 const MAX_CONTENT_LENGTH = 500;
 
@@ -65,9 +65,7 @@ function isHttpsOrigin(value: unknown): value is string {
   try {
     const url = new URL(value);
     return (
-      url.protocol === 'https:' &&
-      url.origin === value &&
-      HOSTNAME_PATTERN.test(url.hostname)
+      url.protocol === 'https:' && url.origin === value && HOSTNAME_PATTERN.test(url.host)
     );
   } catch {
     return false;

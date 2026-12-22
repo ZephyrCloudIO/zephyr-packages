@@ -301,6 +301,7 @@ describe('parseArgs tag', () => {
       'preview-42',
       'eph-pr-0',
       'eph-pr-042',
+      'eph-pr-1000000000',
       'eph-pr-*',
       'eph-pr-42-x',
       'EPH-PR-42',

@@ -245,9 +245,10 @@ export function parseArgs(args: string[]): CliOptions {
 const TAG_ENSURE_OPTIONS = new Set(['--app', '--branch', '--ci', '--format']);
 const TAG_DELETE_OPTIONS = new Set([...TAG_ENSURE_OPTIONS, '--id']);
 
-const TAG_USAGE =
-  'Usage: ze-cli tag ensure eph-pr-<number> --app <uid> --branch <branch> --ci true [--format json|text]\n' +
+const TAG_COMMANDS =
+  'ze-cli tag ensure eph-pr-<number> --app <uid> --branch <branch> --ci true [--format json|text]\n' +
   '       ze-cli tag delete eph-pr-<number> --app <uid> --branch <branch> --ci true --id <id> [--format json|text]';
+const TAG_USAGE = `Usage: ${TAG_COMMANDS}`;
 
 function parseTagArgs(args: string[], options: CliOptions): TagCliOptions {
   const [action, name] = args;
@@ -316,8 +317,7 @@ function printHelp(): void {
 Usage: ze-cli [options] <command> [args...]
        ze-cli deploy <directory> [options]
        ze-cli doctor [directory] [--format json|text] [--online [--timeout ms]]
-       ze-cli tag ensure eph-pr-<number> --app <uid> --branch <branch> --ci true [--format json|text]
-       ze-cli tag delete eph-pr-<number> --app <uid> --branch <branch> --ci true --id <id> [--format json|text]
+       ${TAG_COMMANDS}
 
 Run a build command and automatically upload assets to Zephyr, or deploy
 pre-built assets from a directory.

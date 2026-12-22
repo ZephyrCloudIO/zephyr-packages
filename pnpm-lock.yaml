@@ -458,6 +458,7 @@ catalogs:
 
 overrides:
   cross-spawn@>=7.0.0 <7.1.2: 7.1.2
+  postcss-selector-parser@>=7.0.0 <7.1.6: 7.1.6
   '@modern-js/runtime-utils>react-router': 7.18.5
   '@rspress/runtime@1.47.2>react-router-dom': 7.18.3
   astro>@astrojs/markdown-satteri: 0.4.10
@@ -14324,10 +14325,6 @@ packages:
     engines: {node: ^18.12.0 || ^20.9.0 || >=22.0}
     peerDependencies:
       postcss: 8.5.28
-
-  postcss-selector-parser@7.1.4:
-    resolution: {integrity: sha512-HeP7D2wyhkR+XaK6v4W8oRF62Dsz4flyuczALJp61GckGm42u1saSSJ/0auvcBqxs3jMRFEcPK34At/0JBKdOg==}
-    engines: {node: '>=4'}
 
   postcss-selector-parser@7.1.6:
     resolution: {integrity: sha512-7qASPzhKF2l2KLboRZux8CCTRMdGiV08vWmyKzPz22qZ7ZjQBOeY7rNzNoCLSUiftJ7HUq0GERHmxw/t0dCdMw==}
@@ -31928,7 +31925,7 @@ snapshots:
   postcss-discard-comments@7.0.5(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.6
 
   postcss-discard-duplicates@6.0.3(postcss@8.5.28):
     dependencies:
@@ -32020,7 +32017,7 @@ snapshots:
       caniuse-api: 3.0.0
       cssnano-utils: 5.0.1(postcss@8.5.28)
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.6
 
   postcss-minify-font-values@6.1.0(postcss@8.5.28):
     dependencies:
@@ -32069,7 +32066,7 @@ snapshots:
     dependencies:
       cssesc: 3.0.0
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.6
 
   postcss-nesting@12.1.5(postcss@8.5.28):
     dependencies:
@@ -32206,11 +32203,6 @@ snapshots:
       postcss: 8.5.28
       postcss-value-parser: 4.2.0
 
-  postcss-selector-parser@7.1.4:
-    dependencies:
-      cssesc: 3.0.0
-      util-deprecate: 1.0.2
-
   postcss-selector-parser@7.1.6:
     dependencies:
       cssesc: 3.0.0
@@ -32236,7 +32228,7 @@ snapshots:
   postcss-unique-selectors@7.0.4(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.6
 
   postcss-value-parser@4.2.0: {}
 
@@ -33966,7 +33958,7 @@ snapshots:
     dependencies:
       browserslist: 4.29.4
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.6
 
   super-regex@1.1.0:
     dependencies:

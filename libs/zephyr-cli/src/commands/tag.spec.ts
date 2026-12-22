@@ -194,6 +194,20 @@ describe('ze-cli tag', () => {
       expect(JSON.stringify(document)).not.toContain(ACCESS_TOKEN);
     });
 
+    it.each([401, 403])(
+      'refreshes only a rejected credential after HTTP %i',
+      async (status) => {
+        reply(status, { message: 'Access denied' });
+        const failure = await failureOf(deleteTagCommand({ ...identity, id: TAG_ID }));
+        expect(failure.error.kind).toBe(status === 401 ? 'auth' : 'forbidden');
+        expect(state.requests).toHaveLength(1);
+        const exchanges = state.exchanges.length;
+        reply(200, { value: ensured });
+        await expect(ensureTagCommand(identity)).resolves.toEqual(ensured);
+        expect(state.exchanges).toHaveLength(exchanges + (status === 401 ? 1 : 0));
+      }
+    );
+
     it('reports a timeout after receiving headers as unreachable', async () => {
       const read = Response.prototype.text;
       const body = rs

@@ -1,4 +1,10 @@
-import { getToken, redactString, ZeErrors, ZephyrError } from 'zephyr-agent';
+import {
+  evictRejectedCiAccessToken,
+  getToken,
+  redactString,
+  ZeErrors,
+  ZephyrError,
+} from 'zephyr-agent';
 import { ZEPHYR_API_ENDPOINT } from 'zephyr-edge-contract';
 
 export const TAG_REQUEST_TIMEOUT_MS = 30_000;
@@ -188,6 +194,9 @@ async function send(
       redirect: 'error',
       signal: AbortSignal.timeout(TAG_REQUEST_TIMEOUT_MS),
     });
+    if (response.status === 401) {
+      await evictRejectedCiAccessToken(token);
+    }
     text = await response.text();
   } catch (error) {
     const timedOut = error instanceof Error && error.name === 'TimeoutError';

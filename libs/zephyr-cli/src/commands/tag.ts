@@ -177,6 +177,7 @@ async function send(
   const url = tagEndpoint(identity);
   const token = await ciAccessToken();
   let response: Response;
+  let text: string;
   try {
     response = await fetch(url, {
       method,
@@ -189,6 +190,7 @@ async function send(
       redirect: 'error',
       signal: AbortSignal.timeout(TAG_REQUEST_TIMEOUT_MS),
     });
+    text = await response.text();
   } catch (error) {
     const timedOut = error instanceof Error && error.name === 'TimeoutError';
     throw new ZephyrError(ZeErrors.ERR_ZEPHYR_UNREACHABLE, {
@@ -201,7 +203,6 @@ async function send(
       cause: error,
     });
   }
-  const text = await response.text();
   if (response.status !== 200) throw responseError(method, url, response.status, text);
   let value: unknown;
   try {

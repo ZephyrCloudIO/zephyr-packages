@@ -193,6 +193,26 @@ describe('ze-cli tag', () => {
       expect(JSON.stringify(document)).not.toContain(ACCESS_TOKEN);
     });
 
+    it('reports a timeout after receiving headers as unreachable', async () => {
+      const read = Response.prototype.text;
+      const body = rs
+        .spyOn(Response.prototype, 'text')
+        .mockImplementation(function (this: Response) {
+          if (this.url.endsWith(TAG_PATH)) {
+            return Promise.reject(new DOMException('Body timed out', 'TimeoutError'));
+          }
+          return read.call(this);
+        });
+      try {
+        reply(200, { value: ensured });
+        const document = await failureOf(ensureTagCommand(identity));
+        expect(document.error.kind).toBe('unreachable');
+        expect(state.requests).toHaveLength(1);
+      } finally {
+        body.mockRestore();
+      }
+    });
+
     it('requires ZE_CI_TOKEN and sends nothing without it', async () => {
       delete process.env['ZE_CI_TOKEN'];
       const document = await failureOf(ensureTagCommand(identity));

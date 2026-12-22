@@ -191,8 +191,11 @@ branch. With `--format json` it prints one line:
 ```
 
 `url` is the tag's `https` origin, available before any build matches it. `created`
-is `true` only when this run created the tag. A teardown should delete only a tag its
-own run created.
+describes this request, not ownership. Save the returned ID with the PR lifecycle
+before building. If the response was lost, repeat `ensure` with the same CI token,
+application, PR tag and branch. An existing managed tag returns the same ID with
+`created: false`. A conflict or a different ID than the saved one requires operator
+review. Never delete a replacement tag by name.
 
 `tag delete` sends the branch and the `--id` that `tag ensure` printed. Zephyr deletes
 the tag only if it still has that id and those rules, in one step. It refuses (HTTP 409) a tag with another id, other rules, a lock, or environments that follow it, and

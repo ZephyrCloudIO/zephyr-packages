@@ -498,6 +498,24 @@ describe('ZephyrEngine build lifecycle', () => {
     );
   });
 
+  it('clears file refusals before a watch build retries', async () => {
+    const value = engine();
+    mocks.getBuildId.mockResolvedValueOnce('first').mockResolvedValueOnce('retry');
+    await value.start_new_build();
+    value.skipped_files = [
+      {
+        path: 'app.js',
+        provider: 'aws',
+        target: 'primary',
+        sizeBytes: 30_000_000,
+        outcome: 'skipped_too_large',
+      },
+    ];
+    await value.build_failed();
+    await value.start_new_build();
+    expect(value.skipped_files).toBeUndefined();
+  });
+
   it('prevents a late hash-list result from contaminating a replacement build', async () => {
     const value = engine();
     const staleHashList = deferred<{ hash_set: Set<string> }>();

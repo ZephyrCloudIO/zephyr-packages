@@ -43,7 +43,7 @@ function request(entry: string, type?: string): BeforeRequestHookArgs {
   return {
     id: 'planetscale/App',
     options: {
-      name: 'tap-host',
+      name: 'shell-host',
       remotes: [{ name: 'planetscale', entry, type }],
       shared: {},
     },

@@ -28,14 +28,14 @@ class UnsupportedSource {
 }
 
 describe('buildWebpackAssetMap', () => {
-  it('preserves opaque OriginalSource bytes for strict TAP publication', async () => {
+  it('preserves opaque OriginalSource bytes', async () => {
     const binary = Buffer.from([0x00, 0xff, 0x89, 0x50, 0x4e, 0x47]);
     const source = new OriginalSource(binary);
     const assets = await buildWebpackAssetMap(
       {
         'assets/icon.bin': source as unknown as Source,
       },
-      { failOnUnsupportedSource: true }
+      {}
     );
 
     const asset = Object.values(assets)[0];
@@ -50,14 +50,16 @@ describe('buildWebpackAssetMap', () => {
     expect(source.bufferCalls).toBe(1);
   });
 
-  it('fails closed when a TAP artifact source has no readable bytes', async () => {
-    await expect(
-      buildWebpackAssetMap(
-        {
-          'assets/opaque.bin': new UnsupportedSource() as unknown as Source,
-        },
-        { failOnUnsupportedSource: true }
-      )
-    ).rejects.toThrow('Cannot publish TAP artifact "assets/opaque.bin"');
+  it('skips a source without readable bytes and keeps the readable assets', async () => {
+    const binary = Buffer.from('console.log(1);');
+    const assets = await buildWebpackAssetMap(
+      {
+        'assets/opaque.bin': new UnsupportedSource() as unknown as Source,
+        'main.js': new OriginalSource(binary) as unknown as Source,
+      },
+      {}
+    );
+
+    expect(Object.values(assets).map((asset) => asset.path)).toEqual(['main.js']);
   });
 });

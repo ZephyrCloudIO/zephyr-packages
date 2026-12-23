@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { ZeErrors, ZephyrError, type ZephyrBuildTarget } from 'zephyr-agent';
+import { ZeErrors, ZephyrError } from 'zephyr-agent';
 
 export interface VinextBuildAsset {
   content: Buffer;
@@ -13,9 +13,8 @@ export interface VinextOutputMount {
   snapshotDir: string;
 }
 
-/** Controls target-specific transport transformations for finalized Vinext output. */
+/** Environment output mounts collected alongside the Vinext output root. */
 export interface VinextOutputCollectionOptions {
-  target?: ZephyrBuildTarget;
   mounts?: VinextOutputMount[];
 }
 
@@ -117,15 +116,7 @@ export function stripRedundantNodeSideEffectImports(code: string): string {
     .replace(REDUNDANT_NODE_SIDE_EFFECT_INLINE_IMPORT_RE, '');
 }
 
-function workerAssetContent(
-  snapshotPath: string,
-  content: Buffer,
-  options: VinextOutputCollectionOptions
-): Buffer {
-  if (options.target === 'tap-app') {
-    return content;
-  }
-
+function workerAssetContent(snapshotPath: string, content: Buffer): Buffer {
   if (!snapshotPath.startsWith('server/') || !/\.[cm]?js$/i.test(snapshotPath)) {
     return content;
   }
@@ -160,8 +151,7 @@ export function collectAssetsFromBundle(
   assets: Record<string, VinextBuildAsset>,
   outputRootDir: string,
   bundleDir: string,
-  bundle: OutputBundleLike,
-  options: VinextOutputCollectionOptions = {}
+  bundle: OutputBundleLike
 ): void {
   const relativeDir = getRelativeBundleDir(outputRootDir, bundleDir);
 
@@ -172,7 +162,7 @@ export function collectAssetsFromBundle(
       : normalizedFileName;
 
     assets[snapshotPath] = {
-      content: workerAssetContent(snapshotPath, toBuffer(item), options),
+      content: workerAssetContent(snapshotPath, toBuffer(item)),
       type: getAssetType(snapshotPath),
     };
   }
@@ -295,8 +285,7 @@ export function resolveVinextOutputMounts(
 async function collectDirectoryAssets(
   assets: Record<string, VinextBuildAsset>,
   sourceDir: string,
-  snapshotDir: string,
-  options: VinextOutputCollectionOptions
+  snapshotDir: string
 ): Promise<void> {
   for (const filePath of await walkFiles(sourceDir)) {
     const snapshotPath = buildSnapshotPath(
@@ -305,7 +294,7 @@ async function collectDirectoryAssets(
     );
     const content = await fs.readFile(filePath);
     assets[snapshotPath] = {
-      content: workerAssetContent(snapshotPath, content, options),
+      content: workerAssetContent(snapshotPath, content),
       type: getAssetType(snapshotPath),
     };
   }
@@ -326,7 +315,7 @@ export async function collectOutputDirectoryAssets(
   }
 
   if (outputRootExists) {
-    await collectDirectoryAssets(assets, outputRootDir, '', options);
+    await collectDirectoryAssets(assets, outputRootDir, '');
   }
   // Mounted environment output is authoritative over leftovers in the output root.
   for (const mount of mounts) {
@@ -335,7 +324,7 @@ export async function collectOutputDirectoryAssets(
         message: `Vinext output directory does not exist: ${mount.sourceDir}`,
       });
     }
-    await collectDirectoryAssets(assets, mount.sourceDir, mount.snapshotDir, options);
+    await collectDirectoryAssets(assets, mount.sourceDir, mount.snapshotDir);
   }
 }
 
@@ -417,10 +406,6 @@ export function injectRscAssetsManifest(
   manager: RscPluginManagerLike | undefined,
   options: VinextOutputCollectionOptions = {}
 ): void {
-  if (options.target === 'tap-app') {
-    return;
-  }
-
   const manifest = manager?.buildAssetsManifest;
   const environments = manager?.config?.environments;
   if (!manifest || !environments) {

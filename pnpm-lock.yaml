@@ -101,7 +101,7 @@ catalogs:
       version: 7.5.0
     axios:
       specifier: ^1.20.0
-      version: 1.20.0
+      version: 1.22.0
     chalk:
       specifier: ^6.0.0
       version: 6.0.1
@@ -292,6 +292,10 @@ catalogs:
     parcel:
       specifier: ^2.16.4
       version: 2.16.4
+  peer-compat:
+    react-native:
+      specifier: '>=0.60.0'
+      version: 0.87.1
   postcss:
     autoprefixer:
       specifier: ^10.5.4
@@ -305,8 +309,8 @@ catalogs:
       version: 16.3.3
   react-router:
     react-router-dom:
-      specifier: 7.18.3
-      version: 7.18.3
+      specifier: 7.18.5
+      version: 7.18.5
   react19:
     '@types/react':
       specifier: ^19.2.18
@@ -336,8 +340,8 @@ catalogs:
       version: 4.63.1
   rslib:
     '@rslib/core':
-      specifier: 1.1.2
-      version: 1.1.2
+      specifier: 1.1.3
+      version: 1.1.3
   rspack:
     '@rsbuild/core':
       specifier: ^2.2.2
@@ -394,8 +398,8 @@ catalogs:
       version: 4.3.3
   tanstack:
     '@tanstack/react-devtools':
-      specifier: 0.10.15
-      version: 0.10.15
+      specifier: 0.10.17
+      version: 0.10.17
     '@tanstack/react-router':
       specifier: 1.170.45
       version: 1.170.45
@@ -453,19 +457,23 @@ catalogs:
       version: 6.0.0
 
 overrides:
+  react-router-dom@>=7.0.0 <7.18.5: 7.18.5
+  react-router@>=7.0.0 <7.18.5: 7.18.5
+  cross-spawn@>=7.0.0 <7.1.2: 7.1.2
+  postcss-selector-parser@>=7.0.0 <7.1.6: 7.1.8
   '@modern-js/runtime-utils>react-router': 7.18.5
-  '@rspress/runtime@1.47.2>react-router-dom': 7.18.3
+  '@rspress/runtime@1.47.2>react-router-dom': 7.18.5
   astro>@astrojs/markdown-satteri: 0.4.10
   '@humanfs/node@<0.16.8': 0.16.8
   adm-zip@<0.6.1: 0.6.1
   brace-expansion@>=3.0.0 <5.0.9: 5.0.12
   fast-xml-parser@>=5.9.3 <5.10.1: 5.12.1
   fflate@>=0.7.0 <0.7.5: 0.7.5
-  hono: 4.13.16
+  hono: 4.13.26
   immutable@>=5.0.0-beta.1 <5.1.8: 5.1.9
   nuxt@>=4.0.0 <4.5.1: 4.6.4
   postcss: 8.5.28
-  postcss-selector-parser@>=6.1.0 <6.1.3: 7.1.6
+  postcss-selector-parser@>=6.1.0 <6.1.3: 7.1.8
   qs@>=2.2.5 <6.16.0: 6.16.1
   refractor@3.6.0>prismjs: 1.30.0
   serialize-javascript@<=7.0.2: '>=7.0.3'
@@ -485,7 +493,7 @@ overrides:
   undici@>=7.24.1 <7.29.1: 8.12.2
   undici@>=8.0.0 <8.10.2: 8.12.2
   webpack-dev-middleware@>=8.0.0 <8.3.0: 8.3.0
-  axios@>=1.13.0 <1.20.0: 1.20.0
+  axios@>=1.13.0 <1.20.0: 1.21.0
   compression@<1.8.2: 1.8.2
   dompurify@<3.4.17: 3.5.0
   follow-redirects@>=1.16.0 <1.16.1: 1.16.2
@@ -514,7 +522,7 @@ importers:
         version: 2.9.0(@rspack/core@2.2.2(@module-federation/runtime-tools@2.9.0)(@swc/helpers@0.5.23))(typescript@7.0.2)(webpack@5.110.3)
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0)(typescript@7.0.2)
       '@rspack/core':
         specifier: catalog:rspack
         version: 2.2.2(@module-federation/runtime-tools@2.9.0)(@swc/helpers@0.5.23)
@@ -635,8 +643,8 @@ importers:
   examples/hono-app:
     dependencies:
       hono:
-        specifier: 4.13.16
-        version: 4.13.16
+        specifier: 4.13.26
+        version: 4.13.26
     devDependencies:
       '@types/node':
         specifier: catalog:typescript
@@ -762,7 +770,7 @@ importers:
     dependencies:
       '@modern-js/plugin-ssg':
         specifier: catalog:modernjs
-        version: 3.8.3(@module-federation/runtime-tools@2.9.6)(@types/express@5.0.6)(@types/node@24.13.3)(core-js@3.49.0)(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        version: 3.8.3(@module-federation/runtime-tools@2.9.6)(@types/express@5.0.6)(@types/node@24.13.3)(core-js@3.49.0)(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@modern-js/runtime':
         specifier: catalog:modernjs
         version: 3.8.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(react-dom@19.3.1(react@19.3.1))(react-server-dom-rspack@0.1.0(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.6)(@swc/helpers@0.5.23))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
@@ -996,7 +1004,7 @@ importers:
         version: 19.3.1(react@19.3.1)
       react-router-dom:
         specifier: catalog:react-router
-        version: 7.18.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@rsbuild/plugin-react':
         specifier: catalog:rspack
@@ -1113,7 +1121,7 @@ importers:
         version: 19.3.1(react@19.3.1)
       react-router-dom:
         specifier: catalog:react-router
-        version: 7.18.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@rspack/cli':
         specifier: catalog:rspack
@@ -1359,7 +1367,7 @@ importers:
         version: 4.3.3(vite@8.4.4(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.103.1)(sass@1.103.1)(terser@5.51.2)(tsx@4.23.13)(yaml@2.9.0))
       '@tanstack/react-devtools':
         specifier: catalog:tanstack
-        version: 0.10.15(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.10.17(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-router':
         specifier: catalog:tanstack
         version: 1.170.45(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1724,7 +1732,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -1755,7 +1763,7 @@ importers:
         version: 2.16.4(@parcel/core@2.16.4(@swc/helpers@0.5.23))
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -1774,7 +1782,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -1793,7 +1801,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -1818,7 +1826,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -1852,7 +1860,7 @@ importers:
         version: 1.21.2(typescript@7.0.2)(vite@8.4.4(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.1(supports-color@10.2.2))(sass-embedded@1.103.1)(sass@1.103.1)(terser@5.51.2)(tsx@4.23.13)(yaml@2.9.0))
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -1886,7 +1894,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -1913,7 +1921,7 @@ importers:
         version: 4.1.1
       axios:
         specifier: 'catalog:'
-        version: 1.20.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+        version: 1.22.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       ci-info:
         specifier: 'catalog:'
         version: 4.4.0
@@ -1941,7 +1949,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -1966,7 +1974,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -1997,7 +2005,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -2012,7 +2020,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -2043,7 +2051,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rspack/core':
         specifier: catalog:rspack
         version: 2.2.2(@module-federation/runtime-tools@2.9.0)(@swc/helpers@0.5.23)
@@ -2089,7 +2097,7 @@ importers:
         version: 3.8.3(@module-federation/runtime-tools@2.9.6)(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.6)(@swc/helpers@0.5.23))(clean-css@5.3.3)(core-js@3.49.0)(csso@5.0.5)(debug@4.4.3(supports-color@10.2.2))(encoding@0.1.13)(esbuild@0.28.2)(lightningcss@1.33.0)(react-dom@19.3.1(react@19.3.1))(react-server-dom-rspack@0.1.0(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.6)(@swc/helpers@0.5.23))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(rollup@4.68.3)(supports-color@10.2.2)(ts-node@10.9.2(@swc/core@1.16.1(@swc/helpers@0.5.23))(@types/node@24.13.3)(typescript@7.0.2))(tsconfig-paths@4.2.0)(typescript@7.0.2)(webpack@5.110.3)
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -2111,7 +2119,7 @@ importers:
         version: 2.9.4
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -2151,7 +2159,7 @@ importers:
         version: 2.9.4
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -2176,7 +2184,7 @@ importers:
         version: 4.6.4
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -2204,7 +2212,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rspack/core':
         specifier: catalog:rspack
         version: 2.2.2(@module-federation/runtime-tools@2.9.0)(@swc/helpers@0.5.23)
@@ -2229,7 +2237,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -2257,7 +2265,7 @@ importers:
         version: 2.2.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -2276,7 +2284,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rspack/core':
         specifier: catalog:rspack
         version: 2.2.2(@module-federation/runtime-tools@2.9.0)(@swc/helpers@0.5.23)
@@ -2304,34 +2312,13 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rspress/core':
         specifier: catalog:rspress
         version: 2.0.21(@module-federation/runtime-tools@2.9.6)(@rspack/core@2.2.2(@module-federation/runtime-tools@2.9.0)(@swc/helpers@0.5.23))(core-js@3.49.0)(micromark-util-types@2.0.2)(micromark@4.0.2(supports-color@10.2.2))(supports-color@10.2.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
-      typescript:
-        specifier: catalog:typescript
-        version: 7.0.2
-
-  libs/zephyr-tap-runtime:
-    devDependencies:
-      '@module-federation/runtime':
-        specifier: catalog:module-federation
-        version: 2.9.4
-      '@module-federation/runtime-core':
-        specifier: 2.9.4
-        version: 2.9.4
-      '@rslib/core':
-        specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
-      '@rstest/core':
-        specifier: catalog:rstest
-        version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
-      '@types/node':
-        specifier: catalog:typescript
-        version: 24.13.3
       typescript:
         specifier: catalog:typescript
         version: 7.0.2
@@ -2347,7 +2334,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -2369,7 +2356,7 @@ importers:
     devDependencies:
       '@rslib/core':
         specifier: catalog:rslib
-        version: 1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
+        version: 1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)
       '@rstest/core':
         specifier: catalog:rstest
         version: 0.11.12(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(jsdom@30.0.1)
@@ -3588,13 +3575,13 @@ packages:
     resolution: {integrity: sha512-uWvSaeRcHyeNenKg8tp17EVDRkpflmdyvbE0DHo6D/GdBb6PDnCYYU6gRpXhtICMGMcahQmj2zGxwFM/WC8hCg==}
     engines: {node: ^14 || ^16 || >=18}
     peerDependencies:
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   '@csstools/selector-specificity@3.1.1':
     resolution: {integrity: sha512-a7cxGcJ2wIlMFLlh8z2ONm+715QkPHiyJcxwQlKOz/03GPw1COpfhcmC9wm4xlZfp//jWHNNMwzjtqHXVWU9KA==}
     engines: {node: ^14 || ^16 || >=18}
     peerDependencies:
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   '@csstools/utilities@1.0.0':
     resolution: {integrity: sha512-tAgvZQe/t2mlvpNosA4+CkMiZ2azISW5WPAcdSalZlEjQvUfghHxfQcrCiK/7/CrfAWVxyM88kGFYO82heIGDg==}
@@ -4696,7 +4683,7 @@ packages:
   '@modern-js/plugin-ssg@3.8.3':
     resolution: {integrity: sha512-Joa80P5nxhe/04XBH87fFiScu3D/htBxVcWyg6WZZu908R75TL/cqn57/y+L5VGdCgZkMHaJ58E2yzPGUrTpEw==}
     peerDependencies:
-      react-router-dom: '>=7.13.1'
+      react-router-dom: 7.18.5
     peerDependenciesMeta:
       react-router-dom:
         optional: true
@@ -6881,16 +6868,6 @@ packages:
       core-js:
         optional: true
 
-  '@rsbuild/core@2.3.5':
-    resolution: {integrity: sha512-V2/KL+aM0jR583khX8vJdlH3d5j6Tk1Z3luIKOlOG+jpnbBPqpEJCzxwTZnHcUjNypK3wAJFziusk3JAD0ANDw==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    hasBin: true
-    peerDependencies:
-      core-js: '>= 3.0.0'
-    peerDependenciesMeta:
-      core-js:
-        optional: true
-
   '@rsbuild/plugin-assets-retry@2.0.2':
     resolution: {integrity: sha512-MPB0P5cIGn4F9kZRriMQjTDxi8k1OLpA2aYiP73xp4Gu2IbPZaxYgFlETZmUGiYv+tx/oYS3YIUGcIsr6qlohg==}
     peerDependencies:
@@ -7061,8 +7038,8 @@ packages:
       typescript:
         optional: true
 
-  '@rslib/core@1.1.2':
-    resolution: {integrity: sha512-BZV5B5V726CXigN8Iv2dtue+fmluv4no2vVNM+saOS3SjvI4wdZtpwoT1cDzqZNOpESPGESq501O5G0gvOIWng==}
+  '@rslib/core@1.1.3':
+    resolution: {integrity: sha512-hwfYi7iHBVvBPBoKzXW1ubfIvg6z5qdU/45MfwIRKQysdkO0HbFKwGLGLxsOKQ/D+G01OOefnt24dTDDEcxc5Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -7147,11 +7124,6 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
-  '@rspack/binding-darwin-arm64@2.3.4':
-    resolution: {integrity: sha512-eBD71fbmoJKnxcHD03bukbAIOP5r7nD0Ehs+mUrUQlZ6N53EhuJsTeJ1oYdg5L4GoSeQ+KecCqME81Nm0COLrA==}
-    cpu: [arm64]
-    os: [darwin]
-
   '@rspack/binding-darwin-arm64@2.3.7':
     resolution: {integrity: sha512-Xr9mO9ZYPOXXBvpBAxguJbtpCfdG28LOviejGN6ocyB4I8xDcxvaw84m9vY1I3LFqx+tT+CdmF5UQ0HBFDUyJg==}
     cpu: [arm64]
@@ -7174,11 +7146,6 @@ packages:
 
   '@rspack/binding-darwin-x64@2.2.8':
     resolution: {integrity: sha512-xCVou/jJASjEAjwy1T3hPJcJqA5QZASJfUwHqEk+nA0v44MagwH8tM8lsOvRfhzR7N2+YFac1rfZOUT8uM3awg==}
-    cpu: [x64]
-    os: [darwin]
-
-  '@rspack/binding-darwin-x64@2.3.4':
-    resolution: {integrity: sha512-CqdfzTLPVFQCniOy/GDVWbg+rqg31qfdzbFf8NYCzdDkCQg+p15hU2HsckD/1sLsaNB8Y55EjGz4ZyGDny0cHg==}
     cpu: [x64]
     os: [darwin]
 
@@ -7207,12 +7174,6 @@ packages:
 
   '@rspack/binding-linux-arm64-gnu@2.2.8':
     resolution: {integrity: sha512-Zy/ss6YAQTjOWKDkcWrbKtu+pySltqT22wn68nlrWKygPWLNmMdU5anlsnwRTIuQ3MF0YJRS42ARauVtlqvRQw==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [glibc]
-
-  '@rspack/binding-linux-arm64-gnu@2.3.4':
-    resolution: {integrity: sha512-T/Y1FYiSegcNc+oHuDOLRGIcc+eSdBnfbS70d51EWQj4+0TG/tlfuqFKeAIL3mnKUV5lDLaTz3vsoD0Sws5Fxw==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
@@ -7247,12 +7208,6 @@ packages:
     os: [linux]
     libc: [musl]
 
-  '@rspack/binding-linux-arm64-musl@2.3.4':
-    resolution: {integrity: sha512-WZHCzZ532UfXFXNU8XyM8jb+I6wddegbs/7IXsyw7xiPwwZX1D/M6iKFVpBYdvKcupUM8bS8Uw2REirR/cERVw==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [musl]
-
   '@rspack/binding-linux-arm64-musl@2.3.7':
     resolution: {integrity: sha512-eOzdf7gws4HeY728CG/cZ3/1TApGPMJJqDAKVjFnJe9vumT3v1r8viZPSBJzlF9CCIdxJGLJUZzqGvAJkhOuFA==}
     cpu: [arm64]
@@ -7273,12 +7228,6 @@ packages:
 
   '@rspack/binding-linux-ppc64-gnu@2.2.8':
     resolution: {integrity: sha512-MY+YqpT02tcDCMgHy+IewQsaz7ql4mbJaAqqMlTIqvQwAUl9dXEP7BL352OgCxm9VRebTldE5lK99A3wVd3zqA==}
-    cpu: [ppc64]
-    os: [linux]
-    libc: [glibc]
-
-  '@rspack/binding-linux-ppc64-gnu@2.3.4':
-    resolution: {integrity: sha512-WeizqeI6HIh7Ax9w2tlmpTtipJWxXcdgt3QqI3N9LOixymlMD5yMBMZNPqwZ6cHXT9gOQ69SvPcVgMwxsdmceQ==}
     cpu: [ppc64]
     os: [linux]
     libc: [glibc]
@@ -7307,12 +7256,6 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@rspack/binding-linux-riscv64-gnu@2.3.4':
-    resolution: {integrity: sha512-h+001Vbq8LyGwPMNkeRWidPOVKwlAbwNPskY3CjNlSw3euHkVchfhM3uo6+1h0GyTtb3rzsWqsfm1kar7m/tiQ==}
-    cpu: [riscv64]
-    os: [linux]
-    libc: [glibc]
-
   '@rspack/binding-linux-riscv64-gnu@2.3.7':
     resolution: {integrity: sha512-7IO/QPr9i13ZAu7AQe2UYA3KTosi34UB2IU/+wioX70VwM8LwJz1PCNH/mX3BjHSZ1OILSTu2sbMajt7+v92zQ==}
     cpu: [riscv64]
@@ -7337,12 +7280,6 @@ packages:
     os: [linux]
     libc: [musl]
 
-  '@rspack/binding-linux-riscv64-musl@2.3.4':
-    resolution: {integrity: sha512-S1rlaCnNVG5s4WZ9odLsqN3ySh5TEdNTLXWapEK8x3iQl56aLtdvqXTfbJWHWnYLJuS7M1WqnQGdJNdjy2NDsA==}
-    cpu: [riscv64]
-    os: [linux]
-    libc: [musl]
-
   '@rspack/binding-linux-riscv64-musl@2.3.7':
     resolution: {integrity: sha512-imAdb2fymmdo028HPYBZ8Oea3x8uqmPVn7Qsv5DVxz+JaXfBDG6Q7AjVkYVAHnKS3Km4eG4SvJw2i4SVB+6/WQ==}
     cpu: [riscv64]
@@ -7363,12 +7300,6 @@ packages:
 
   '@rspack/binding-linux-s390x-gnu@2.2.8':
     resolution: {integrity: sha512-ahBiE+Ir1FMYvStYicihhSJlS2YRagxtry0jWH8zW287o7C0eiHJ+pteJHHC15T5RJqm0j6w5TuwYe+F9AYxxg==}
-    cpu: [s390x]
-    os: [linux]
-    libc: [glibc]
-
-  '@rspack/binding-linux-s390x-gnu@2.3.4':
-    resolution: {integrity: sha512-0SkgGrgulVMam3xel5dMNKQ+U7BEpCczhF1avGT1DzDVIbMfIOsbb32gApQNSz0E7RfAQ/Pa5eWiA9oyRq7ZMQ==}
     cpu: [s390x]
     os: [linux]
     libc: [glibc]
@@ -7403,12 +7334,6 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@rspack/binding-linux-x64-gnu@2.3.4':
-    resolution: {integrity: sha512-q7E6x3rJJ/9fJyLuRe5+KyEPi23BF/xkAU4xCM5VwLkTf+rVyOkDZfu0qOkxmILjrxllQPV+b/ojBL/ZaIeQPw==}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
   '@rspack/binding-linux-x64-gnu@2.3.7':
     resolution: {integrity: sha512-ehPKsAY6AbnYYB/yk9nJKBZG8YfKW+1oURtyuYjNS3/kcZXA41eEzVEZ0sSkYQlfZa5iQm2BRhMAasQX4nHWQA==}
     cpu: [x64]
@@ -7439,12 +7364,6 @@ packages:
     os: [linux]
     libc: [musl]
 
-  '@rspack/binding-linux-x64-musl@2.3.4':
-    resolution: {integrity: sha512-rey4Tyasui/WeMn6KfhH5xyZGOMt+Ny+GDK7nGh9TSz/cb3/bisxqGzpbu6GJK8leDmTUDD5ZdpODexytA5rzQ==}
-    cpu: [x64]
-    os: [linux]
-    libc: [musl]
-
   '@rspack/binding-linux-x64-musl@2.3.7':
     resolution: {integrity: sha512-jya34up8kTufU7zvZEZB8ouf8QcCXYpNJpBJcoKI/maNQ3lYI//hPL9tI1/XqA85CDbhCRF+Oq3namiIhAYKrw==}
     cpu: [x64]
@@ -7461,10 +7380,6 @@ packages:
 
   '@rspack/binding-wasm32-wasi@2.2.8':
     resolution: {integrity: sha512-3mOJuZTrF56jOh/GD9chLMJKbzPZ6Ty2OIML7+lLz0Yk2XS/xWRfLn85Dmnkb/O6UF65x7+p8VPAIZlBtLTclw==}
-    cpu: [wasm32]
-
-  '@rspack/binding-wasm32-wasi@2.3.4':
-    resolution: {integrity: sha512-sDt2MSXZrIaMBa6UaEqmXEqebwpTOPAXLdo9CYJ2Fa9FJWP4TCYbn30mbvV38ZC2n5YX411DRbjck+s97CceIg==}
     cpu: [wasm32]
 
   '@rspack/binding-wasm32-wasi@2.3.7':
@@ -7488,11 +7403,6 @@ packages:
 
   '@rspack/binding-win32-arm64-msvc@2.2.8':
     resolution: {integrity: sha512-Cu/RMZT/16s+67xhl6X1pswetL3GLSQl+LnugKRh08Ul21A/tR7vxC4g4aih4u9k5SXCAngxFUt8zAjKnHIBqA==}
-    cpu: [arm64]
-    os: [win32]
-
-  '@rspack/binding-win32-arm64-msvc@2.3.4':
-    resolution: {integrity: sha512-24YC1YSodLAJ8VsMQJmJSHCNvHTqK9JP5hj50T50WE8lCHNsNl/rIYXO9V0VlCYT/HshE6EHHzAeKdahiEOtcw==}
     cpu: [arm64]
     os: [win32]
 
@@ -7521,11 +7431,6 @@ packages:
     cpu: [ia32]
     os: [win32]
 
-  '@rspack/binding-win32-ia32-msvc@2.3.4':
-    resolution: {integrity: sha512-xmUNu6kgV9lLEkRP1Zb+t6i1Z1ZMEWXmLlMalPx8tHqndz2RflNMBBx6kjB2nAPQBIZgWufwm7dVGS0HKomCmw==}
-    cpu: [ia32]
-    os: [win32]
-
   '@rspack/binding-win32-ia32-msvc@2.3.7':
     resolution: {integrity: sha512-P8/GVtYX8/JdGhIee8NroDyVdbCrb1bWfG3nPYt64CtDEbzwoqvX4RNJX6o+znMl0cFzF3MHkKkVp6nQhDzUgQ==}
     cpu: [ia32]
@@ -7551,11 +7456,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@rspack/binding-win32-x64-msvc@2.3.4':
-    resolution: {integrity: sha512-WY+AkJqpbLtLEZiG1fE7CVJZ54y0qHeCiVmLxGBsh4OOGIDCs6v2Ub5COcPrYVzGJFGyeHUS29dV7JAs93qIHw==}
-    cpu: [x64]
-    os: [win32]
-
   '@rspack/binding-win32-x64-msvc@2.3.7':
     resolution: {integrity: sha512-JFKxwuFAB4fwHUEw76tCtsqY5ZZDJaeN3viKQAvrYJSZ5jtVAW0Sq70VtOx1lzHVpkZQkp93vGIAdnn2cNHg8A==}
     cpu: [x64]
@@ -7572,9 +7472,6 @@ packages:
 
   '@rspack/binding@2.2.8':
     resolution: {integrity: sha512-c9flkSua3khHnOKBCRk8BkHGOwU9YB7niv+5JfQXiLZIvJmgKsZ7PD8QrFklMhsJT3oVAc6c9GN7/wy1YkACjA==}
-
-  '@rspack/binding@2.3.4':
-    resolution: {integrity: sha512-wSOT16LVITL/IKeIiLXgN5Q5jZIDqnQ7Gmk+wzKOSZ6OHYNfEBXAKhSJuYtCBq8ovJuGl8cJjdqatAlHE5XKIA==}
 
   '@rspack/binding@2.3.7':
     resolution: {integrity: sha512-lMHhmXZ56jQrnEw+Kp9HAJh10B93e+40faL+k6oVCzA8g1kqL/HpI1IzyAZBm8rXM3xXbVIlaDjafqmS9FB2vQ==}
@@ -7624,18 +7521,6 @@ packages:
 
   '@rspack/core@2.2.8':
     resolution: {integrity: sha512-JugsVrnbMGNYzMH++7gR9enygpP/lAo9PbVRq3XmJg0ryIvCpST0XJjBcccaSjYaaPamsjrddihmgVLMFp+yXw==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    peerDependencies:
-      '@module-federation/runtime-tools': ^0.24.1 || ^2.0.0
-      '@swc/helpers': ^0.5.23
-    peerDependenciesMeta:
-      '@module-federation/runtime-tools':
-        optional: true
-      '@swc/helpers':
-        optional: true
-
-  '@rspack/core@2.3.4':
-    resolution: {integrity: sha512-T8HGkIjPVDlGlIN8st/ICe8Gfixq8te75g/8crSdNSf8F+6884sBcKNky0CRdfPxao1C5SXV+Vjv1XJTjyu83w==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@module-federation/runtime-tools': ^0.24.1 || ^2.0.0
@@ -8161,8 +8046,8 @@ packages:
   '@swc-next/decoder@0.2.2':
     resolution: {integrity: sha512-eEGT7Y7StyAQ3M5imF5kkzOJYoiGQZb+CAQ5nLjLVT5npxyaWTiA/3wMYfNpNjQ66eSeCfEQd1mRW8XBhzeEjQ==}
 
-  '@swc-next/parser-binding-darwin-arm64@0.10.1':
-    resolution: {integrity: sha512-lWMqNiG+2mlPO7eYkHMTPGMavuFAeSpk6a7Y/QRoF3Fp/YKMdZbIsFOjoE9fCHEBYZU3Ekvu+eI1LlvsmRV6vw==}
+  '@swc-next/parser-binding-darwin-arm64@0.11.0':
+    resolution: {integrity: sha512-XyALqQW/iPWWDW3+kJFkQ2f6c6Sf551frazFWgPNywxwUoUXQb+WzjXj5ckL9DWmykd1Y0gR0AC5dCcdB3V3Sw==}
     cpu: [arm64]
     os: [darwin]
 
@@ -8171,8 +8056,8 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
-  '@swc-next/parser-binding-darwin-x64@0.10.1':
-    resolution: {integrity: sha512-snXg/YQHwlqTeerjfbXg+Y/RqGxlj07NdyDe019fIIcQUIO8WcAbWRirdd9I9Pq1PYRk/hGAGsIH126tMeWW/g==}
+  '@swc-next/parser-binding-darwin-x64@0.11.0':
+    resolution: {integrity: sha512-CvSt+rM9wx8Nuuwevrdz+Juw01aaUy2oQdFUE24FQQoUc8tCvP4qvpGyguuGbXf62m2IStjfn6Yt7HSvYgxkHw==}
     cpu: [x64]
     os: [darwin]
 
@@ -8181,13 +8066,13 @@ packages:
     cpu: [x64]
     os: [darwin]
 
-  '@swc-next/parser-binding-linux-arm-gnueabihf@0.10.1':
-    resolution: {integrity: sha512-9YFfxbr4vOiNjHlEqVt9b7dP8apl1c+BJwXa+o6n9Fl77CW3AdyKsjWJ7MpuIyWOLPkvZNmlXqK6+mB0FUY5og==}
+  '@swc-next/parser-binding-linux-arm-gnueabihf@0.11.0':
+    resolution: {integrity: sha512-j1abcAgMbuTSIpiSvYrBzw23GPDAG617vEH2RPTYQLodYtDwI9phKqBAYsAkPpFcblpp4K6fesbthSRM8WCVlA==}
     cpu: [arm]
     os: [linux]
 
-  '@swc-next/parser-binding-linux-arm64-gnu@0.10.1':
-    resolution: {integrity: sha512-6RrewiP3pgjWWaVOQc0ISzBZTwlzheamP+Gtnep1h8OYMjvchnv9qCO/g4k7N/bF12aWTleOD9NRSpDz2hZ3/g==}
+  '@swc-next/parser-binding-linux-arm64-gnu@0.11.0':
+    resolution: {integrity: sha512-6XCIgRSfGLXH/krb0KPGvH3YVFoLiAlEo07LGp81hYzw6hAR2/uohlyamTYIGnso1xVe8UV7c+0GJaBzIVULuw==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
@@ -8198,8 +8083,8 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@swc-next/parser-binding-linux-arm64-musl@0.10.1':
-    resolution: {integrity: sha512-ejcsBWQOU3k4xOYim/G2YfGCr6I31T0QgS6MEXpr4LvsY3VKvO8oc/tD1Re5ZudfYI27QyonN0I/ttT8n4hjzw==}
+  '@swc-next/parser-binding-linux-arm64-musl@0.11.0':
+    resolution: {integrity: sha512-BaSk2F+RVJlNOil3YR6mI+6ftIvS/hgjRoqnYkD1iJcU1yw3wj3aLSZaPg5GzdI3UbSvPL7sj6gkO5XX4xzFYw==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
@@ -8210,8 +8095,8 @@ packages:
     os: [linux]
     libc: [musl]
 
-  '@swc-next/parser-binding-linux-ppc64-gnu@0.10.1':
-    resolution: {integrity: sha512-TGfE80YXASMAiaXVt6ZlK31et5XWH3IlrsRvK1SyRCK/iLgGfC2lsiP1JdVbP50w+Ii/GsSysSttQgVN3vHCzA==}
+  '@swc-next/parser-binding-linux-ppc64-gnu@0.11.0':
+    resolution: {integrity: sha512-OAvi5hzVPv7w6KLIu0UVzRrE+xyvzJfsoZuZJWjN6ES4WFa/UiXry0BnxiqnHXZwWkJYkWIcPCEH1oFqP3XBYQ==}
     cpu: [ppc64]
     os: [linux]
     libc: [glibc]
@@ -8222,8 +8107,8 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@swc-next/parser-binding-linux-riscv64-gnu@0.10.1':
-    resolution: {integrity: sha512-jUEblD+3y7BSNWYiUuzax0WAlPz2JGUn0/O5l+5UuC7zvBZ+ZLXi8in94my6+M9GuWgJYMZyJLwnhIjXvy2IUg==}
+  '@swc-next/parser-binding-linux-riscv64-gnu@0.11.0':
+    resolution: {integrity: sha512-SoVCDiiNADEXOZTwglhwzLnqnUM6viZ34f6KfHv3I6P5dTXRwJI8hifcvrYw+NHcDwVlChQSsl2fSt6HwEWqQA==}
     cpu: [riscv64]
     os: [linux]
     libc: [glibc]
@@ -8234,8 +8119,8 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@swc-next/parser-binding-linux-riscv64-musl@0.10.1':
-    resolution: {integrity: sha512-7ycFxlcugiTk98xU5UkVF3qY8Xv4Hhmm0uTRIvthDRbzt0e6veUd5CMn9tdszQUKZDMxKECX99hvKXrrqY6iWQ==}
+  '@swc-next/parser-binding-linux-riscv64-musl@0.11.0':
+    resolution: {integrity: sha512-GtrjqTloRnEXNHKkGwOSnUxHFt2qSo9ogH5YZVz3MiaOz8kn9YTdDZq0mg7IXjzLy9cZtlPrr1sLycZqMv7Dbg==}
     cpu: [riscv64]
     os: [linux]
     libc: [musl]
@@ -8246,8 +8131,8 @@ packages:
     os: [linux]
     libc: [musl]
 
-  '@swc-next/parser-binding-linux-s390x-gnu@0.10.1':
-    resolution: {integrity: sha512-sTwJj4LaetzIY70+Wb0A8wUIYOz5Kor63Vae7WvR4VGhl/9QDNM6R498HakCI09OJh8JPVvPPbOE1WIxRxjyeQ==}
+  '@swc-next/parser-binding-linux-s390x-gnu@0.11.0':
+    resolution: {integrity: sha512-BHswv3H0N5bfAABpJIDs3SLeOc0kxFNybNhD/uzofQKKlHGUccdjA10aLnsjlAWBisnRHamKhMegSycmTBVx1w==}
     cpu: [s390x]
     os: [linux]
     libc: [glibc]
@@ -8258,8 +8143,8 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@swc-next/parser-binding-linux-x64-gnu@0.10.1':
-    resolution: {integrity: sha512-r5jIqQPWGlYQwg6sIYbtHjRJwxrBmvRk5o+bb4J4XWjmDqcfZBc8S961/bs/TyQURtdeqixQR8dqnRBqTA5tcA==}
+  '@swc-next/parser-binding-linux-x64-gnu@0.11.0':
+    resolution: {integrity: sha512-qraM7+7Z5twrpQPtvVGPmezwHw2JawHawWN9NzWvp5TDIjer8Nk6iqE3dElWHihidUjrbhE0zd0pBnX/B57lXA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
@@ -8270,8 +8155,8 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@swc-next/parser-binding-linux-x64-musl@0.10.1':
-    resolution: {integrity: sha512-5BwM0mcRB8jO4gQuEzZCqf27nXk3VOdclGbHEvGAb/uUaRVdjdB5d46UWRnTLqDxuMYkgl89NTZPD83CebLibA==}
+  '@swc-next/parser-binding-linux-x64-musl@0.11.0':
+    resolution: {integrity: sha512-0A24h7/onrx5/EumHkLd/ystq8oTXgP8PbhZCLf41k8H26SyLDV3zCvRRkHzDire0fpRIi3v/OH41kAmQGtgxw==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
@@ -8282,8 +8167,8 @@ packages:
     os: [linux]
     libc: [musl]
 
-  '@swc-next/parser-binding-win32-arm64-msvc@0.10.1':
-    resolution: {integrity: sha512-lbdgrSbuJA9r8LPn6e5qFxERUxJD/k3oiubmZe4yfbzB5Vj1I4D19LQkB3ImMVQO3Mr9RHp4WFlXIz1uVdAWmA==}
+  '@swc-next/parser-binding-win32-arm64-msvc@0.11.0':
+    resolution: {integrity: sha512-PpbIc3QPcrwSMiWGrOM+bFPr9YzpxGR9SbD6ABtIvTgUeFH0ZlE0aIEVQ8h1RD5ynCAyojY1OIPb/DPRn5w8rQ==}
     cpu: [arm64]
     os: [win32]
 
@@ -8292,8 +8177,8 @@ packages:
     cpu: [arm64]
     os: [win32]
 
-  '@swc-next/parser-binding-win32-ia32-msvc@0.10.1':
-    resolution: {integrity: sha512-x7Jj+n93PD9j4zEK57YAza18R42c/2xEGBfUm/BH8zJeMLfAu6nKRE2AM//oz7G+lrlANl9Y36qGwq00/OLuhg==}
+  '@swc-next/parser-binding-win32-ia32-msvc@0.11.0':
+    resolution: {integrity: sha512-0eLyNQa/Jev/tWz3zH0S5drjV7dOSgfXsd1MJYz3lyB1l+vJLqDR6OG7RZX6gh3T+CEcRIBhTwY4fe9ntRvD8Q==}
     cpu: [ia32]
     os: [win32]
 
@@ -8302,8 +8187,8 @@ packages:
     cpu: [ia32]
     os: [win32]
 
-  '@swc-next/parser-binding-win32-x64-msvc@0.10.1':
-    resolution: {integrity: sha512-rgHABjjDpxATjGSlzemozTPhh/njjdeKK1Uwx5T6nLcdAEPmf/DDa7HTGPGB+LwqvrRxGa2qRT5h63rZ3nuejg==}
+  '@swc-next/parser-binding-win32-x64-msvc@0.11.0':
+    resolution: {integrity: sha512-vOqhaRSUpxQf28827cEM8h9xJO6fucQDkStDfv/uP2hz+3W0EDUvlzhuKgoSeh6xjQxXxNBqtXimwaWLmz1gjw==}
     cpu: [x64]
     os: [win32]
 
@@ -8312,12 +8197,12 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@swc-next/parser@0.10.1':
-    resolution: {integrity: sha512-d0zpSFs0b4sG3Scno76ZJNe2MRB/S3WxC79pufznFwp5rfNMlL53cY/yggshdf38hJf/qflqH652Ef/G8SxWFQ==}
+  '@swc-next/parser@0.11.0':
+    resolution: {integrity: sha512-oFs41QezarO6kguJlbEV46KyhjYF/sozguFA2hBA+O7X1itQ4CT5uDPsLRE+bNOW098h75SUrHajaljuMhh2NA==}
     peerDependencies:
-      '@swc-next/parser-binding-wasm': 0.10.1
+      '@swc-next/parser-wasm': 0.11.0
     peerDependenciesMeta:
-      '@swc-next/parser-binding-wasm':
+      '@swc-next/parser-wasm':
         optional: true
 
   '@swc-next/parser@0.2.2':
@@ -8328,11 +8213,11 @@ packages:
       '@swc-next/parser-binding-wasm':
         optional: true
 
-  '@swc-next/types@0.10.1':
-    resolution: {integrity: sha512-CfmAr3x2ivlSszuiIL4l1OU7FKqXes6nx0bz/7Um8PhKQgPTNTnKVCvr1Vvysz4QtKTHSJSEdAVu/lJcdiGVwQ==}
+  '@swc-next/types@0.11.0':
+    resolution: {integrity: sha512-d8CX3JUStY7bRnWiMWnfthgmVrTTGsSGPEC4MIUJoRvggugkOaaiNmvRVt6cF6Obp1qgWDtw9YbHM3r05h10pg==}
 
-  '@swc-next/walker@0.10.1':
-    resolution: {integrity: sha512-uAf/yNcL/QBjne2dheZTT9KlEM3VTzf8TXX3I0R7GrHscU8U7gwILxzPAvr/GwRoxb15jlTvpkoiEftTk83e4A==}
+  '@swc-next/walker@0.11.0':
+    resolution: {integrity: sha512-NnB/6nrHRG10F2yJBAyfeg4+tQBJ3b8SAL3BG5Jp9vbTtAGm2E9NTZg+OFdEgTkO67IAuNsK0JuhJwfB0q1wkA==}
 
   '@swc/cli@0.8.1':
     resolution: {integrity: sha512-L+ACCGHCiS0VqHVep/INLVnvRvJ2XooQFLZq4L8snhxw1jsqz+XRcY313UsyPVturPPE1shW3jic7rt3qEQTSQ==}
@@ -8734,8 +8619,8 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  '@tanstack/devtools@0.17.0':
-    resolution: {integrity: sha512-k0ElL62mtlJQ9hY8eSEBH67rG8my0a3WBEoYLH+RaKygqGrkuhtBVEf0WkgxooVsTY9inmBDrjDRL0VY5kUoYw==}
+  '@tanstack/devtools@0.17.2':
+    resolution: {integrity: sha512-Ga64Q5aClZPe7GyhhfHFjs4y5jqB5AVW+1xY5IVwyx2dyY1QF9W8CjbRtNgRK7I2qeqNKPmN9TB1oSeFYX3SMw==}
     engines: {node: '>=18'}
 
   '@tanstack/history@1.162.5':
@@ -8745,8 +8630,8 @@ packages:
   '@tanstack/query-core@5.102.8':
     resolution: {integrity: sha512-ZNjkJ33CqvPNec/6lZBnHqLc3EVGPZ9ySLhYahU9TcuRFdmwXewuj0c4hwSWcGHqEUwcSrKeZ+oGcvPBqXcQcg==}
 
-  '@tanstack/react-devtools@0.10.15':
-    resolution: {integrity: sha512-/PmIRlJfGDfkdgHIEUSw9Q8Eb+2o15MVhFzfujdbR9gj9DR/dDDctz7mWNp1bzy//WYaLFIisXC6SUGtcFPeZA==}
+  '@tanstack/react-devtools@0.10.17':
+    resolution: {integrity: sha512-rOyrMvzGxFvZda6RibQMAQ/1+Duifcvhhfg73rC+ZSB1z//NOAhDZ+qMq0xnul1fsFlzTpW7llFUNpnvxoxbsg==}
     engines: {node: '>=18'}
     peerDependencies:
       '@types/react': '>=16.8'
@@ -9901,8 +9786,11 @@ packages:
     resolution: {integrity: sha512-wvUjBtSGN7+7SjNpq/9M2Tg350UZD3q62IFZLbRAR1bSMlCo1ZaeW+BJ+D090e4hIIZLBcTDWe4Mh4jvUDajzQ==}
     engines: {node: '>= 0.4'}
 
-  axios@1.20.0:
-    resolution: {integrity: sha512-r8aOh8j9cGKpgQAqpzrUHnSIc6a59Y3Xf/cv8sy1DrHCkZHzQGEuoq1tARk6qSyDdtQGSDgpb9kFlruzPvrgwg==}
+  axios@1.21.0:
+    resolution: {integrity: sha512-YCzXMB53Q9PZBsh7yN7wtapit4WepwcHS2fP8QhGsBxSz5YtgYobV7GGlWlAJi+RxfU77GQTQi2DSLUma42EYA==}
+
+  axios@1.22.0:
+    resolution: {integrity: sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==}
 
   axobject-query@4.1.0:
     resolution: {integrity: sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==}
@@ -10574,8 +10462,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   crossws@0.3.5:
@@ -11874,8 +11762,8 @@ packages:
   hoist-non-react-statics@3.3.2:
     resolution: {integrity: sha512-/gGivxi8JPKWNm/W0jSmzcMPpfpPLc3dY/6GxhX2hQ9iGj3aDfklV4ET7NjKpSinLpJ5vafa9iiGIEZg10SfBw==}
 
-  hono@4.13.16:
-    resolution: {integrity: sha512-AOLOEhvrV+iH92xXCnFr/5+3KjPKcI3xP63XJtX5spAnkznPdHijlIsUTpi7/9EhWqrTCekw5c5zh1K+YsVw7A==}
+  hono@4.13.26:
+    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
     engines: {node: '>=16.9.0'}
 
   hookable@5.5.3:
@@ -14443,12 +14331,8 @@ packages:
     peerDependencies:
       postcss: 8.5.28
 
-  postcss-selector-parser@7.1.4:
-    resolution: {integrity: sha512-HeP7D2wyhkR+XaK6v4W8oRF62Dsz4flyuczALJp61GckGm42u1saSSJ/0auvcBqxs3jMRFEcPK34At/0JBKdOg==}
-    engines: {node: '>=4'}
-
-  postcss-selector-parser@7.1.6:
-    resolution: {integrity: sha512-7qASPzhKF2l2KLboRZux8CCTRMdGiV08vWmyKzPz22qZ7ZjQBOeY7rNzNoCLSUiftJ7HUq0GERHmxw/t0dCdMw==}
+  postcss-selector-parser@7.1.8:
+    resolution: {integrity: sha512-4CrD1SdKVx3bWOXG6Mh5YI9s/NTEgMq4T+O0T4wj2JqGhxbi8BAPc8BJYDVrVOqXBbWGX7YMO3f3ldOSscdCew==}
     engines: {node: '>=4'}
 
   postcss-svgo@6.0.3:
@@ -14716,22 +14600,12 @@ packages:
     peerDependencies:
       react: '>=19'
 
-  react-router-dom@7.18.3:
-    resolution: {integrity: sha512-ytVbyBBM7vMfRCam25r0WMhSVSom909A8p+8m0/f1w853dz/xfFu6etAT2SEbVoSnI+ZoPRDqIsQXVT89gp7kg==}
+  react-router-dom@7.18.5:
+    resolution: {integrity: sha512-9HcfDMU6JJ/fp6gJZYGwNE6RknVGS4kBjH1HkNw959mCJi70TVwdipQWv2FEol9uGpi+SZTFtVpJPtEQfayeOw==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       react: '>=18'
       react-dom: '>=18'
-
-  react-router@7.18.3:
-    resolution: {integrity: sha512-gyXgtdr5uACJ5b1Q4udzjVV+tb/rlHIMJKuJ0e89R4Kzgz47z/rgP0dIKxktqIEUhDHluGTPJJH/wRha7CyqsA==}
-    engines: {node: '>=20.0.0'}
-    peerDependencies:
-      react: '>=18'
-      react-dom: '>=18'
-    peerDependenciesMeta:
-      react-dom:
-        optional: true
 
   react-router@7.18.5:
     resolution: {integrity: sha512-dTgvcXDOrLPrlLHrcZAqWveiK1hMSqN+rGAJzegP8HtmNkfRxOoshGWBNX3ZJ0cZjOHkRdlUJtaIhZMLLyGyPw==}
@@ -15082,8 +14956,8 @@ packages:
       typescript:
         optional: true
 
-  rsbuild-plugin-dts@1.1.2:
-    resolution: {integrity: sha512-cSTszYVgk1YgvpVvAlVvK0z49OuGe0G3sD8vmBChMJ9GWcCYN5C/MPzZNVL7UxQ4NdcFkxbll69nseoy0JWcfg==}
+  rsbuild-plugin-dts@1.1.3:
+    resolution: {integrity: sha512-vQhKcUSomm5K2xQ55vZb7vgSelpo5Ex5j9rUZSiOqQPNrpRTBQfhn2i7+nYYWFHAzaBkcYrddraVEfUR2fW7iw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@microsoft/api-extractor': ^7
@@ -18442,13 +18316,13 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.2': {}
 
-  '@csstools/selector-resolve-nested@1.1.0(postcss-selector-parser@7.1.6)':
+  '@csstools/selector-resolve-nested@1.1.0(postcss-selector-parser@7.1.8)':
     dependencies:
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
-  '@csstools/selector-specificity@3.1.1(postcss-selector-parser@7.1.6)':
+  '@csstools/selector-specificity@3.1.1(postcss-selector-parser@7.1.8)':
     dependencies:
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   '@csstools/utilities@1.0.0(postcss@8.5.28)':
     dependencies:
@@ -19690,7 +19564,7 @@ snapshots:
     transitivePeerDependencies:
       - react-dom
 
-  '@modern-js/plugin-ssg@3.8.3(@module-federation/runtime-tools@2.9.6)(@types/express@5.0.6)(@types/node@24.13.3)(core-js@3.49.0)(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@modern-js/plugin-ssg@3.8.3(@module-federation/runtime-tools@2.9.6)(@types/express@5.0.6)(@types/node@24.13.3)(core-js@3.49.0)(react-dom@19.3.1(react@19.3.1))(react-router-dom@7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@modern-js/prod-server': 3.8.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@modern-js/utils': 3.8.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -19698,7 +19572,7 @@ snapshots:
       node-mocks-http: 1.17.2(@types/express@5.0.6)(@types/node@24.13.3)
       normalize-path: 3.0.0
     optionalDependencies:
-      react-router-dom: 7.18.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react-router-dom: 7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
       - '@types/express'
@@ -19794,7 +19668,7 @@ snapshots:
       '@web-std/stream': 1.0.3
       cloneable-readable: 3.0.0
       flatted: 3.4.4
-      hono: 4.13.16
+      hono: 4.13.26
       ts-deepmerge: 8.0.0
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
@@ -19818,7 +19692,7 @@ snapshots:
       '@modern-js/types': 3.8.3
       '@modern-js/utils': 3.8.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@swc/helpers': 0.5.23
-      axios: 1.20.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+      axios: 1.21.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       connect-history-api-fallback: 2.0.0
       http-compression: 1.0.6
       minimatch: 3.1.5
@@ -22197,7 +22071,7 @@ snapshots:
 
   '@react-native/debugger-shell@0.87.1(supports-color@10.2.2)':
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       debug: 4.4.3(supports-color@10.2.2)
       fb-dotslash: 0.5.8
     transitivePeerDependencies:
@@ -22745,15 +22619,6 @@ snapshots:
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
 
-  '@rsbuild/core@2.3.5(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)':
-    dependencies:
-      '@rspack/core': 2.3.4(@module-federation/runtime-tools@2.9.6)(@swc/helpers@0.5.24)
-      '@swc/helpers': 0.5.24
-    optionalDependencies:
-      core-js: 3.49.0
-    transitivePeerDependencies:
-      - '@module-federation/runtime-tools'
-
   '@rsbuild/plugin-assets-retry@2.0.2(@rsbuild/core@2.2.0-rc.0(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0))':
     optionalDependencies:
       '@rsbuild/core': 2.2.0-rc.0(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)
@@ -23081,26 +22946,26 @@ snapshots:
       - '@module-federation/runtime-tools'
       - core-js
 
-  '@rslib/core@1.1.2(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0)(typescript@7.0.2)':
+  '@rslib/core@1.1.3(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0)(typescript@7.0.2)':
     dependencies:
       '@rsbuild/core': 2.3.10(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0)
-      rsbuild-plugin-dts: 1.1.2(@rsbuild/core@2.3.10(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0))(typescript@7.0.2)
+      rsbuild-plugin-dts: 1.1.3(@rsbuild/core@2.3.10(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0))(typescript@7.0.2)
     optionalDependencies:
       typescript: 7.0.2
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
-      - '@swc-next/parser-binding-wasm'
+      - '@swc-next/parser-wasm'
       - core-js
 
-  '@rslib/core@1.1.2(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)':
+  '@rslib/core@1.1.3(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(typescript@7.0.2)':
     dependencies:
       '@rsbuild/core': 2.3.10(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)
-      rsbuild-plugin-dts: 1.1.2(@rsbuild/core@2.3.10(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0))(typescript@7.0.2)
+      rsbuild-plugin-dts: 1.1.3(@rsbuild/core@2.3.10(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0))(typescript@7.0.2)
     optionalDependencies:
       typescript: 7.0.2
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
-      - '@swc-next/parser-binding-wasm'
+      - '@swc-next/parser-wasm'
       - core-js
 
   '@rslint/core@0.9.3(jiti@2.7.0)':
@@ -23153,9 +23018,6 @@ snapshots:
   '@rspack/binding-darwin-arm64@2.2.8':
     optional: true
 
-  '@rspack/binding-darwin-arm64@2.3.4':
-    optional: true
-
   '@rspack/binding-darwin-arm64@2.3.7':
     optional: true
 
@@ -23169,9 +23031,6 @@ snapshots:
     optional: true
 
   '@rspack/binding-darwin-x64@2.2.8':
-    optional: true
-
-  '@rspack/binding-darwin-x64@2.3.4':
     optional: true
 
   '@rspack/binding-darwin-x64@2.3.7':
@@ -23189,9 +23048,6 @@ snapshots:
   '@rspack/binding-linux-arm64-gnu@2.2.8':
     optional: true
 
-  '@rspack/binding-linux-arm64-gnu@2.3.4':
-    optional: true
-
   '@rspack/binding-linux-arm64-gnu@2.3.7':
     optional: true
 
@@ -23207,9 +23063,6 @@ snapshots:
   '@rspack/binding-linux-arm64-musl@2.2.8':
     optional: true
 
-  '@rspack/binding-linux-arm64-musl@2.3.4':
-    optional: true
-
   '@rspack/binding-linux-arm64-musl@2.3.7':
     optional: true
 
@@ -23220,9 +23073,6 @@ snapshots:
     optional: true
 
   '@rspack/binding-linux-ppc64-gnu@2.2.8':
-    optional: true
-
-  '@rspack/binding-linux-ppc64-gnu@2.3.4':
     optional: true
 
   '@rspack/binding-linux-ppc64-gnu@2.3.7':
@@ -23237,9 +23087,6 @@ snapshots:
   '@rspack/binding-linux-riscv64-gnu@2.2.8':
     optional: true
 
-  '@rspack/binding-linux-riscv64-gnu@2.3.4':
-    optional: true
-
   '@rspack/binding-linux-riscv64-gnu@2.3.7':
     optional: true
 
@@ -23252,9 +23099,6 @@ snapshots:
   '@rspack/binding-linux-riscv64-musl@2.2.8':
     optional: true
 
-  '@rspack/binding-linux-riscv64-musl@2.3.4':
-    optional: true
-
   '@rspack/binding-linux-riscv64-musl@2.3.7':
     optional: true
 
@@ -23265,9 +23109,6 @@ snapshots:
     optional: true
 
   '@rspack/binding-linux-s390x-gnu@2.2.8':
-    optional: true
-
-  '@rspack/binding-linux-s390x-gnu@2.3.4':
     optional: true
 
   '@rspack/binding-linux-s390x-gnu@2.3.7':
@@ -23285,9 +23126,6 @@ snapshots:
   '@rspack/binding-linux-x64-gnu@2.2.8':
     optional: true
 
-  '@rspack/binding-linux-x64-gnu@2.3.4':
-    optional: true
-
   '@rspack/binding-linux-x64-gnu@2.3.7':
     optional: true
 
@@ -23301,9 +23139,6 @@ snapshots:
     optional: true
 
   '@rspack/binding-linux-x64-musl@2.2.8':
-    optional: true
-
-  '@rspack/binding-linux-x64-musl@2.3.4':
     optional: true
 
   '@rspack/binding-linux-x64-musl@2.3.7':
@@ -23330,13 +23165,6 @@ snapshots:
       '@napi-rs/wasm-runtime': 1.1.6(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
     optional: true
 
-  '@rspack/binding-wasm32-wasi@2.3.4':
-    dependencies:
-      '@emnapi/core': 2.0.0-beta.3
-      '@emnapi/runtime': 2.0.0-beta.3
-      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
-    optional: true
-
   '@rspack/binding-wasm32-wasi@2.3.7':
     dependencies:
       '@emnapi/core': 2.0.0-beta.3
@@ -23356,9 +23184,6 @@ snapshots:
   '@rspack/binding-win32-arm64-msvc@2.2.8':
     optional: true
 
-  '@rspack/binding-win32-arm64-msvc@2.3.4':
-    optional: true
-
   '@rspack/binding-win32-arm64-msvc@2.3.7':
     optional: true
 
@@ -23374,9 +23199,6 @@ snapshots:
   '@rspack/binding-win32-ia32-msvc@2.2.8':
     optional: true
 
-  '@rspack/binding-win32-ia32-msvc@2.3.4':
-    optional: true
-
   '@rspack/binding-win32-ia32-msvc@2.3.7':
     optional: true
 
@@ -23390,9 +23212,6 @@ snapshots:
     optional: true
 
   '@rspack/binding-win32-x64-msvc@2.2.8':
-    optional: true
-
-  '@rspack/binding-win32-x64-msvc@2.3.4':
     optional: true
 
   '@rspack/binding-win32-x64-msvc@2.3.7':
@@ -23461,23 +23280,6 @@ snapshots:
       '@rspack/binding-win32-ia32-msvc': 2.2.8
       '@rspack/binding-win32-x64-msvc': 2.2.8
 
-  '@rspack/binding@2.3.4':
-    optionalDependencies:
-      '@rspack/binding-darwin-arm64': 2.3.4
-      '@rspack/binding-darwin-x64': 2.3.4
-      '@rspack/binding-linux-arm64-gnu': 2.3.4
-      '@rspack/binding-linux-arm64-musl': 2.3.4
-      '@rspack/binding-linux-ppc64-gnu': 2.3.4
-      '@rspack/binding-linux-riscv64-gnu': 2.3.4
-      '@rspack/binding-linux-riscv64-musl': 2.3.4
-      '@rspack/binding-linux-s390x-gnu': 2.3.4
-      '@rspack/binding-linux-x64-gnu': 2.3.4
-      '@rspack/binding-linux-x64-musl': 2.3.4
-      '@rspack/binding-wasm32-wasi': 2.3.4
-      '@rspack/binding-win32-arm64-msvc': 2.3.4
-      '@rspack/binding-win32-ia32-msvc': 2.3.4
-      '@rspack/binding-win32-x64-msvc': 2.3.4
-
   '@rspack/binding@2.3.7':
     optionalDependencies:
       '@rspack/binding-darwin-arm64': 2.3.7
@@ -23542,13 +23344,6 @@ snapshots:
     optionalDependencies:
       '@module-federation/runtime-tools': 2.9.6
       '@swc/helpers': 0.5.23
-
-  '@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.6)(@swc/helpers@0.5.24)':
-    dependencies:
-      '@rspack/binding': 2.3.4
-    optionalDependencies:
-      '@module-federation/runtime-tools': 2.9.6
-      '@swc/helpers': 0.5.24
 
   '@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.0)(@swc/helpers@0.5.24)':
     dependencies:
@@ -23728,7 +23523,7 @@ snapshots:
       react-dom: 19.2.8(react@19.2.8)
       react-lazy-with-preload: 2.2.1
       react-render-to-markdown: 19.1.0(react@19.2.8)
-      react-router-dom: 7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      react-router-dom: 7.18.5(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       rehype-external-links: 3.0.0
       rehype-raw: 7.0.0
       remark-cjk-friendly: 2.3.1(@types/mdast@4.0.4)(micromark-util-types@2.0.2)(micromark@4.0.2(supports-color@10.2.2))(unified@11.0.5)
@@ -23809,7 +23604,7 @@ snapshots:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
       react-helmet-async: 1.3.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      react-router-dom: 7.18.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      react-router-dom: 7.18.5(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
 
   '@rspress/shared@1.47.2':
     dependencies:
@@ -23820,7 +23615,7 @@ snapshots:
 
   '@rspress/shared@2.0.21(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)(supports-color@10.2.2)':
     dependencies:
-      '@rsbuild/core': 2.3.5(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)
+      '@rsbuild/core': 2.3.10(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0)
       '@shikijs/rehype': 4.4.3
       '@types/react': 19.2.18
       mdast-util-mdx-jsx: 3.2.0(supports-color@10.2.2)
@@ -24163,105 +23958,105 @@ snapshots:
 
   '@swc-next/decoder@0.2.2': {}
 
-  '@swc-next/parser-binding-darwin-arm64@0.10.1':
+  '@swc-next/parser-binding-darwin-arm64@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-darwin-arm64@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-darwin-x64@0.10.1':
+  '@swc-next/parser-binding-darwin-x64@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-darwin-x64@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-linux-arm-gnueabihf@0.10.1':
+  '@swc-next/parser-binding-linux-arm-gnueabihf@0.11.0':
     optional: true
 
-  '@swc-next/parser-binding-linux-arm64-gnu@0.10.1':
+  '@swc-next/parser-binding-linux-arm64-gnu@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-linux-arm64-gnu@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-linux-arm64-musl@0.10.1':
+  '@swc-next/parser-binding-linux-arm64-musl@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-linux-arm64-musl@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-linux-ppc64-gnu@0.10.1':
+  '@swc-next/parser-binding-linux-ppc64-gnu@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-linux-ppc64-gnu@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-linux-riscv64-gnu@0.10.1':
+  '@swc-next/parser-binding-linux-riscv64-gnu@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-linux-riscv64-gnu@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-linux-riscv64-musl@0.10.1':
+  '@swc-next/parser-binding-linux-riscv64-musl@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-linux-riscv64-musl@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-linux-s390x-gnu@0.10.1':
+  '@swc-next/parser-binding-linux-s390x-gnu@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-linux-s390x-gnu@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-linux-x64-gnu@0.10.1':
+  '@swc-next/parser-binding-linux-x64-gnu@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-linux-x64-gnu@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-linux-x64-musl@0.10.1':
+  '@swc-next/parser-binding-linux-x64-musl@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-linux-x64-musl@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-win32-arm64-msvc@0.10.1':
+  '@swc-next/parser-binding-win32-arm64-msvc@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-win32-arm64-msvc@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-win32-ia32-msvc@0.10.1':
+  '@swc-next/parser-binding-win32-ia32-msvc@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-win32-ia32-msvc@0.2.2':
     optional: true
 
-  '@swc-next/parser-binding-win32-x64-msvc@0.10.1':
+  '@swc-next/parser-binding-win32-x64-msvc@0.11.0':
     optional: true
 
   '@swc-next/parser-binding-win32-x64-msvc@0.2.2':
     optional: true
 
-  '@swc-next/parser@0.10.1':
+  '@swc-next/parser@0.11.0':
     dependencies:
-      '@swc-next/types': 0.10.1
+      '@swc-next/types': 0.11.0
     optionalDependencies:
-      '@swc-next/parser-binding-darwin-arm64': 0.10.1
-      '@swc-next/parser-binding-darwin-x64': 0.10.1
-      '@swc-next/parser-binding-linux-arm-gnueabihf': 0.10.1
-      '@swc-next/parser-binding-linux-arm64-gnu': 0.10.1
-      '@swc-next/parser-binding-linux-arm64-musl': 0.10.1
-      '@swc-next/parser-binding-linux-ppc64-gnu': 0.10.1
-      '@swc-next/parser-binding-linux-riscv64-gnu': 0.10.1
-      '@swc-next/parser-binding-linux-riscv64-musl': 0.10.1
-      '@swc-next/parser-binding-linux-s390x-gnu': 0.10.1
-      '@swc-next/parser-binding-linux-x64-gnu': 0.10.1
-      '@swc-next/parser-binding-linux-x64-musl': 0.10.1
-      '@swc-next/parser-binding-win32-arm64-msvc': 0.10.1
-      '@swc-next/parser-binding-win32-ia32-msvc': 0.10.1
-      '@swc-next/parser-binding-win32-x64-msvc': 0.10.1
+      '@swc-next/parser-binding-darwin-arm64': 0.11.0
+      '@swc-next/parser-binding-darwin-x64': 0.11.0
+      '@swc-next/parser-binding-linux-arm-gnueabihf': 0.11.0
+      '@swc-next/parser-binding-linux-arm64-gnu': 0.11.0
+      '@swc-next/parser-binding-linux-arm64-musl': 0.11.0
+      '@swc-next/parser-binding-linux-ppc64-gnu': 0.11.0
+      '@swc-next/parser-binding-linux-riscv64-gnu': 0.11.0
+      '@swc-next/parser-binding-linux-riscv64-musl': 0.11.0
+      '@swc-next/parser-binding-linux-s390x-gnu': 0.11.0
+      '@swc-next/parser-binding-linux-x64-gnu': 0.11.0
+      '@swc-next/parser-binding-linux-x64-musl': 0.11.0
+      '@swc-next/parser-binding-win32-arm64-msvc': 0.11.0
+      '@swc-next/parser-binding-win32-ia32-msvc': 0.11.0
+      '@swc-next/parser-binding-win32-x64-msvc': 0.11.0
 
   '@swc-next/parser@0.2.2':
     dependencies:
@@ -24281,9 +24076,9 @@ snapshots:
       '@swc-next/parser-binding-win32-ia32-msvc': 0.2.2
       '@swc-next/parser-binding-win32-x64-msvc': 0.2.2
 
-  '@swc-next/types@0.10.1': {}
+  '@swc-next/types@0.11.0': {}
 
-  '@swc-next/walker@0.10.1': {}
+  '@swc-next/walker@0.11.0': {}
 
   '@swc/cli@0.8.1(@swc/core@1.16.1(@swc/helpers@0.5.23))(chokidar@5.0.0)(supports-color@10.2.2)':
     dependencies:
@@ -24598,7 +24393,7 @@ snapshots:
 
   '@tanstack/devtools-event-client@0.5.0': {}
 
-  '@tanstack/devtools@0.17.0(csstype@3.2.3)':
+  '@tanstack/devtools@0.17.2(csstype@3.2.3)':
     dependencies:
       '@neodrag/core': 3.0.0-next.11
       '@tanstack/devtools-client': 0.0.8
@@ -24614,9 +24409,9 @@ snapshots:
 
   '@tanstack/query-core@5.102.8': {}
 
-  '@tanstack/react-devtools@0.10.15(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@tanstack/react-devtools@0.10.17(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@tanstack/devtools': 0.17.0(csstype@3.2.3)
+      '@tanstack/devtools': 0.17.2(csstype@3.2.3)
       '@types/react': 19.2.18
       '@types/react-dom': 19.2.7(@types/react@19.2.18)
       react: 19.3.1
@@ -26372,12 +26167,21 @@ snapshots:
     dependencies:
       possible-typed-array-names: 1.1.0
 
-  axios@1.20.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2):
+  axios@1.21.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2):
     dependencies:
       follow-redirects: 1.16.2(debug@4.4.3(supports-color@10.2.2))
       form-data: 4.0.6
       https-proxy-agent: 5.0.1(supports-color@10.2.2)
       proxy-from-env: 2.1.0
+    transitivePeerDependencies:
+      - debug
+      - supports-color
+
+  axios@1.22.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2):
+    dependencies:
+      follow-redirects: 1.16.2(debug@4.4.3(supports-color@10.2.2))
+      form-data: 4.0.6
+      https-proxy-agent: 5.0.1(supports-color@10.2.2)
     transitivePeerDependencies:
       - debug
       - supports-color
@@ -27002,9 +26806,9 @@ snapshots:
   cross-env@10.1.0:
     dependencies:
       '@epic-web/invariant': 1.0.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -27750,7 +27554,7 @@ snapshots:
       '@types/estree': 1.0.10
       ajv: 6.14.0
       chalk: 4.1.2
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       debug: 4.4.3(supports-color@10.2.2)
       escape-string-regexp: 4.0.0
       eslint-scope: 8.4.0
@@ -27888,7 +27692,7 @@ snapshots:
 
   execa@5.1.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       get-stream: 6.0.1
       human-signals: 2.1.0
       is-stream: 2.0.1
@@ -27900,7 +27704,7 @@ snapshots:
 
   execa@8.0.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       get-stream: 8.0.1
       human-signals: 5.0.0
       is-stream: 3.0.0
@@ -27913,7 +27717,7 @@ snapshots:
   execa@9.6.1:
     dependencies:
       '@sindresorhus/merge-streams': 4.0.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       figures: 6.1.0
       get-stream: 9.0.1
       human-signals: 8.0.1
@@ -28165,7 +27969,7 @@ snapshots:
 
   foreground-child@3.3.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       signal-exit: 4.1.0
 
   form-data-encoder@4.1.0: {}
@@ -28604,7 +28408,7 @@ snapshots:
     dependencies:
       react-is: 16.13.1
 
-  hono@4.13.16: {}
+  hono@4.13.26: {}
 
   hookable@5.5.3: {}
 
@@ -32067,7 +31871,7 @@ snapshots:
   postcss-calc@10.1.1(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
       postcss-value-parser: 4.2.0
 
   postcss-calc@11.2.3(postcss@8.5.28):
@@ -32078,7 +31882,7 @@ snapshots:
   postcss-calc@9.0.1(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
       postcss-value-parser: 4.2.0
 
   postcss-colormin@6.1.0(postcss@8.5.28):
@@ -32125,7 +31929,7 @@ snapshots:
   postcss-discard-comments@7.0.5(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.8
 
   postcss-discard-duplicates@6.0.3(postcss@8.5.28):
     dependencies:
@@ -32209,7 +32013,7 @@ snapshots:
       caniuse-api: 3.0.0
       cssnano-utils: 4.0.2(postcss@8.5.28)
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-merge-rules@7.0.7(postcss@8.5.28):
     dependencies:
@@ -32217,7 +32021,7 @@ snapshots:
       caniuse-api: 3.0.0
       cssnano-utils: 5.0.1(postcss@8.5.28)
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.8
 
   postcss-minify-font-values@6.1.0(postcss@8.5.28):
     dependencies:
@@ -32260,20 +32064,20 @@ snapshots:
   postcss-minify-selectors@6.0.4(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-minify-selectors@7.0.5(postcss@8.5.28):
     dependencies:
       cssesc: 3.0.0
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.8
 
   postcss-nesting@12.1.5(postcss@8.5.28):
     dependencies:
-      '@csstools/selector-resolve-nested': 1.1.0(postcss-selector-parser@7.1.6)
-      '@csstools/selector-specificity': 3.1.1(postcss-selector-parser@7.1.6)
+      '@csstools/selector-resolve-nested': 1.1.0(postcss-selector-parser@7.1.8)
+      '@csstools/selector-specificity': 3.1.1(postcss-selector-parser@7.1.8)
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-normalize-charset@6.0.2(postcss@8.5.28):
     dependencies:
@@ -32403,14 +32207,8 @@ snapshots:
       postcss: 8.5.28
       postcss-value-parser: 4.2.0
 
-  postcss-selector-parser@7.1.4:
+  postcss-selector-parser@7.1.8:
     dependencies:
-      cssesc: 3.0.0
-      util-deprecate: 1.0.2
-
-  postcss-selector-parser@7.1.6:
-    dependencies:
-      cssesc: 3.0.0
       util-deprecate: 1.0.2
 
   postcss-svgo@6.0.3(postcss@8.5.28):
@@ -32428,12 +32226,12 @@ snapshots:
   postcss-unique-selectors@6.0.4(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-unique-selectors@7.0.4(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.8
 
   postcss-value-parser@4.2.0: {}
 
@@ -32739,25 +32537,25 @@ snapshots:
       react: 19.2.8
       react-reconciler: 0.33.0(react@19.2.8)
 
-  react-router-dom@7.18.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
+  react-router-dom@7.18.5(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
     dependencies:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
-      react-router: 7.18.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      react-router: 7.18.5(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
 
-  react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
+  react-router-dom@7.18.5(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
     dependencies:
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
-      react-router: 7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      react-router: 7.18.5(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
 
-  react-router-dom@7.18.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  react-router-dom@7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-      react-router: 7.18.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react-router: 7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  react-router@7.18.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
+  react-router@7.18.5(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
     dependencies:
       cookie: 1.1.1
       react: 18.3.1
@@ -32765,21 +32563,13 @@ snapshots:
     optionalDependencies:
       react-dom: 18.3.1(react@18.3.1)
 
-  react-router@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
+  react-router@7.18.5(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
     dependencies:
       cookie: 1.1.1
       react: 19.2.8
       set-cookie-parser: 2.7.2
     optionalDependencies:
       react-dom: 19.2.8(react@19.2.8)
-
-  react-router@7.18.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
-    dependencies:
-      cookie: 1.1.1
-      react: 19.3.1
-      set-cookie-parser: 2.7.2
-    optionalDependencies:
-      react-dom: 19.3.1(react@19.3.1)
 
   react-router@7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
@@ -33357,15 +33147,15 @@ snapshots:
     optionalDependencies:
       typescript: 7.0.2
 
-  rsbuild-plugin-dts@1.1.2(@rsbuild/core@2.3.10(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0))(typescript@7.0.2):
+  rsbuild-plugin-dts@1.1.3(@rsbuild/core@2.3.10(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0))(typescript@7.0.2):
     dependencies:
       '@rsbuild/core': 2.3.10(@module-federation/runtime-tools@2.9.0)(core-js@3.49.0)
-      '@swc-next/parser': 0.10.1
-      '@swc-next/walker': 0.10.1
+      '@swc-next/parser': 0.11.0
+      '@swc-next/walker': 0.11.0
     optionalDependencies:
       typescript: 7.0.2
     transitivePeerDependencies:
-      - '@swc-next/parser-binding-wasm'
+      - '@swc-next/parser-wasm'
 
   rsbuild-plugin-rsc@0.1.1(@rsbuild/core@2.2.0-rc.0(@module-federation/runtime-tools@2.9.6)(core-js@3.49.0))(react-server-dom-rspack@0.1.0(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.6)(@swc/helpers@0.5.23))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)):
     dependencies:
@@ -34157,13 +33947,13 @@ snapshots:
     dependencies:
       browserslist: 4.29.4
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   stylehacks@7.0.7(postcss@8.5.28):
     dependencies:
       browserslist: 4.29.4
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.4
+      postcss-selector-parser: 7.1.8
 
   super-regex@1.1.0:
     dependencies:
@@ -35445,7 +35235,7 @@ snapshots:
     dependencies:
       '@discoveryjs/json-ext': 1.1.0
       commander: 14.0.3
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       envinfo: 7.21.0
       import-local: 3.2.0
       interpret: 3.1.1
@@ -35461,7 +35251,7 @@ snapshots:
     dependencies:
       '@discoveryjs/json-ext': 1.1.0
       commander: 14.0.3
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       envinfo: 7.21.0
       import-local: 3.2.0
       interpret: 3.1.1

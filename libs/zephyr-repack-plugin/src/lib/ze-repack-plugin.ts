@@ -42,13 +42,13 @@ export class ZeRepackPlugin {
   #options: ZephyrRepackPluginOptions;
 
   constructor(options: Omit<ZephyrRepackPluginOptions, 'pluginName'>) {
-    assertNativeBuildTarget(options.target, 'ZeRepackPlugin target', 'repack');
+    assertNativeBuildTarget(options.target, 'ZeRepackPlugin target');
     this.#options = Object.assign({ pluginName }, options);
   }
 
   apply(compiler: Compiler): void {
     const engineTarget = this.#options.zephyr_engine.env.target;
-    assertNativeBuildTarget(engineTarget, 'ZeRepackPlugin engine target', 'repack');
+    assertNativeBuildTarget(engineTarget, 'ZeRepackPlugin engine target');
     if (engineTarget !== this.#options.target) {
       throw new TypeError(
         `ZeRepackPlugin engine target must match target ${JSON.stringify(

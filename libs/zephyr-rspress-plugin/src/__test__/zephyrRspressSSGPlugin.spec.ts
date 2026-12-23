@@ -9,9 +9,13 @@
 //     Then the plugin throws a TypeError that points to ze-cli
 //     And the "worker" literal is a compile-time error for typed callers
 //
-//   Scenario: existing targets keep working
-//     Given a caller passes target "web" or "tap-app"
-//     Then the target guard does not throw
+//   Scenario: the plugin rejects the retired tap-app target
+//     Given an untyped caller passes target "tap-app"
+//     Then the plugin throws before doing any work
+//
+//   Scenario: supported targets keep working
+//     Given a caller passes target "web", "ios" or "android"
+//     Then the target is forwarded and the Rspress rewrite still runs
 //
 // The remaining scenarios in this file cover the plugin lifecycle and are described by the test names.
 import { beforeEach, describe, expect, it, rs } from '@rstest/core';
@@ -94,13 +98,22 @@ describe('zephyrRspressSSGPlugin', () => {
     expect(ZephyrEngine.defer_create).not.toHaveBeenCalled();
   });
 
-  it('forwards tap-app through the SSG engine creation path', () => {
-    zephyrRspressSSGPlugin({ outDir: 'custom-out' }, { target: 'tap-app' });
+  it('rejects the retired tap-app target before creating an SSG engine', () => {
+    expect(() =>
+      zephyrRspressSSGPlugin({ outDir: 'custom-out' }, { target: 'tap-app' as never })
+    ).toThrow(
+      'zephyrRspressSSGPlugin({ target }) must be one of web, ios, android; received "tap-app".'
+    );
+    expect(ZephyrEngine.defer_create).not.toHaveBeenCalled();
+  });
+
+  it('forwards the target through the SSG engine creation path', () => {
+    zephyrRspressSSGPlugin({ outDir: 'custom-out' }, { target: 'ios' });
 
     expect(mockZephyrDefer).toHaveBeenCalledWith({
       builder: 'rspack',
       context: path.resolve(),
-      target: 'tap-app',
+      target: 'ios',
     });
   });
 
@@ -111,6 +124,7 @@ describe('zephyrRspressSSGPlugin', () => {
     const plugin = zephyrRspressSSGPlugin({ outDir: 'dist' });
     await plugin.afterBuild?.();
 
+    expect(walkFiles).toHaveBeenCalledWith(path.resolve('dist'));
     expect(rewriteRspressModuleFederationAssets).toHaveBeenCalledWith(
       path.resolve('dist'),
       mockFiles
@@ -123,47 +137,40 @@ describe('zephyrRspressSSGPlugin', () => {
     });
   });
 
-  it('preserves SDK-locked tap-app output by skipping the Rspress rewrite', async () => {
-    const mockFiles = ['manifest.tap.json', 'targets/desktop/remoteEntry.mjs'];
-    (walkFiles as Mock).mockResolvedValue(mockFiles);
+  it.each(['web', 'ios', 'android'] as const)(
+    'rewrites Rspress federation assets for the %s target',
+    async (target) => {
+      const mockFiles = ['index.html', 'remoteEntry.js'];
+      (walkFiles as Mock).mockResolvedValue(mockFiles);
 
-    const plugin = zephyrRspressSSGPlugin({ outDir: 'dist' }, { target: 'tap-app' });
-    await plugin.afterBuild?.();
+      const plugin = zephyrRspressSSGPlugin({ outDir: 'dist' }, { target });
+      await plugin.afterBuild?.();
 
-    expect(rewriteRspressModuleFederationAssets).not.toHaveBeenCalled();
-    expect(walkFiles).toHaveBeenCalledWith(path.resolve('dist'), '', 'tap-app');
-    expect(showFiles).toHaveBeenCalledWith(path.resolve('dist'), mockFiles);
-    expect(setupZeDeploy).toHaveBeenCalledWith({
-      deferEngine: mockEngine,
-      outDir: path.resolve('dist'),
-      files: mockFiles,
-    });
-  });
+      expect(walkFiles).toHaveBeenCalledWith(path.resolve('dist'));
+      expect(rewriteRspressModuleFederationAssets).toHaveBeenCalledWith(
+        path.resolve('dist'),
+        mockFiles
+      );
+    }
+  );
 
   it('forwards every federation configuration to the SSG deployment', async () => {
-    const mockFiles = [
-      'manifest.tap.json',
-      'targets/desktop/remoteEntry.mjs',
-      'static/ssg-node.js',
-    ];
+    const mockFiles = ['index.html', 'remoteEntry.js', 'static/ssg-node.js'];
     const mfConfig = [
       {
         name: 'RspackModuleFederationPlugin',
         apply() {},
-        _options: { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
+        _options: { name: 'docs', filename: 'remoteEntry.js' },
       },
       {
         name: 'RspackModuleFederationPlugin',
         apply() {},
-        _options: { name: 'worker', filename: 'targets/worker/remoteEntry.mjs' },
+        _options: { name: 'docs_worker', filename: 'static/worker/remoteEntry.js' },
       },
     ];
     (walkFiles as Mock).mockResolvedValue(mockFiles);
 
-    const plugin = zephyrRspressSSGPlugin(
-      { outDir: 'dist' },
-      { target: 'tap-app', mfConfig }
-    );
+    const plugin = zephyrRspressSSGPlugin({ outDir: 'dist' }, { mfConfig });
     await plugin.afterBuild?.();
 
     expect(setupZeDeploy).toHaveBeenCalledWith(

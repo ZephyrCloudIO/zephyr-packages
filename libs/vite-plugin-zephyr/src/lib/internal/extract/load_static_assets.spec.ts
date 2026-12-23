@@ -21,46 +21,6 @@ describe('loadStaticAssets', () => {
     rs.clearAllMocks();
   });
 
-  it('rejects public and static assets with different bytes at the same path', async () => {
-    mockLoadPublicDir.mockResolvedValue([
-      {
-        type: 'asset',
-        fileName: 'manifest.tap.lock',
-        source: Buffer.from([0x00, 0xff]),
-      },
-    ] as never);
-    mockLoadStaticEntries.mockResolvedValue([
-      {
-        type: 'asset',
-        fileName: 'manifest.tap.lock',
-        source: Buffer.from([0x00, 0xfe]),
-      },
-    ] as never);
-
-    await expect(loadStaticAssets({ ...options, target: 'tap-app' })).rejects.toThrow(
-      'Vite emitted conflicting assets for "manifest.tap.lock".'
-    );
-  });
-
-  it('retains one copy when public and static assets have identical bytes', async () => {
-    const asset = {
-      type: 'asset' as const,
-      fileName: 'manifest.tap.lock',
-      source: Buffer.from([0x00, 0xff]),
-    };
-    mockLoadPublicDir.mockResolvedValue([asset] as never);
-    mockLoadStaticEntries.mockResolvedValue([
-      {
-        ...asset,
-        source: Buffer.from(asset.source),
-      },
-    ] as never);
-
-    await expect(loadStaticAssets({ ...options, target: 'tap-app' })).resolves.toEqual({
-      'manifest.tap.lock': asset,
-    });
-  });
-
   it('keeps the output-directory asset for conventional Vite builds', async () => {
     const publicAsset = {
       type: 'asset' as const,
@@ -80,43 +40,34 @@ describe('loadStaticAssets', () => {
     });
   });
 
-  it('threads the TAP target to every filesystem-backed asset source', async () => {
-    mockLoadPublicDir.mockResolvedValue([]);
+  it('skips the public directory when Vite has none configured', async () => {
     mockLoadStaticEntries.mockResolvedValue([]);
 
-    await loadStaticAssets({ ...options, target: 'tap-app' });
+    await loadStaticAssets({ root: '/repo', outDir: '/repo/dist' });
 
-    expect(mockLoadPublicDir).toHaveBeenCalledWith({
-      outDir: '/repo/dist',
-      publicDir: '/repo/public',
-      target: 'tap-app',
-    });
+    expect(mockLoadPublicDir).not.toHaveBeenCalled();
     expect(mockLoadStaticEntries).toHaveBeenCalledWith({
       root: '/repo',
       outDir: '/repo/dist',
-      target: 'tap-app',
     });
   });
 
-  it('rejects a TAP alias before identical bytes can collapse into its canonical path', async () => {
-    const bytes = Buffer.from([0x00, 0xff]);
-    mockLoadPublicDir.mockResolvedValue([
-      {
-        type: 'asset',
-        fileName: 'tap/asset-lock.json',
-        source: bytes,
-      },
-    ] as never);
-    mockLoadStaticEntries.mockResolvedValue([
-      {
-        type: 'asset',
-        fileName: 'tap\\asset-lock.json',
-        source: Buffer.from(bytes),
-      },
-    ] as never);
+  it('keys assets by forward-slash paths so Windows spellings collapse', async () => {
+    const publicAsset = {
+      type: 'asset' as const,
+      fileName: 'assets\\logo.svg',
+      source: 'public copy',
+    };
+    const outputAsset = {
+      type: 'asset' as const,
+      fileName: 'assets/logo.svg',
+      source: 'emitted copy',
+    };
+    mockLoadPublicDir.mockResolvedValue([publicAsset] as never);
+    mockLoadStaticEntries.mockResolvedValue([outputAsset] as never);
 
-    await expect(loadStaticAssets({ ...options, target: 'tap-app' })).rejects.toThrow(
-      'canonical snapshot spelling'
-    );
+    await expect(loadStaticAssets(options)).resolves.toEqual({
+      'assets/logo.svg': outputAsset,
+    });
   });
 });

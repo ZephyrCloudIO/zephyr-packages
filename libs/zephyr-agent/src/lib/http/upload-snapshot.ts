@@ -8,6 +8,7 @@ import { ZeErrors, ZephyrError } from '../errors';
 import { ze_log } from '../logging';
 import type { EnvironmentConfig } from '../node-persist/upload-provider-options';
 import { makeRequest } from './http-request';
+import { additionalUploadTargets } from './upload-targets';
 
 const MAX_SNAPSHOT_TARGET_CONCURRENCY = 3;
 
@@ -19,10 +20,6 @@ interface SnapshotTargetConfiguration {
 interface SnapshotUploadTarget {
   edgeUrl: string;
   snapshot: Snapshot;
-}
-
-function canonicalEdgeUrl(edgeUrl: string): string {
-  return new URL(edgeUrl).toString();
 }
 
 function snapshotForTarget(snapshot: Snapshot, edgeUrl: string): Snapshot {
@@ -54,34 +51,14 @@ export function createSnapshotUploadTargets(
   snapshot: Snapshot,
   config: SnapshotTargetConfiguration
 ): SnapshotUploadTarget[] {
-  const targets = new Map<string, SnapshotUploadTarget>();
-
-  const addTarget = (edgeUrl: string, targetSnapshot: Snapshot) => {
-    const canonicalUrl = canonicalEdgeUrl(edgeUrl);
-    if (targets.has(canonicalUrl)) {
-      return;
-    }
-
-    targets.set(canonicalUrl, {
-      edgeUrl,
-      snapshot: snapshotForTarget(targetSnapshot, edgeUrl),
-    });
-  };
-
-  // Keep the primary edge first; sort named environments so request order and duplicate
-  // resolution do not depend on object insertion order from the API response.
-  addTarget(config.EDGE_URL, snapshot);
   const environmentSnapshot = withoutStore(snapshot);
-  for (const [, target] of Object.entries(config.ENVIRONMENTS ?? {}).sort(
-    ([left], [right]) => left.localeCompare(right)
-  )) {
-    addTarget(target.edgeUrl, environmentSnapshot);
-  }
-
-  return [...targets.values()].map(({ edgeUrl, snapshot: targetSnapshot }) => ({
-    edgeUrl,
-    snapshot: targetSnapshot,
-  }));
+  return [
+    { edgeUrl: config.EDGE_URL, snapshot: snapshotForTarget(snapshot, config.EDGE_URL) },
+    ...additionalUploadTargets(config).map(([, { edgeUrl }]) => ({
+      edgeUrl,
+      snapshot: snapshotForTarget(environmentSnapshot, edgeUrl),
+    })),
+  ];
 }
 
 export async function uploadSnapshot({

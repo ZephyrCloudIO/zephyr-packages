@@ -6,7 +6,6 @@ const mocks = rs.hoisted(() => ({
   makeRequest: rs.fn(),
   updateHashList: rs.fn(),
   zeUploadSnapshot: rs.fn(),
-  fallbackUploadAssets: rs.fn(),
   uploadBuildStatsAndEnableEnvs: rs.fn(),
 }));
 
@@ -23,11 +22,11 @@ rs.mock('../edge-hash-list/distributed-hash-control', () => ({
 }));
 rs.mock('../edge-actions', () => ({ zeUploadSnapshot: mocks.zeUploadSnapshot }));
 rs.mock('./upload-base', () => ({
-  uploadAssets: mocks.fallbackUploadAssets,
   uploadBuildStatsAndEnableEnvs: mocks.uploadBuildStatsAndEnableEnvs,
 }));
 
 import { awsUploadStrategy } from './aws-upload.strategy';
+import { createHttpResponseError } from '../http/http-failure';
 
 function createAssets(count: number): {
   assetsMap: ZeBuildAssetsMap;
@@ -51,6 +50,7 @@ function createAssets(count: number): {
 
 describe('awsUploadStrategy', () => {
   const appConfig = {
+    PLATFORM: 'aws',
     application_uid: 'app-id',
     EDGE_URL: 'https://edge.example',
     jwt: 'write-token',
@@ -62,6 +62,100 @@ describe('awsUploadStrategy', () => {
     mocks.zeUploadSnapshot.mockResolvedValue('https://edge.example/version');
     mocks.uploadBuildStatsAndEnableEnvs.mockResolvedValue(undefined);
     mocks.updateHashList.mockResolvedValue(undefined);
+  });
+
+  it('tracks signing skips and bucket 413s separately and caches only stored files', async () => {
+    const assets = createAssets(3);
+    assets.missingAssets[0].size = 30_000_000;
+    const logger = rs.fn();
+    mocks.makeRequest.mockImplementation(async (url, opts) => {
+      if (opts.method === 'PUT') {
+        return [
+          false,
+          createHttpResponseError({
+            method: 'PUT',
+            url: 'https://bucket.example',
+            status: 413,
+            content: 'large',
+          }),
+        ];
+      }
+      if (url instanceof URL) return [true, null, {}];
+      if (url.query.hash === 'hash-0')
+        return [
+          true,
+          null,
+          {
+            message: 'skipped',
+            outcome: 'skipped_too_large',
+            size_bytes: 30_000_000,
+            limit_bytes: 20_971_520,
+          },
+        ];
+      if (url.query.hash === 'hash-1')
+        return [
+          true,
+          null,
+          { url: 'https://bucket.example', contentType: 'application/octet-stream' },
+        ];
+      return [true, null, { outcome: 'skipped_existing' }];
+    });
+    await awsUploadStrategy(
+      {
+        application_uid: 'app-id',
+        application_configuration: Promise.resolve(appConfig),
+        logger: Promise.resolve(logger),
+      } as never,
+      { snapshot: {} as never, getDashData: rs.fn(), assets }
+    );
+    expect(mocks.updateHashList).toHaveBeenCalledWith('app-id', ['hash-2']);
+    expect(mocks.zeUploadSnapshot).toHaveBeenCalledTimes(1);
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'warn',
+        data: expect.objectContaining({
+          provider: 'aws',
+          limit_bytes: 20_971_520,
+          file_name: 'assets/0.js',
+        }),
+      })
+    );
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'warn',
+        data: expect.objectContaining({ http_status: 413, file_name: 'assets/1.js' }),
+      })
+    );
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'info',
+        data: expect.objectContaining({ assets_skipped_too_large: 2 }),
+      })
+    );
+  });
+
+  it('still fails when a 413 rejects the signing request itself', async () => {
+    mocks.makeRequest.mockResolvedValueOnce([true, null, {}]).mockResolvedValueOnce([
+      false,
+      createHttpResponseError({
+        method: 'POST',
+        url: 'https://edge.example/upload',
+        status: 413,
+        content: 'rejected',
+      }),
+    ]);
+    await expect(
+      awsUploadStrategy(
+        {
+          application_uid: 'app-id',
+          application_configuration: Promise.resolve(appConfig),
+          logger: Promise.resolve(rs.fn()),
+        } as never,
+        { snapshot: {} as never, getDashData: rs.fn(), assets: createAssets(1) }
+      )
+    ).rejects.toThrow();
+    expect(mocks.updateHashList).not.toHaveBeenCalled();
+    expect(mocks.zeUploadSnapshot).not.toHaveBeenCalled();
   });
 
   it('sends bytes only to the presigned PUT and bounds parallel uploads', async () => {

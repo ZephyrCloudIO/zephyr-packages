@@ -42,7 +42,7 @@ function setupCompiler(existingAsset?: unknown) {
 }
 
 describe('setupManifestEmission', () => {
-  it('preserves a TAP SDK-emitted content-locked manifest', async () => {
+  it('preserves a manifest another plugin already emitted', async () => {
     const existing = { name: ZEPHYR_MANIFEST_FILENAME };
     const { callback, compilation } = setupCompiler(existing);
 

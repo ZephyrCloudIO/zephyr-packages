@@ -31,6 +31,7 @@ import {
   type PendingList,
 } from '../lib/deployment/deploy-pending';
 import { getUploadStrategy } from '../lib/deployment/get-upload-strategy';
+import type { SkippedFile } from '../lib/edge-actions/upload-log-data';
 import { get_hash_list } from '../lib/edge-hash-list/distributed-hash-control';
 import { get_missing_assets } from '../lib/edge-hash-list/get-missing-assets';
 import { getApplicationConfiguration } from '../lib/edge-requests/get-application-configuration';
@@ -164,6 +165,8 @@ export interface ZephyrBuildHooks {
 
 export interface DeploymentInfo {
   url: string;
+  /** Size refusals on this deployment. The hook runs after targets can move. */
+  skippedFiles: SkippedFile[];
   snapshotId: string | null;
   snapshot: Snapshot;
   federatedDependencies: ZeResolvedDependency[];
@@ -219,6 +222,8 @@ export class ZephyrEngine {
   target_urls: string[] | null = null;
   /** Environments waiting for a deploy approval, set when build stats are uploaded. */
   pending_approvals: PendingList | null = null;
+  /** Size refusals for this build only, one per affected file and edge. */
+  skipped_files?: SkippedFile[];
   // time it took to finish uploading build stats
   build_stats_time: number | null = null;
   // Store snapshot with env vars for use in buildStats
@@ -867,6 +872,9 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
           const snapshotId = await zephyr_engine.snapshotId;
           const deploymentInfo: DeploymentInfo = {
             url: zephyr_engine.version_url,
+            skippedFiles: (zephyr_engine.skipped_files ?? []).map((file) => ({
+              ...file,
+            })),
             snapshotId,
             snapshot,
             federatedDependencies: zephyr_engine.federated_dependencies || [],
@@ -919,6 +927,7 @@ function resetBuildState(zephyr_engine: ZephyrEngine): void {
   zephyr_engine.version_url = null;
   zephyr_engine.target_urls = null;
   zephyr_engine.pending_approvals = null;
+  zephyr_engine.skipped_files = undefined;
   zephyr_engine.build_start_time = null;
   zephyr_engine.build_stats_time = null;
   zephyr_engine.snapshot_with_envs = null;

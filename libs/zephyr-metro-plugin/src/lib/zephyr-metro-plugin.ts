@@ -66,7 +66,7 @@ export class ZephyrMetroPlugin {
   zephyr_engine!: ZephyrEngine;
 
   constructor(props: ZephyrCommandWrapperConfig) {
-    assertNativeBuildTarget(props.platform, 'ZephyrMetroPlugin platform', 'metro');
+    assertNativeBuildTarget(props.platform, 'ZephyrMetroPlugin platform');
     this.#config = props;
   }
 
@@ -325,7 +325,7 @@ export class ZephyrMetroPlugin {
 
   private assertEngineTargetMatchesPlatform(): void {
     const engineTarget = this.zephyr_engine.env.target;
-    assertNativeBuildTarget(engineTarget, 'ZephyrMetroPlugin engine target', 'metro');
+    assertNativeBuildTarget(engineTarget, 'ZephyrMetroPlugin engine target');
 
     if (engineTarget !== this.#config.platform) {
       throw new TypeError(

@@ -16,41 +16,31 @@ describe('walkFiles', () => {
   it('normalizes Windows relative paths to POSIX snapshot keys before asset mapping', async () => {
     (readDirRecursive as Mock).mockResolvedValue([
       {
-        fullPath: 'C:\\package\\dist\\targets\\desktop\\remoteEntry.mjs',
-        relativePath: 'targets\\desktop\\remoteEntry.mjs',
+        fullPath: 'C:\\package\\dist\\static\\js\\remoteEntry.js',
+        relativePath: 'static\\js\\remoteEntry.js',
       },
       {
-        fullPath: 'C:\\package\\dist\\manifest.tap.json',
-        relativePath: 'manifest.tap.json',
+        fullPath: 'C:\\package\\dist\\index.html',
+        relativePath: 'index.html',
       },
     ]);
 
     await expect(walkFiles('C:\\package\\dist', 'package\\artifacts')).resolves.toEqual([
-      'package/artifacts/targets/desktop/remoteEntry.mjs',
-      'package/artifacts/manifest.tap.json',
+      'package/artifacts/static/js/remoteEntry.js',
+      'package/artifacts/index.html',
     ]);
     expect(readDirRecursive).toHaveBeenCalledWith('C:\\package\\dist');
   });
 
-  it('uses the complete fail-closed reader for tap-app output', async () => {
+  it('returns unprefixed relative paths from the default reader', async () => {
     (readDirRecursive as Mock).mockResolvedValue([
       {
-        fullPath: '/dist/node_modules/runtime/opaque.bin',
-        relativePath: 'node_modules/runtime/opaque.bin',
-      },
-      {
-        fullPath: '/dist/remoteEntry.mjs.map',
-        relativePath: 'remoteEntry.mjs.map',
+        fullPath: '/dist/static/js/main.js',
+        relativePath: 'static/js/main.js',
       },
     ]);
 
-    await expect(walkFiles('/dist', '', 'tap-app')).resolves.toEqual([
-      'node_modules/runtime/opaque.bin',
-      'remoteEntry.mjs.map',
-    ]);
-    expect(readDirRecursive).toHaveBeenCalledWith('/dist', {
-      includeIgnoredPaths: true,
-      failOnError: true,
-    });
+    await expect(walkFiles('/dist')).resolves.toEqual(['static/js/main.js']);
+    expect(readDirRecursive).toHaveBeenCalledWith('/dist');
   });
 });

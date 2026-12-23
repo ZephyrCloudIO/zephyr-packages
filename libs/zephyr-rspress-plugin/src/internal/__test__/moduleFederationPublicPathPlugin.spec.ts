@@ -129,23 +129,23 @@ describe('moduleFederationPublicPathPlugin', () => {
     const [{ handler }] = onBeforeCreateCompiler.mock.calls[0] as [
       { handler: (args: { bundlerConfigs: unknown[] }) => void },
     ];
-    const desktop = remotePlugin({
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
+    const docs = remotePlugin({
+      name: 'docs',
+      filename: 'remoteEntry.js',
     });
     const ssg = remotePlugin({
-      name: 'desktop',
-      filename: 'targets/ssg/remoteEntry.mjs',
+      name: 'docs',
+      filename: 'ssg/remoteEntry.js',
     });
 
     handler({
       bundlerConfigs: [
-        { name: 'web', target: 'web', plugins: [desktop] },
+        { name: 'web', target: 'web', plugins: [docs] },
         { name: 'ssg', target: ['node20', 'es2022'], plugins: [ssg] },
       ],
     });
 
-    expect(onModuleFederationPlugins).toHaveBeenCalledWith([desktop]);
+    expect(onModuleFederationPlugins).toHaveBeenCalledWith([docs]);
   });
 
   it('retains distinct browser compiler federation metadata', () => {
@@ -156,43 +156,22 @@ describe('moduleFederationPublicPathPlugin', () => {
     const [{ handler }] = onBeforeCreateCompiler.mock.calls[0] as [
       { handler: (args: { bundlerConfigs: unknown[] }) => void },
     ];
-    const desktop = remotePlugin({
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
+    const docs = remotePlugin({
+      name: 'docs',
+      filename: 'remoteEntry.js',
     });
     const worker = remotePlugin({
-      name: 'worker',
-      filename: 'targets/worker/remoteEntry.mjs',
+      name: 'docs_worker',
+      filename: 'worker/remoteEntry.js',
     });
 
     handler({
       bundlerConfigs: [
-        { name: 'web', target: 'web', plugins: [desktop] },
+        { name: 'web', target: 'web', plugins: [docs] },
         { name: 'worker', target: 'webworker', plugins: [worker] },
       ],
     });
 
-    expect(onModuleFederationPlugins).toHaveBeenCalledWith([desktop, worker]);
-  });
-
-  it('preserves SDK-locked TAP output without rewriting its public path', () => {
-    const plugin = moduleFederationPublicPathPlugin({ target: 'tap-app' });
-    const onBeforeCreateCompiler = rs.fn();
-    plugin.setup({ onBeforeCreateCompiler });
-    const [{ handler }] = onBeforeCreateCompiler.mock.calls[0] as [
-      { handler: (args: { bundlerConfigs: unknown[] }) => void },
-    ];
-    const config = {
-      name: 'web',
-      output: { publicPath: 'https://sdk.example.test/package/', uniqueName: 'docs' },
-      plugins: [remotePlugin()],
-    };
-
-    handler({ bundlerConfigs: [config] });
-
-    expect(config.output).toEqual({
-      publicPath: 'https://sdk.example.test/package/',
-      uniqueName: 'docs',
-    });
+    expect(onModuleFederationPlugins).toHaveBeenCalledWith([docs, worker]);
   });
 });

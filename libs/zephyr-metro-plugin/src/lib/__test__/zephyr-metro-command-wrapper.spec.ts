@@ -253,7 +253,7 @@ describe('zephyrCommandWrapper', () => {
       );
 
       await expect(wrapper(...createMockArgs({ platform: 'tap-app' }))).rejects.toThrow(
-        'Metro cannot publish tap-app artifacts.'
+        'must be "ios" or "android"; received "tap-app".'
       );
 
       expect(mockLoadMetroConfig).not.toHaveBeenCalled();

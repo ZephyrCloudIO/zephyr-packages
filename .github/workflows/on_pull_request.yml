@@ -151,8 +151,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-key-suffix: lint
-      - name: verify miniapp Wave 1 dependency policy
-        run: pnpm test:miniapp-wave1
+      - name: verify publication dependency policy
+        run: pnpm test:publication-deps
       - name: run lint
         run: pnpm lint
       - name: check formatting

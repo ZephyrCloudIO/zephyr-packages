@@ -107,8 +107,8 @@ describe('ZephyrEngine.upload_assets', () => {
     expect(uploadedOptions().snapshot.assets).toHaveProperty(ZEPHYR_MANIFEST_FILENAME);
   });
 
-  it('uploads the tap-app target without target-specific Federation metadata', async () => {
-    const engine = readyEngine('tap-app');
+  it('uploads a native target without target-specific Federation metadata', async () => {
+    const engine = readyEngine('ios');
     const app = asset('index.html', '<main>app</main>');
     const assetsMap: ZeBuildAssetsMap = { [app.hash]: app };
 
@@ -119,7 +119,7 @@ describe('ZephyrEngine.upload_assets', () => {
     });
 
     expect(uploadedOptions().snapshot).toMatchObject({
-      target: 'tap-app',
+      target: 'ios',
       mfConfigs: [],
     });
     expect(mocks.uploadStrategy).toHaveBeenCalledOnce();
@@ -202,6 +202,34 @@ describe('ZephyrEngine.upload_assets', () => {
     expect(mocks.uploadStrategy).not.toHaveBeenCalled();
     expect(mocks.setAppDeployResult).not.toHaveBeenCalled();
     expect(engine.build_id).toBeNull();
+  });
+
+  it('exposes an independent list of skipped files to the post-deploy plugin hook', async () => {
+    const engine = readyEngine();
+    const onDeployComplete = rs.fn();
+    const refused = {
+      path: 'app.js',
+      target: 'environment',
+      environment: 'preview',
+      provider: 'fastly',
+      sizeBytes: 27_000_000,
+      outcome: 'skipped_too_large',
+    } as const;
+    mocks.uploadStrategy.mockImplementationOnce(async () => {
+      engine.skipped_files = [refused];
+      return 'https://deploy.example.test/app';
+    });
+    await engine.upload_assets({
+      assetsMap: {},
+      buildStats: {} as never,
+      hooks: { onDeployComplete },
+    });
+    expect(onDeployComplete).toHaveBeenCalledOnce();
+    const { skippedFiles } = onDeployComplete.mock.calls[0][0];
+    expect(skippedFiles).toEqual([refused]);
+    expect(skippedFiles).not.toBe(engine.skipped_files);
+    expect(skippedFiles[0]).not.toBe(refused);
+    expect(mocks.setAppDeployResult).toHaveBeenCalledOnce();
   });
 
   it('skips the deploy result and onDeployComplete when the deploy is denied', async () => {

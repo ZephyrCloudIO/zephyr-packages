@@ -35,21 +35,21 @@ function buildEvent() {
   };
 }
 
-function tapMetadata() {
+function federationMetadata() {
   const mfConfigs = [
-    { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
-    { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' },
+    { name: 'shell', filename: 'shell/remoteEntry.js' },
+    { name: 'checkout', filename: 'checkout/remoteEntry.js' },
   ];
   const federation = [
     {
-      name: 'desktop',
-      remote: 'targets/desktop/remoteEntry.mjs',
-      library_type: 'module',
+      name: 'shell',
+      remote: 'shell/remoteEntry.js',
+      library_type: 'var',
     },
     {
-      name: 'quickjs',
-      remote: 'targets/quickjs/remoteEntry.mjs',
-      library_type: 'module',
+      name: 'checkout',
+      remote: 'checkout/remoteEntry.js',
+      library_type: 'var',
     },
   ];
   return { mfConfigs, federation };
@@ -88,8 +88,8 @@ describe('onBuildSuccess lifecycle', () => {
     expect(engine.build_finished).toHaveBeenCalledTimes(1);
   });
 
-  it('publishes all TAP federation containers without selecting an arbitrary legacy entry', async () => {
-    const { mfConfigs, federation } = tapMetadata();
+  it('publishes all federation containers without selecting an arbitrary legacy entry', async () => {
+    const { mfConfigs, federation } = federationMetadata();
     (zeBuildDashData as Mock).mockResolvedValue({
       remote: 'stale-legacy-entry.js',
       mf_manifest: 'stale-manifest.json',
@@ -98,7 +98,7 @@ describe('onBuildSuccess lifecycle', () => {
       shared: { stale: {} },
     });
     const engine = {
-      env: { target: 'tap-app' },
+      env: { target: 'web' },
       build_id: Promise.resolve('build-id'),
       start_new_build: rs.fn().mockResolvedValue(undefined),
       upload_assets: rs.fn().mockResolvedValue(undefined),
@@ -130,20 +130,20 @@ describe('onBuildSuccess lifecycle', () => {
     expect(upload).not.toHaveProperty('mfConfig');
   });
 
-  it('derives the legacy mfConfig only for one complete TAP container', async () => {
+  it('derives the legacy mfConfig only for one complete container', async () => {
     const mfConfig = {
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
+      name: 'shell',
+      filename: 'shell/remoteEntry.js',
     };
     const federation = [
       {
-        name: 'desktop',
-        remote: 'targets/desktop/remoteEntry.mjs',
-        library_type: 'module',
+        name: 'shell',
+        remote: 'shell/remoteEntry.js',
+        library_type: 'var',
       },
     ];
     const engine = {
-      env: { target: 'tap-app' },
+      env: { target: 'web' },
       build_id: Promise.resolve('build-id'),
       start_new_build: rs.fn().mockResolvedValue(undefined),
       upload_assets: rs.fn().mockResolvedValue(undefined),
@@ -164,58 +164,10 @@ describe('onBuildSuccess lifecycle', () => {
         mfConfigs: [mfConfig],
         buildStats: expect.objectContaining({
           federation,
-          remote: 'targets/desktop/remoteEntry.mjs',
-          library_type: 'module',
+          remote: 'shell/remoteEntry.js',
+          library_type: 'var',
         }),
       })
     );
-  });
-
-  it('fails closed for missing, empty, uneven, or mismatched TAP Module Federation metadata', async () => {
-    const engine = {
-      env: { target: 'tap-app' },
-      build_id: Promise.resolve('build-id'),
-      start_new_build: rs.fn().mockResolvedValue(undefined),
-      upload_assets: rs.fn().mockResolvedValue(undefined),
-      build_finished: rs.fn().mockResolvedValue(undefined),
-      build_failed: rs.fn(),
-    };
-
-    await expect(
-      onBuildSuccess({
-        zephyr_engine_defer: Promise.resolve(engine),
-        event: buildEvent() as never,
-      })
-    ).rejects.toThrow('mfConfigs must be a non-empty array');
-    await expect(
-      onBuildSuccess({
-        zephyr_engine_defer: Promise.resolve(engine),
-        event: buildEvent() as never,
-        mfConfigs: [],
-        federation: [],
-      })
-    ).rejects.toThrow('mfConfigs must be a non-empty array');
-    await expect(
-      onBuildSuccess({
-        zephyr_engine_defer: Promise.resolve(engine),
-        event: buildEvent() as never,
-        mfConfigs: [{ name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' }],
-        federation: [
-          { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs' },
-          { name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs' },
-        ],
-      })
-    ).rejects.toThrow('must contain the same number of entries');
-    await expect(
-      onBuildSuccess({
-        zephyr_engine_defer: Promise.resolve(engine),
-        event: buildEvent() as never,
-        mfConfigs: [{ name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' }],
-        federation: [{ name: 'desktop', remote: 'targets/quickjs/remoteEntry.mjs' }],
-      })
-    ).rejects.toThrow('must pair with a federation remote');
-
-    expect(engine.start_new_build).not.toHaveBeenCalled();
-    expect(engine.upload_assets).not.toHaveBeenCalled();
   });
 });

@@ -57,9 +57,8 @@ export function setupManifestEmission<
         stage: compiler.webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL,
       },
       async () => {
-        // TAP SDK post-processors may have already emitted a content-locked manifest.
-        // Do not replace its bytes with Zephyr's environment-only fallback: the asset
-        // map and package lock must continue to identify one immutable file.
+        // Another plugin may already have emitted this manifest. Keep its bytes rather
+        // than replacing them with Zephyr's environment-only fallback.
         if (compilation.getAsset?.(ZEPHYR_MANIFEST_FILENAME)) {
           ze_log.manifest(
             `[Zephyr Manifest] Preserving pre-emitted ${ZEPHYR_MANIFEST_FILENAME}.`

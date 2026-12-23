@@ -77,12 +77,6 @@ describe('resolveAssetSources', () => {
     ]);
   });
 
-  it('keeps external publicDir paths unprefixed for locked tap-app artifacts', () => {
-    expect(
-      resolveAssetSources('ssr', '/workspace/.output', '/workspace/.public', 'tap-app')
-    ).toEqual([{ dir: '/workspace/.output' }, { dir: '/workspace/.public' }]);
-  });
-
   it('uses publicDir directly for csr snapshots', () => {
     expect(
       resolveAssetSources('csr', '/workspace/.output', '/workspace/.public')
@@ -163,14 +157,8 @@ describe('createUploadRunner', () => {
 
     await runner();
 
-    expect(mockedReadDirRecursiveWithContents).toHaveBeenCalledWith(outputDir, {
-      includeIgnoredPaths: false,
-      failOnError: false,
-    });
-    expect(mockedReadDirRecursiveWithContents).toHaveBeenCalledWith(publicDir, {
-      includeIgnoredPaths: false,
-      failOnError: false,
-    });
+    expect(mockedReadDirRecursiveWithContents).toHaveBeenCalledWith(outputDir);
+    expect(mockedReadDirRecursiveWithContents).toHaveBeenCalledWith(publicDir);
     expect(engine.buildProperties.output).toBe(outputDir);
 
     const uploadCall = engine.upload_assets.mock.calls[0][0] as {
@@ -182,78 +170,20 @@ describe('createUploadRunner', () => {
     ]);
   });
 
-  it('preserves SDK-locked tap-app public paths and bytes', async () => {
-    const rootDir = '/workspace/tap-package';
-    const outputDir = resolve(rootDir, '.output');
-    const publicDir = resolve(rootDir, '.public');
-    const engine = makeEngine();
-    const descriptor = Buffer.from('{"locked":true}');
-    const remoteEntry = Buffer.from('export const target = "desktop";');
-
-    const runner = createUploadRunner({
-      nuxt: makeNuxt(rootDir, '.public'),
-      options: {
-        target: 'tap-app',
-        snapshotType: 'ssr',
-        entrypoint: 'server/index.mjs',
-        mfConfigs: [{ name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' }],
-        federation: [{ name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs' }],
-      },
-      zephyrEngineDefer: Promise.resolve(engine as any),
-      initEngine: rs.fn(),
-    });
-
-    mockedReadDirRecursiveWithContents.mockImplementation(async (dir: string) => {
-      if (dir === outputDir) {
-        return [{ relativePath: 'server/index.mjs', content: Buffer.from('server') }];
-      }
-      if (dir === publicDir) {
-        return [
-          { relativePath: 'manifest.tap.json', content: descriptor },
-          { relativePath: 'targets/desktop/remoteEntry.mjs', content: remoteEntry },
-        ];
-      }
-      return [];
-    });
-
-    await runner();
-
-    const uploadCall = engine.upload_assets.mock.calls[0][0] as {
-      assetsMap: Record<string, Buffer>;
-    };
-    expect(uploadCall.assetsMap).toEqual({
-      'server/index.mjs': Buffer.from('server'),
-      'manifest.tap.json': descriptor,
-      'targets/desktop/remoteEntry.mjs': remoteEntry,
-    });
-    expect(uploadCall.assetsMap['manifest.tap.json']).toBe(descriptor);
-    expect(uploadCall.assetsMap['targets/desktop/remoteEntry.mjs']).toBe(remoteEntry);
-    expect(uploadCall.assetsMap['public/manifest.tap.json']).toBeUndefined();
-    expect(mockedReadDirRecursiveWithContents).toHaveBeenCalledWith(outputDir, {
-      includeIgnoredPaths: true,
-      failOnError: true,
-    });
-    expect(mockedReadDirRecursiveWithContents).toHaveBeenCalledWith(publicDir, {
-      includeIgnoredPaths: true,
-      failOnError: true,
-    });
-  });
-
-  it('forwards every aligned TAP Federation container without a legacy fallback', async () => {
-    const rootDir = '/workspace/tap-package';
+  it('forwards every Federation container without a legacy fallback', async () => {
+    const rootDir = '/workspace/app';
     const engine = makeEngine();
     const mfConfigs = [
-      { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
-      { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' },
+      { name: 'shell', filename: 'remotes/shell/remoteEntry.mjs' },
+      { name: 'checkout', filename: 'remotes/checkout/remoteEntry.mjs' },
     ];
     const federation = [
-      { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs' },
-      { name: 'quickjs', remote: 'targets/quickjs/remoteEntry.mjs' },
+      { name: 'shell', remote: 'remotes/shell/remoteEntry.mjs' },
+      { name: 'checkout', remote: 'remotes/checkout/remoteEntry.mjs' },
     ];
     const runner = createUploadRunner({
       nuxt: makeNuxt(rootDir),
       options: {
-        target: 'tap-app',
         snapshotType: 'csr',
         mfConfigs,
         federation,
@@ -262,7 +192,7 @@ describe('createUploadRunner', () => {
       initEngine: rs.fn(),
     });
     mockedReadDirRecursiveWithContents.mockResolvedValue([
-      { relativePath: 'manifest.tap.json', content: Buffer.from('descriptor') },
+      { relativePath: 'index.html', content: Buffer.from('ok') },
     ]);
     mockedZeBuildDashData.mockResolvedValue({ stats: 'test' });
 
@@ -281,7 +211,7 @@ describe('createUploadRunner', () => {
   it('derives legacy mfConfig only for one complete Federation config', async () => {
     const rootDir = '/workspace/app';
     const engine = makeEngine();
-    const config = { name: 'desktop', filename: 'remoteEntry.mjs' };
+    const config = { name: 'shell', filename: 'remoteEntry.mjs' };
     const runner = createUploadRunner({
       nuxt: makeNuxt(rootDir),
       options: { snapshotType: 'csr', mfConfigs: [config] },
@@ -302,76 +232,14 @@ describe('createUploadRunner', () => {
     expect(upload.mfConfig).toBe(config);
   });
 
-  it('fails closed when TAP metadata does not pair config filename with remote', async () => {
-    const rootDir = '/workspace/tap-package';
-    const engine = makeEngine();
-    const runner = createUploadRunner({
-      nuxt: makeNuxt(rootDir),
-      options: {
-        target: 'tap-app',
-        snapshotType: 'csr',
-        mfConfigs: [{ name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' }],
-        federation: [{ name: 'desktop', remote: 'targets/quickjs/remoteEntry.mjs' }],
-      },
-      zephyrEngineDefer: Promise.resolve(engine as any),
-      initEngine: rs.fn(),
-    });
-    mockedReadDirRecursiveWithContents.mockResolvedValue([
-      { relativePath: 'manifest.tap.json', content: Buffer.from('descriptor') },
-    ]);
-
-    await runner();
-
-    expect(engine.upload_assets).not.toHaveBeenCalled();
-    expect(engine.build_failed).toHaveBeenCalledTimes(1);
-    expect(mockedHandleGlobalError).toHaveBeenCalledWith(
-      expect.objectContaining({ message: expect.stringContaining('no matching') })
-    );
-  });
-
-  it('fails closed for duplicate TAP Federation metadata identities', async () => {
-    const rootDir = '/workspace/tap-package';
-    const engine = makeEngine();
-    const runner = createUploadRunner({
-      nuxt: makeNuxt(rootDir),
-      options: {
-        target: 'tap-app',
-        snapshotType: 'csr',
-        mfConfigs: [
-          { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },
-          { name: 'quickjs', filename: 'targets/quickjs/remoteEntry.mjs' },
-        ],
-        federation: [
-          { name: 'desktop', remote: 'targets/desktop/remoteEntry.mjs' },
-          { name: 'quickjs', remote: 'targets/desktop/remoteEntry.mjs' },
-        ],
-      },
-      zephyrEngineDefer: Promise.resolve(engine as any),
-      initEngine: rs.fn(),
-    });
-    mockedReadDirRecursiveWithContents.mockResolvedValue([
-      { relativePath: 'manifest.tap.json', content: Buffer.from('descriptor') },
-    ]);
-
-    await runner();
-
-    expect(engine.upload_assets).not.toHaveBeenCalled();
-    expect(mockedHandleGlobalError).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: expect.stringContaining('duplicate names or remotes'),
-      })
-    );
-  });
-
-  it('fails closed when unprefixed tap-app sources collide', async () => {
-    const rootDir = '/workspace/tap-package';
+  it('fails closed when output and public sources emit the same snapshot path', async () => {
+    const rootDir = '/workspace/app';
     const outputDir = resolve(rootDir, '.output');
     const publicDir = resolve(rootDir, '.public');
     const engine = makeEngine();
     const runner = createUploadRunner({
       nuxt: makeNuxt(rootDir, '.public'),
       options: {
-        target: 'tap-app',
         snapshotType: 'ssr',
         entrypoint: 'server/index.mjs',
       },
@@ -383,11 +251,11 @@ describe('createUploadRunner', () => {
       if (dir === outputDir) {
         return [
           { relativePath: 'server/index.mjs', content: Buffer.from('server') },
-          { relativePath: 'manifest.tap.json', content: Buffer.from('first') },
+          { relativePath: 'public/favicon.ico', content: Buffer.from('first') },
         ];
       }
       if (dir === publicDir) {
-        return [{ relativePath: 'manifest.tap.json', content: Buffer.from('second') }];
+        return [{ relativePath: 'favicon.ico', content: Buffer.from('second') }];
       }
       return [];
     });
@@ -395,7 +263,7 @@ describe('createUploadRunner', () => {
     await runner();
 
     expect(mockedHandleGlobalError).toHaveBeenCalledWith(
-      expect.objectContaining({ message: expect.stringContaining('manifest.tap.json') })
+      expect.objectContaining({ message: expect.stringContaining('public/favicon.ico') })
     );
     expect(engine.upload_assets).not.toHaveBeenCalled();
     expect(engine.build_failed).toHaveBeenCalledTimes(1);

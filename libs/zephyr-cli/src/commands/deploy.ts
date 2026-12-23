@@ -7,40 +7,25 @@ import {
   ZeErrors,
   isZephyrDisabled,
   ZE_DISABLED_MESSAGE,
-  type PendingApproval,
 } from 'zephyr-agent';
 import type { ZephyrBuildTarget } from 'zephyr-edge-contract';
 import { extractAssetsFromDirectory } from '../lib/extract-assets';
 import { loadPublicationMetadata } from '../lib/publication-metadata';
-import { uploadAssets } from '../lib/upload';
+import { uploadAssets, type UploadResult } from '../lib/upload';
 
 export interface DeployOptions {
   directory: string;
   target?: ZephyrBuildTarget;
   verbose?: boolean;
   ssr?: boolean;
-  /** JSON sidecar emitted by a TAP SDK or compatible bundler. */
+  /** JSON sidecar with Module Federation publication metadata. */
   metadataPath?: string;
   cwd: string;
 }
 
 /** What `deploy --format json` prints. */
-export interface DeployResult {
+export interface DeployResult extends UploadResult {
   applicationUid: string;
-  /** The immutable URL of this version, or `null` when Zephyr returned none. */
-  versionUrl: string | null;
-  /** Tag and environment URLs this version now serves. */
-  targetUrls: string[];
-  /**
-   * Environments that keep their version until a profile Maintainer approves the deploy,
-   * each with the request id and the page where it is approved. Empty when none waits.
-   */
-  pendingApprovals: PendingApproval[];
-  /**
-   * Pending requests the response listed that could not be read; not in
-   * `pendingApprovals`.
-   */
-  pendingApprovalsUnreadable: number;
 }
 
 /** What `deploy --format json` prints when `ZE_DISABLED=true` skipped the deployment. */
@@ -80,13 +65,8 @@ export async function deployCommand(
     logFn('info', `Uploading assets from: ${directoryPath}`);
   }
 
-  // Validate the SDK sidecar before opening a build session. A TAP publication must
-  // never reach the upload lifecycle without its typed Federation contract.
-  const publicationMetadata = await loadPublicationMetadata({
-    metadataPath,
-    cwd,
-    target,
-  });
+  // Validate the sidecar before opening a build session.
+  const publicationMetadata = await loadPublicationMetadata({ metadataPath, cwd });
 
   // Initialize ZephyrEngine with project root context
   const zephyr_engine = await ZephyrEngine.create({
@@ -106,7 +86,7 @@ export async function deployCommand(
   }
   let assetsMap;
   try {
-    assetsMap = await extractAssetsFromDirectory(directoryPath, { target });
+    assetsMap = await extractAssetsFromDirectory(directoryPath);
   } catch (error: unknown) {
     if (zephyr_engine.hasActiveBuild) {
       await zephyr_engine.build_failed(error);

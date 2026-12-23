@@ -35,6 +35,7 @@ describe('CLI upload lifecycle', () => {
     await expect(uploadAssets(options)).resolves.toEqual({
       versionUrl: null,
       targetUrls: [],
+      skippedFiles: [],
       pendingApprovals: [],
       pendingApprovalsUnreadable: 0,
     });
@@ -74,7 +75,15 @@ describe('CLI upload lifecycle', () => {
     expect(uploadProps).not.toHaveProperty('mfConfig');
   });
 
-  it('returns the URLs and pending approvals captured before build_finished resets them', async () => {
+  it('returns the URLs, skipped files and pending approvals captured before build_finished resets them', async () => {
+    const skipped = {
+      path: 'app.js',
+      target: 'environment',
+      environment: 'preview',
+      provider: 'fastly',
+      outcome: 'skipped_too_large',
+      sizeBytes: 100,
+    };
     const pending = {
       requestId: '0190a1b2-0000-7000-8000-000000000050',
       environment: { id: '0190a1b2-0000-7000-8000-000000000010', name: 'production' },
@@ -83,15 +92,18 @@ describe('CLI upload lifecycle', () => {
       approvers: 2,
     };
     const state = {
+      skipped_files: [skipped],
       version_url: 'https://acme-1-site-acme.zephyrcloud.app',
       target_urls: ['https://site-acme.zephyrcloud.app'],
       pending_approvals: { entries: [pending], unreadable: 1 },
     };
     Object.assign(engine, state);
     engine.build_finished.mockImplementationOnce(async () => {
+      state.skipped_files.length = 0;
       Object.assign(engine, {
         version_url: null,
         target_urls: null,
+        skipped_files: undefined,
         pending_approvals: null,
       });
     });
@@ -101,6 +113,7 @@ describe('CLI upload lifecycle', () => {
     ).resolves.toEqual({
       versionUrl: state.version_url,
       targetUrls: state.target_urls,
+      skippedFiles: [skipped],
       pendingApprovals: [pending],
       pendingApprovalsUnreadable: 1,
     });

@@ -189,10 +189,8 @@ module.exports = (async () => {
 
 ### Target platform
 
-The plugin supports only native iOS and Android bundles. `target: 'tap-app'` is
-rejected before Metro resolves remotes or uploads assets, because Metro does not
-produce the generic ESM artifact that TAP apps require. Use an ESM-capable Zephyr
-adapter for TAP apps instead.
+The plugin supports only native iOS and Android bundles. Any other `target` is
+rejected before Metro resolves remotes or uploads assets.
 
 `withZephyr` configures Metro only inside a Zephyr bundle command
 (`bundle-mf-host` or `bundle-mf-remote` from the command integrations above), for

@@ -16,7 +16,8 @@
     "dist",
     "README.md",
     "LICENSE",
-    "!dist/**/*.map"
+    "!dist/**/*.map",
+    "!dist/**/__test__"
   ],
   "type": "commonjs",
   "main": "./dist/index.js",

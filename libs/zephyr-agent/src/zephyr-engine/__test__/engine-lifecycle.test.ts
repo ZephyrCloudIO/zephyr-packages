@@ -214,6 +214,7 @@ describe('ZephyrEngine build lifecycle', () => {
     const pending = {
       requestId: '0190a1b2-0000-7000-8000-000000000050',
       environment: { id: '0190a1b2-0000-7000-8000-000000000010', name: 'production' },
+      requiredApprovals: 1,
       url: 'https://app.zephyr-cloud.io/org/project/app/environments/production',
       approvers: 2,
     };
@@ -246,8 +247,8 @@ describe('ZephyrEngine build lifecycle', () => {
       expect(loggedPending()?.message).toBe(
         [
           '',
-          'Deploy pending approval for app (version uploaded; 1 environment waits for a profile Maintainer)',
-          `  production  pending approval  ${pending.url}`,
+          'Deploy pending approval for app (version uploaded; 1 environment waits for approval)',
+          `  production  pending approval (needs 1 approval)  ${pending.url}`,
           '  approvers: profile Maintainers (production: 2); see their names in Zephyr',
         ].join('\n')
       );

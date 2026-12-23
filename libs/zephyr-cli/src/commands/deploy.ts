@@ -36,6 +36,11 @@ export interface DeployResult {
    * each with the request id and the page where it is approved. Empty when none waits.
    */
   pendingApprovals: PendingApproval[];
+  /**
+   * Pending requests the response listed that could not be read; not in
+   * `pendingApprovals`.
+   */
+  pendingApprovalsUnreadable: number;
 }
 
 /** What `deploy --format json` prints when `ZE_DISABLED=true` skipped the deployment. */

@@ -128,6 +128,19 @@ describe('deployDeniedError', () => {
     expect(error?.message).toContain('  : :error: :title: ## [warning]detail');
   });
 
+  it('drops a kept version URL that would not print as it is', () => {
+    const error = deployDeniedError(
+      { ...app, versionUrl: 'https://version.edge.test/x\n::error::y' },
+      { outcome: { result: 'denied', version: { id: ids.version }, denied: [entry()] } }
+    );
+
+    expect(error.message).not.toContain('version:');
+    expect(error.data?.['versionUrl']).toBeUndefined();
+    expect(error.message.split('\n').some((l) => l.trimStart().startsWith('::'))).toBe(
+      false
+    );
+  });
+
   it('replaces bidirectional controls and line separators', () => {
     const text = uploadDenial([
       entry({

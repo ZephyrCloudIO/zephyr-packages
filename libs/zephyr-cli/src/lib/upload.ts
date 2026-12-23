@@ -22,6 +22,11 @@ export interface UploadResult {
    * each with the request id and the page where it is approved. Empty when none waits.
    */
   pendingApprovals: PendingApproval[];
+  /**
+   * Pending requests the response listed that could not be read; not in
+   * `pendingApprovals`.
+   */
+  pendingApprovalsUnreadable: number;
 }
 
 /**
@@ -65,6 +70,7 @@ export async function uploadAssets(options: UploadOptions): Promise<UploadResult
       versionUrl: zephyr_engine.version_url ?? null,
       targetUrls: [...(zephyr_engine.target_urls ?? [])],
       pendingApprovals: [...(zephyr_engine.pending_approvals?.entries ?? [])],
+      pendingApprovalsUnreadable: zephyr_engine.pending_approvals?.unreadable ?? 0,
     };
     await zephyr_engine.build_finished();
     return result;

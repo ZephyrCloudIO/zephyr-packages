@@ -187,6 +187,7 @@ describe('zeUploadBuildStats upload outcome', () => {
           {
             requestId,
             environment: { id: envId, name: 'production' },
+            requiredApprovals: 1,
             url,
             approvers: 1,
           },

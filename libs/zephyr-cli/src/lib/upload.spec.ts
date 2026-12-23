@@ -36,6 +36,7 @@ describe('CLI upload lifecycle', () => {
       versionUrl: null,
       targetUrls: [],
       pendingApprovals: [],
+      pendingApprovalsUnreadable: 0,
     });
 
     expect(engine.build_failed).toHaveBeenCalledTimes(1);
@@ -77,13 +78,14 @@ describe('CLI upload lifecycle', () => {
     const pending = {
       requestId: '0190a1b2-0000-7000-8000-000000000050',
       environment: { id: '0190a1b2-0000-7000-8000-000000000010', name: 'production' },
+      requiredApprovals: 1,
       url: 'https://app.zephyr-cloud.io/acme/site/environments/production',
       approvers: 2,
     };
     const state = {
       version_url: 'https://acme-1-site-acme.zephyrcloud.app',
       target_urls: ['https://site-acme.zephyrcloud.app'],
-      pending_approvals: { entries: [pending], unreadable: 0 },
+      pending_approvals: { entries: [pending], unreadable: 1 },
     };
     Object.assign(engine, state);
     engine.build_finished.mockImplementationOnce(async () => {
@@ -100,6 +102,7 @@ describe('CLI upload lifecycle', () => {
       versionUrl: state.version_url,
       targetUrls: state.target_urls,
       pendingApprovals: [pending],
+      pendingApprovalsUnreadable: 1,
     });
     Object.assign(engine, {
       version_url: undefined,

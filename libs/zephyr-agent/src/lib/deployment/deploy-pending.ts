@@ -1,23 +1,28 @@
+import type { DeploymentRequest } from 'zephyr-edge-contract';
 import { isRecord, isUuid, readHttpUrl, readUuidRef, type Ref } from './printable';
 
 /*
  * The output for an upload whose deploy waits for approval
  * (ZephyrCloudIO/zephyr-cloud-io#4849): the version is uploaded, and each environment
- * `outcome.pending` lists keeps its version until a profile Maintainer approves the
- * request. The build does not fail. The body comes from the network, so each entry is
- * checked one at a time: a bad entry is counted, not printed, and does not hide the
- * others. Approver names are never printed, because CI logs can be public.
+ * `outcome.pending` lists keeps its version until its deployment request has the
+ * approvals it needs. The build does not fail. The body comes from the network, so each
+ * entry is checked one at a time: a bad entry is counted, not printed, and does not hide
+ * the others. Approver names are never printed, because CI logs can be public.
  */
 
-/** A pending deployment request the CLI can print and a script can read. */
+/**
+ * A pending deployment request the CLI can print and a script can read: the members of
+ * the contract's `DeploymentRequest` the CLI uses, with the approvers as a count.
+ */
 export interface PendingApproval {
   /** The deployment request, so it can be approved or cancelled by id. */
-  requestId: string;
-  environment: Ref;
+  requestId: DeploymentRequest['id'];
+  environment: Pick<DeploymentRequest['environment'], 'id' | 'name'>;
   /** Set when the environment follows a tag the upload moved. */
   viaTag?: Ref;
+  requiredApprovals: DeploymentRequest['requiredApprovals'];
   /** Where the request is approved; null when the API has no dashboard URL. */
-  url: string | null;
+  url: DeploymentRequest['url'];
   /** Profile Maintainers who can approve, never the requester; null when unknown. */
   approvers: number | null;
 }
@@ -28,24 +33,43 @@ export interface PendingList {
   unreadable: number;
 }
 
-/** The approver count from `approvers` and `moreApprovers`, or null when unknown. */
-function readApprovers(value: unknown, more: unknown): number | null {
-  if (!Array.isArray(value)) return null;
-  const beyond =
-    typeof more === 'number' && Number.isInteger(more) && more > 0 ? more : 0;
-  return value.length + beyond;
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-/** The entry when its request and environment can be read; otherwise undefined. */
+/**
+ * The approver count from `approvers` and `moreApprovers`, or null when unknown: the API
+ * sends null for both when it could not read them, and a count that cannot be read is
+ * unknown too, never "nobody".
+ */
+function readApprovers(value: unknown, more: unknown): number | null {
+  if (!Array.isArray(value) || !isCount(more)) return null;
+  return value.length + more;
+}
+
+/**
+ * The entry when its request, environment, tag and required approvals match the contract;
+ * otherwise undefined, so a request the CLI cannot describe is counted, not
+ * misdescribed.
+ */
 function readEntry(value: unknown): PendingApproval | undefined {
   if (!isRecord(value) || !isUuid(value['id'])) return undefined;
   const environment = readUuidRef(value['environment']);
-  if (!environment) return undefined;
-  const viaTag = readUuidRef(value['viaTag']);
+  const viaTag = value['viaTag'] === null ? undefined : readUuidRef(value['viaTag']);
+  const { requiredApprovals } = value;
+  if (
+    !environment ||
+    (value['viaTag'] !== null && !viaTag) ||
+    !isCount(requiredApprovals) ||
+    requiredApprovals < 1
+  ) {
+    return undefined;
+  }
   return {
     requestId: value['id'],
     environment,
     ...(viaTag ? { viaTag } : {}),
+    requiredApprovals,
     url: readHttpUrl(value['url']) ?? null,
     approvers: readApprovers(value['approvers'], value['moreApprovers']),
   };
@@ -69,14 +93,16 @@ export function readPendingList(outcome: unknown): PendingList {
 
 function environmentLine(entry: PendingApproval): string {
   const via = entry.viaTag ? ` (follows tag "${entry.viaTag.name}")` : '';
+  const needs =
+    entry.requiredApprovals === 1 ? '1 approval' : `${entry.requiredApprovals} approvals`;
   const link = entry.url ?? 'open the environment in Zephyr';
-  return `  ${entry.environment.name}${via}  pending approval  ${link}`;
+  return `  ${entry.environment.name}${via}  pending approval (needs ${needs})  ${link}`;
 }
 
 function approverCount(entry: PendingApproval): string {
   if (entry.approvers === null) return `${entry.environment.name}: unknown`;
   if (entry.approvers === 0) {
-    return `${entry.environment.name}: nobody else; ask an org admin`;
+    return `${entry.environment.name}: nobody else can approve; ask an org admin to add a Maintainer`;
   }
   return `${entry.environment.name}: ${entry.approvers}`;
 }
@@ -94,7 +120,7 @@ export function formatPendingApprovals(appName: string, list: PendingList): stri
   const waiting = list.entries.length + list.unreadable;
   const noun = waiting === 1 ? 'environment waits' : 'environments wait';
   const lines = [
-    `Deploy pending approval for ${appName} (version uploaded; ${waiting} ${noun} for a profile Maintainer)`,
+    `Deploy pending approval for ${appName} (version uploaded; ${waiting} ${noun} for approval)`,
   ];
   lines.push(...list.entries.map(environmentLine));
   if (list.unreadable) {

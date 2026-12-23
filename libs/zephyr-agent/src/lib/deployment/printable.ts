@@ -49,9 +49,22 @@ export function printable(value: unknown): string | undefined {
   return text || undefined;
 }
 
-/** The value when it is an http(s) URL, unchanged; otherwise undefined. */
+/**
+ * The value when it is an http(s) URL safe to print unchanged after other text on a line;
+ * otherwise undefined. `URL.canParse` accepts a newline or an escape inside a path, so a
+ * URL with a control character, or with the `##[` marker a GitHub Actions runner reads
+ * anywhere in a line, is dropped, not repaired. `::` stays: it is only a command at the
+ * start of a line, and an IPv6 host needs it.
+ */
 export function readHttpUrl(value: unknown): string | undefined {
-  if (typeof value !== 'string' || !value || !URL.canParse(value)) return undefined;
+  if (
+    typeof value !== 'string' ||
+    new RegExp(CONTROL_CHARACTERS.source).test(value) ||
+    value.includes('##[') ||
+    !URL.canParse(value)
+  ) {
+    return undefined;
+  }
   const { protocol } = new URL(value);
   return protocol === 'https:' || protocol === 'http:' ? value : undefined;
 }

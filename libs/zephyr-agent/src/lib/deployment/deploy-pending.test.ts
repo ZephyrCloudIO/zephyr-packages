@@ -33,12 +33,13 @@ function pendingText(pending: unknown): string {
 }
 
 describe('readPendingList', () => {
-  it('reads the request id, environment, link and approver count', () => {
+  it('reads the request id, environment, required approvals, link and approver count', () => {
     expect(readPendingList({ pending: [request()] })).toEqual({
       entries: [
         {
           requestId: ids.request,
           environment: { id: ids.prod, name: 'production' },
+          requiredApprovals: 1,
           url,
           approvers: 3,
         },
@@ -57,17 +58,23 @@ describe('readPendingList', () => {
     expect(readPendingList({ pending: 'yes' })).toEqual({ entries: [], unreadable: 0 });
   });
 
-  it('counts a request without a readable id or environment instead of hiding the others', () => {
+  it.each([
+    ['is not an object', null],
+    ['has no uuid id', request({ id: 'not-a-uuid' })],
+    ['has an environment without a name', request({ environment: { id: ids.staging } })],
+    ['has a malformed tag', request({ viaTag: { id: 'tag' } })],
+    ['has no required approvals', request({ requiredApprovals: undefined })],
+    ['needs zero approvals', request({ requiredApprovals: 0 })],
+    ['needs a fraction of an approval', request({ requiredApprovals: 1.5 })],
+  ])('counts a request that %s instead of hiding the others', (_label, bad) => {
     const list = readPendingList({
       pending: [
-        request({ id: 'not-a-uuid' }),
-        null,
-        request({ environment: { id: ids.staging } }),
+        bad,
         request({ id: ids.request2, environment: { id: ids.staging, name: 'staging' } }),
       ],
     });
 
-    expect(list.unreadable).toBe(3);
+    expect(list.unreadable).toBe(1);
     expect(list.entries.map((entry) => entry.environment.name)).toEqual(['staging']);
   });
 
@@ -79,25 +86,43 @@ describe('readPendingList', () => {
     expect(entry?.viaTag).toEqual({ id: ids.tag, name: 'latest' });
   });
 
-  it('drops a link that is not an http(s) URL', () => {
-    const links = ['javascript:alert(1)', 'not a url', null, 7].map(
+  it('keeps a link whose host is an IPv6 address', () => {
+    const [entry] = readPendingList({
+      pending: [request({ url: 'http://[::1]:8787/v1/environments/x' })],
+    }).entries;
+
+    expect(entry?.url).toBe('http://[::1]:8787/v1/environments/x');
+  });
+
+  it('drops a link that is not an http(s) URL, or that cannot be printed as it is', () => {
+    const links = [
+      'javascript:alert(1)',
+      'not a url',
+      null,
+      7,
+      'https://a.b/x\n::error::y',
+      'https://a.b/x\u001b[31m',
+      'https://a.b/x##[error]y',
+    ].map(
       (link) => readPendingList({ pending: [request({ url: link })] }).entries[0]?.url
     );
 
-    expect(links).toEqual([null, null, null, null]);
+    expect(links).toEqual([null, null, null, null, null, null, null]);
   });
 
-  it('tells unknown approvers from nobody, and ignores a bad moreApprovers', () => {
+  it('tells unknown approvers from nobody, and treats a bad moreApprovers as unknown', () => {
     const counts = [
       { approvers: null, moreApprovers: null },
       { approvers: [], moreApprovers: 0 },
+      { approvers: [{ id: ids.approver1 }], moreApprovers: 2 },
+      { approvers: [], moreApprovers: null },
       { approvers: [{ id: ids.approver1 }], moreApprovers: -1 },
       { approvers: [{ id: ids.approver1 }], moreApprovers: 'many' },
     ].map(
       (fields) => readPendingList({ pending: [request(fields)] }).entries[0]?.approvers
     );
 
-    expect(counts).toEqual([null, 0, 1, 1]);
+    expect(counts).toEqual([null, 0, 3, null, null, null]);
   });
 });
 
@@ -110,6 +135,7 @@ describe('formatPendingApprovals', () => {
           id: ids.request2,
           environment: { id: ids.staging, name: 'staging', type: 'staging' },
           viaTag: { id: ids.tag, name: 'latest' },
+          requiredApprovals: 2,
           url: `${url.replace('production', 'staging')}`,
           approvers: [{ id: ids.approver1 }],
           moreApprovers: 0,
@@ -117,9 +143,9 @@ describe('formatPendingApprovals', () => {
       ])
     ).toBe(
       [
-        'Deploy pending approval for checkout-web (version uploaded; 2 environments wait for a profile Maintainer)',
-        `  production  pending approval  ${url}`,
-        `  staging (follows tag "latest")  pending approval  ${url.replace('production', 'staging')}`,
+        'Deploy pending approval for checkout-web (version uploaded; 2 environments wait for approval)',
+        `  production  pending approval (needs 1 approval)  ${url}`,
+        `  staging (follows tag "latest")  pending approval (needs 2 approvals)  ${url.replace('production', 'staging')}`,
         '  approvers: profile Maintainers (production: 3, staging: 1); see their names in Zephyr',
       ].join('\n')
     );
@@ -128,9 +154,9 @@ describe('formatPendingApprovals', () => {
   it('says where to go without a link, and whom to ask without approvers', () => {
     expect(pendingText([request({ url: null, approvers: [], moreApprovers: 0 })])).toBe(
       [
-        'Deploy pending approval for checkout-web (version uploaded; 1 environment waits for a profile Maintainer)',
-        '  production  pending approval  open the environment in Zephyr',
-        '  approvers: profile Maintainers (production: nobody else; ask an org admin); see their names in Zephyr',
+        'Deploy pending approval for checkout-web (version uploaded; 1 environment waits for approval)',
+        '  production  pending approval (needs 1 approval)  open the environment in Zephyr',
+        '  approvers: profile Maintainers (production: nobody else can approve; ask an org admin to add a Maintainer); see their names in Zephyr',
       ].join('\n')
     );
   });
@@ -147,7 +173,7 @@ describe('formatPendingApprovals', () => {
     );
     expect(pendingText([null, 'x'])).toBe(
       [
-        'Deploy pending approval for checkout-web (version uploaded; 2 environments wait for a profile Maintainer)',
+        'Deploy pending approval for checkout-web (version uploaded; 2 environments wait for approval)',
         '  2 environments: details not available; see the application in Zephyr',
       ].join('\n')
     );
@@ -184,13 +210,24 @@ describe('formatPendingApprovals', () => {
     expect(text).not.toContain('##[');
   });
 
-  it('keeps the link as the API sent it', () => {
+  it('prints a link with a query and fragment as the API sent it', () => {
     const text = pendingText([
       request({ url: 'https://app.zephyr-cloud.io/a/b?c=1&d=2#e' }),
     ]);
 
     expect(text).toContain(
-      '  pending approval  https://app.zephyr-cloud.io/a/b?c=1&d=2#e'
+      '  pending approval (needs 1 approval)  https://app.zephyr-cloud.io/a/b?c=1&d=2#e'
+    );
+  });
+
+  it('never lets a link add a line to the CI log', () => {
+    const text = pendingText([request({ url: 'https://a.b/x\n::error::y' })]);
+
+    expect(text).toContain(
+      '  pending approval (needs 1 approval)  open the environment in Zephyr'
+    );
+    expect(text.split('\n').some((line) => line.trimStart().startsWith('::'))).toBe(
+      false
     );
   });
 });

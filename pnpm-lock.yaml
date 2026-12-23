@@ -473,7 +473,7 @@ overrides:
   immutable@>=5.0.0-beta.1 <5.1.8: 5.1.9
   nuxt@>=4.0.0 <4.5.1: 4.6.4
   postcss: 8.5.28
-  postcss-selector-parser@>=6.1.0 <6.1.3: 7.1.6
+  postcss-selector-parser@>=6.1.0 <6.1.3: 7.1.8
   qs@>=2.2.5 <6.16.0: 6.16.1
   refractor@3.6.0>prismjs: 1.30.0
   serialize-javascript@<=7.0.2: '>=7.0.3'
@@ -3575,13 +3575,13 @@ packages:
     resolution: {integrity: sha512-uWvSaeRcHyeNenKg8tp17EVDRkpflmdyvbE0DHo6D/GdBb6PDnCYYU6gRpXhtICMGMcahQmj2zGxwFM/WC8hCg==}
     engines: {node: ^14 || ^16 || >=18}
     peerDependencies:
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   '@csstools/selector-specificity@3.1.1':
     resolution: {integrity: sha512-a7cxGcJ2wIlMFLlh8z2ONm+715QkPHiyJcxwQlKOz/03GPw1COpfhcmC9wm4xlZfp//jWHNNMwzjtqHXVWU9KA==}
     engines: {node: ^14 || ^16 || >=18}
     peerDependencies:
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   '@csstools/utilities@1.0.0':
     resolution: {integrity: sha512-tAgvZQe/t2mlvpNosA4+CkMiZ2azISW5WPAcdSalZlEjQvUfghHxfQcrCiK/7/CrfAWVxyM88kGFYO82heIGDg==}
@@ -14332,6 +14332,10 @@ packages:
     resolution: {integrity: sha512-7qASPzhKF2l2KLboRZux8CCTRMdGiV08vWmyKzPz22qZ7ZjQBOeY7rNzNoCLSUiftJ7HUq0GERHmxw/t0dCdMw==}
     engines: {node: '>=4'}
 
+  postcss-selector-parser@7.1.8:
+    resolution: {integrity: sha512-4CrD1SdKVx3bWOXG6Mh5YI9s/NTEgMq4T+O0T4wj2JqGhxbi8BAPc8BJYDVrVOqXBbWGX7YMO3f3ldOSscdCew==}
+    engines: {node: '>=4'}
+
   postcss-svgo@6.0.3:
     resolution: {integrity: sha512-dlrahRmxP22bX6iKEjOM+c8/1p+81asjKT+V5lrgOH944ryx/OHpclnIbGsKVd3uWOXFLYJwCVf0eEkJGvO96g==}
     engines: {node: ^14 || ^16 || >= 18}
@@ -18313,13 +18317,13 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.2': {}
 
-  '@csstools/selector-resolve-nested@1.1.0(postcss-selector-parser@7.1.6)':
+  '@csstools/selector-resolve-nested@1.1.0(postcss-selector-parser@7.1.8)':
     dependencies:
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
-  '@csstools/selector-specificity@3.1.1(postcss-selector-parser@7.1.6)':
+  '@csstools/selector-specificity@3.1.1(postcss-selector-parser@7.1.8)':
     dependencies:
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   '@csstools/utilities@1.0.0(postcss@8.5.28)':
     dependencies:
@@ -31870,7 +31874,7 @@ snapshots:
   postcss-calc@9.0.1(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
       postcss-value-parser: 4.2.0
 
   postcss-colormin@6.1.0(postcss@8.5.28):
@@ -32001,7 +32005,7 @@ snapshots:
       caniuse-api: 3.0.0
       cssnano-utils: 4.0.2(postcss@8.5.28)
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-merge-rules@7.0.7(postcss@8.5.28):
     dependencies:
@@ -32052,7 +32056,7 @@ snapshots:
   postcss-minify-selectors@6.0.4(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-minify-selectors@7.0.5(postcss@8.5.28):
     dependencies:
@@ -32062,10 +32066,10 @@ snapshots:
 
   postcss-nesting@12.1.5(postcss@8.5.28):
     dependencies:
-      '@csstools/selector-resolve-nested': 1.1.0(postcss-selector-parser@7.1.6)
-      '@csstools/selector-specificity': 3.1.1(postcss-selector-parser@7.1.6)
+      '@csstools/selector-resolve-nested': 1.1.0(postcss-selector-parser@7.1.8)
+      '@csstools/selector-specificity': 3.1.1(postcss-selector-parser@7.1.8)
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-normalize-charset@6.0.2(postcss@8.5.28):
     dependencies:
@@ -32200,6 +32204,10 @@ snapshots:
       cssesc: 3.0.0
       util-deprecate: 1.0.2
 
+  postcss-selector-parser@7.1.8:
+    dependencies:
+      util-deprecate: 1.0.2
+
   postcss-svgo@6.0.3(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
@@ -32215,7 +32223,7 @@ snapshots:
   postcss-unique-selectors@6.0.4(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-unique-selectors@7.0.4(postcss@8.5.28):
     dependencies:
@@ -33936,7 +33944,7 @@ snapshots:
     dependencies:
       browserslist: 4.29.4
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   stylehacks@7.0.7(postcss@8.5.28):
     dependencies:

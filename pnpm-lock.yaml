@@ -460,7 +460,7 @@ overrides:
   react-router-dom@>=7.0.0 <7.18.5: 7.18.5
   react-router@>=7.0.0 <7.18.5: 7.18.5
   cross-spawn@>=7.0.0 <7.1.2: 7.1.2
-  postcss-selector-parser@>=7.0.0 <7.1.6: 7.1.6
+  postcss-selector-parser@>=7.0.0 <7.1.6: 7.1.8
   '@modern-js/runtime-utils>react-router': 7.18.5
   '@rspress/runtime@1.47.2>react-router-dom': 7.18.5
   astro>@astrojs/markdown-satteri: 0.4.10
@@ -14330,6 +14330,10 @@ packages:
 
   postcss-selector-parser@7.1.6:
     resolution: {integrity: sha512-7qASPzhKF2l2KLboRZux8CCTRMdGiV08vWmyKzPz22qZ7ZjQBOeY7rNzNoCLSUiftJ7HUq0GERHmxw/t0dCdMw==}
+    engines: {node: '>=4'}
+
+  postcss-selector-parser@7.1.8:
+    resolution: {integrity: sha512-4CrD1SdKVx3bWOXG6Mh5YI9s/NTEgMq4T+O0T4wj2JqGhxbi8BAPc8BJYDVrVOqXBbWGX7YMO3f3ldOSscdCew==}
     engines: {node: '>=4'}
 
   postcss-svgo@6.0.3:
@@ -31859,7 +31863,7 @@ snapshots:
   postcss-calc@10.1.1(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
       postcss-value-parser: 4.2.0
 
   postcss-calc@11.2.3(postcss@8.5.28):
@@ -31917,7 +31921,7 @@ snapshots:
   postcss-discard-comments@7.0.5(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-discard-duplicates@6.0.3(postcss@8.5.28):
     dependencies:
@@ -32009,7 +32013,7 @@ snapshots:
       caniuse-api: 3.0.0
       cssnano-utils: 5.0.1(postcss@8.5.28)
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-minify-font-values@6.1.0(postcss@8.5.28):
     dependencies:
@@ -32058,7 +32062,7 @@ snapshots:
     dependencies:
       cssesc: 3.0.0
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-nesting@12.1.5(postcss@8.5.28):
     dependencies:
@@ -32200,6 +32204,10 @@ snapshots:
       cssesc: 3.0.0
       util-deprecate: 1.0.2
 
+  postcss-selector-parser@7.1.8:
+    dependencies:
+      util-deprecate: 1.0.2
+
   postcss-svgo@6.0.3(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
@@ -32220,7 +32228,7 @@ snapshots:
   postcss-unique-selectors@7.0.4(postcss@8.5.28):
     dependencies:
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   postcss-value-parser@4.2.0: {}
 
@@ -33942,7 +33950,7 @@ snapshots:
     dependencies:
       browserslist: 4.29.4
       postcss: 8.5.28
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.1.8
 
   super-regex@1.1.0:
     dependencies:

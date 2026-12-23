@@ -7,6 +7,7 @@ import {
   ZeErrors,
   isZephyrDisabled,
   ZE_DISABLED_MESSAGE,
+  type PendingApproval,
 } from 'zephyr-agent';
 import type { ZephyrBuildTarget } from 'zephyr-edge-contract';
 import { extractAssetsFromDirectory } from '../lib/extract-assets';
@@ -30,6 +31,11 @@ export interface DeployResult {
   versionUrl: string | null;
   /** Tag and environment URLs this version now serves. */
   targetUrls: string[];
+  /**
+   * Environments that keep their version until a profile Maintainer approves the deploy,
+   * each with the request id and the page where it is approved. Empty when none waits.
+   */
+  pendingApprovals: PendingApproval[];
 }
 
 /** What `deploy --format json` prints when `ZE_DISABLED=true` skipped the deployment. */

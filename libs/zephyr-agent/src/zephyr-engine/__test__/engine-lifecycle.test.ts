@@ -210,6 +210,63 @@ describe('ZephyrEngine build lifecycle', () => {
     });
   });
 
+  describe('build_finished with pending deploy approvals', () => {
+    const pending = {
+      requestId: '0190a1b2-0000-7000-8000-000000000050',
+      environment: { id: '0190a1b2-0000-7000-8000-000000000010', name: 'production' },
+      url: 'https://app.zephyr-cloud.io/org/project/app/environments/production',
+      approvers: 2,
+    };
+
+    function finishedEngine(): ZephyrEngine {
+      const value = engine();
+      value.logger = Promise.resolve(mocks.logEvent as never);
+      value.build_start_time = Date.now();
+      value.version_url = 'https://app-1.edge.example';
+      value.target_urls = ['https://tag.edge.example'];
+      value.build_stats_time = 5;
+      return value;
+    }
+
+    function loggedPending(): { message: string; data?: unknown } | undefined {
+      return mocks.logEvent.mock.calls
+        .map(([event]) => event as { action?: string; message: string; data?: unknown })
+        .find((event) => event.action === 'deploy:pending');
+    }
+
+    it('prints each waiting environment with its link, succeeds and resets the list', async () => {
+      const value = finishedEngine();
+      value.pending_approvals = { entries: [pending], unreadable: 0 };
+
+      await expect(value.build_finished()).resolves.toBeUndefined();
+
+      expect(loggedPending()).toMatchObject({
+        data: { pending_count: 1, request_ids: [pending.requestId] },
+      });
+      expect(loggedPending()?.message).toBe(
+        [
+          '',
+          'Deploy pending approval for app (version uploaded; 1 environment waits for a profile Maintainer)',
+          `  production  pending approval  ${pending.url}`,
+          '  approvers: profile Maintainers (production: 2); see their names in Zephyr',
+        ].join('\n')
+      );
+      expect(value.pending_approvals).toBeNull();
+    });
+
+    it('prints nothing about approvals when no environment waits', async () => {
+      const value = finishedEngine();
+      value.pending_approvals = { entries: [], unreadable: 0 };
+
+      await value.build_finished();
+
+      expect(loggedPending()).toBeUndefined();
+      expect(mocks.logEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'deploy:url' })
+      );
+    });
+  });
+
   it('identifies the builder and plugin on requests made before the build ID exists', async () => {
     const identities: Record<string, ReturnType<typeof getRequestIdentity>> = {};
     mocks.getZephyrConfig.mockReturnValue({});

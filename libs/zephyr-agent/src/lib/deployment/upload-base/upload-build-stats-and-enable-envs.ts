@@ -15,7 +15,9 @@ export async function uploadBuildStatsAndEnableEnvs(
   dashData.edge.versionUrl = versionUrl;
 
   const start = Date.now();
-  zephyr_engine.target_urls = await zeUploadBuildStats(dashData);
+  const upload = await zeUploadBuildStats(dashData);
+  zephyr_engine.target_urls = upload.targets;
+  zephyr_engine.pending_approvals = upload.pending;
   zephyr_engine.build_stats_time = Date.now() - start;
 
   return true;

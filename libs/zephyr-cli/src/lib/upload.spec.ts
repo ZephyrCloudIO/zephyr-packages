@@ -35,6 +35,7 @@ describe('CLI upload lifecycle', () => {
     await expect(uploadAssets(options)).resolves.toEqual({
       versionUrl: null,
       targetUrls: [],
+      pendingApprovals: [],
     });
 
     expect(engine.build_failed).toHaveBeenCalledTimes(1);
@@ -72,22 +73,38 @@ describe('CLI upload lifecycle', () => {
     expect(uploadProps).not.toHaveProperty('mfConfig');
   });
 
-  it('returns the URLs captured before build_finished resets them', async () => {
-    const urls = {
+  it('returns the URLs and pending approvals captured before build_finished resets them', async () => {
+    const pending = {
+      requestId: '0190a1b2-0000-7000-8000-000000000050',
+      environment: { id: '0190a1b2-0000-7000-8000-000000000010', name: 'production' },
+      url: 'https://app.zephyr-cloud.io/acme/site/environments/production',
+      approvers: 2,
+    };
+    const state = {
       version_url: 'https://acme-1-site-acme.zephyrcloud.app',
       target_urls: ['https://site-acme.zephyrcloud.app'],
+      pending_approvals: { entries: [pending], unreadable: 0 },
     };
-    Object.assign(engine, urls);
+    Object.assign(engine, state);
     engine.build_finished.mockImplementationOnce(async () => {
-      Object.assign(engine, { version_url: null, target_urls: null });
+      Object.assign(engine, {
+        version_url: null,
+        target_urls: null,
+        pending_approvals: null,
+      });
     });
 
     await expect(
       uploadAssets({ zephyr_engine: engine as never, assetsMap: {} })
     ).resolves.toEqual({
-      versionUrl: urls.version_url,
-      targetUrls: urls.target_urls,
+      versionUrl: state.version_url,
+      targetUrls: state.target_urls,
+      pendingApprovals: [pending],
     });
-    Object.assign(engine, { version_url: undefined, target_urls: undefined });
+    Object.assign(engine, {
+      version_url: undefined,
+      target_urls: undefined,
+      pending_approvals: undefined,
+    });
   });
 });

@@ -56,11 +56,40 @@ export type UploadDeniedEnvironment = Omit<DeniedEnvironment, 'contacts'> & {
 };
 
 /**
+ * A version change of an environment whose permission profile requires approval: OpenAPI
+ * `DeploymentRequest`. The environment keeps its version until the request is approved.
+ * Approvers are ids only, because CI logs can be public.
+ */
+export interface DeploymentRequest {
+  id: string;
+  /** `pending` waits for approval; the other states are final or in progress. */
+  status: 'pending' | 'approved' | 'executed' | 'rejected' | 'cancelled' | 'expired';
+  environment: NamedRef & {
+    type: 'production' | 'staging' | 'testing' | 'development' | 'other';
+  };
+  /** The tag whose change cascaded to the environment; set only for a cascade. */
+  viaTag: NamedRef | null;
+  requiredApprovals: number;
+  /** Dashboard page of the environment, where the request is approved; null when unknown. */
+  url: string | null;
+  /**
+   * Up to 3 profile Maintainers who can approve, never the requester. Empty when nobody
+   * else can approve. Null when they could not be read: unknown, not nobody.
+   */
+  approvers: { id: string }[] | null;
+  /** Approvers beyond `approvers`; null when `approvers` is null. */
+  moreApprovers: number | null;
+}
+
+/**
  * What an upload did with the app's tags and environments: OpenAPI `PublishOutcome`.
  * Present only while permission profiles are enforced for the org.
  */
 export interface PublishOutcome {
-  /** `denied`: the version is kept and no tag or environment of the app moved. */
+  /**
+   * `denied`: the version is kept and no tag or environment of the app moved. `deployed`:
+   * nothing was denied, also when some environments wait for approval (`pending`).
+   */
   result: 'deployed' | 'denied';
   /** `snapshotId` is the edge snapshot key, not a uuid. */
   version: { id: string; snapshotId: string };
@@ -70,6 +99,12 @@ export interface PublishOutcome {
    * so decide from `result` and name the environments from `ignoredEnvs`.
    */
   denied: UploadDeniedEnvironment[];
+  /**
+   * Each matched environment whose profile requires approval: it did not move, and this
+   * request waits for a profile Maintainer. Absent from an older API, and empty while
+   * approvals are off for the org or when `result` is `denied`.
+   */
+  pending?: DeploymentRequest[];
 }
 
 /**

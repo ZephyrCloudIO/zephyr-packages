@@ -26,6 +26,10 @@ import {
   mergeRemoteDependencies,
   type ResolvedZephyrConfig,
 } from '../lib/build-context/zephyr-config';
+import {
+  formatPendingApprovals,
+  type PendingList,
+} from '../lib/deployment/deploy-pending';
 import { getUploadStrategy } from '../lib/deployment/get-upload-strategy';
 import { get_hash_list } from '../lib/edge-hash-list/distributed-hash-control';
 import { get_missing_assets } from '../lib/edge-hash-list/get-missing-assets';
@@ -213,6 +217,8 @@ export class ZephyrEngine {
   version_url: string | null = null;
   // set when waitForDeployments is true and build stats are uploaded
   target_urls: string[] | null = null;
+  /** Environments waiting for a deploy approval, set when build stats are uploaded. */
+  pending_approvals: PendingList | null = null;
   // time it took to finish uploading build stats
   build_stats_time: number | null = null;
   // Store snapshot with env vars for use in buildStats
@@ -608,6 +614,7 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
       const buildStatsTime = zephyr_engine.build_stats_time;
       const versionUrl = zephyr_engine.version_url;
       const targetUrls = zephyr_engine.target_urls;
+      const pendingApprovals = zephyr_engine.pending_approvals;
       const dependencies = zephyr_engine.federated_dependencies;
 
       const if_target_is_react_native =
@@ -663,6 +670,22 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
             urls: targetUrls,
           },
           message: `\nUpdated ${greenBright(targetUrls.length.toString())} targets in ${yellow(buildStatsTime?.toString())}ms\n- ${targetUrls.join('\n- ')}`,
+        });
+      }
+
+      // The upload succeeded, so the build passes; the developer gets the link to ask
+      // for approval (ZephyrCloudIO/zephyr-cloud-io#4849).
+      const pendingCount =
+        (pendingApprovals?.entries.length ?? 0) + (pendingApprovals?.unreadable ?? 0);
+      if (pendingApprovals && pendingCount) {
+        logger({
+          level: 'info',
+          action: 'deploy:pending',
+          data: {
+            pending_count: pendingCount,
+            request_ids: pendingApprovals.entries.map((entry) => entry.requestId),
+          },
+          message: `\n${formatPendingApprovals(zephyr_engine.applicationProperties.name, pendingApprovals)}`,
         });
       }
 
@@ -895,6 +918,7 @@ function resetBuildState(zephyr_engine: ZephyrEngine): void {
   zephyr_engine.resolved_hash_list = null;
   zephyr_engine.version_url = null;
   zephyr_engine.target_urls = null;
+  zephyr_engine.pending_approvals = null;
   zephyr_engine.build_start_time = null;
   zephyr_engine.build_stats_time = null;
   zephyr_engine.snapshot_with_envs = null;

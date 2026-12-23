@@ -90,10 +90,21 @@ ze-cli deploy ./dist --format json
 ```
 
 With `--format json`, a successful deploy prints
-`{"applicationUid":"…","versionUrl":"https://…","targetUrls":["https://…"]}`.
+`{"applicationUid":"…","versionUrl":"https://…","targetUrls":["https://…"],"pendingApprovals":[]}`.
 `versionUrl` is the immutable URL of this version and is `null` if Zephyr returned
 none; `targetUrls` lists the tag and environment URLs that now serve it. Tools that
 deploy on a user's behalf should read this line instead of parsing logs.
+
+`pendingApprovals` lists the environments whose permission profile requires approval:
+each keeps its version until a profile Maintainer approves the deployment request, and
+the deploy still succeeds with exit code 0. An entry is
+`{"requestId":"…","environment":{"id":"…","name":"production"},"url":"https://…","approvers":2}`,
+with `viaTag` (`{"id","name"}`) when the environment follows a tag the upload moved.
+`url` is the environment page where the request is approved, or `null` when unknown;
+`approvers` counts the Maintainers who can approve (never the requester; ids are not
+listed), or is `null` when they could not be read. The text output prints the same
+environments under `Deploy pending approval for <app>`. The list is empty while
+approvals are off for the organization, and with an older API.
 
 When the deploy fails, `--format json` still prints exactly one JSON document on stdout,
 the logs stay on stderr, and the exit code is 1:

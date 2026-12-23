@@ -1,5 +1,5 @@
 import type { ZeBuildAssetsMap } from 'zephyr-edge-contract';
-import type { ZephyrEngine } from 'zephyr-agent';
+import type { PendingApproval, ZephyrEngine } from 'zephyr-agent';
 import { logFn, ZephyrError } from 'zephyr-agent';
 import { getBuildStats } from './build-stats';
 import type { CliPublicationMetadata } from './publication-metadata';
@@ -17,6 +17,11 @@ export interface UploadResult {
   versionUrl: string | null;
   /** Tag and environment URLs this version now serves. */
   targetUrls: string[];
+  /**
+   * Environments that keep their version until a profile Maintainer approves the deploy,
+   * each with the request id and the page where it is approved. Empty when none waits.
+   */
+  pendingApprovals: PendingApproval[];
 }
 
 /**
@@ -59,6 +64,7 @@ export async function uploadAssets(options: UploadOptions): Promise<UploadResult
     const result: UploadResult = {
       versionUrl: zephyr_engine.version_url ?? null,
       targetUrls: [...(zephyr_engine.target_urls ?? [])],
+      pendingApprovals: [...(zephyr_engine.pending_approvals?.entries ?? [])],
     };
     await zephyr_engine.build_finished();
     return result;

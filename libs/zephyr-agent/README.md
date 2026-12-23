@@ -195,6 +195,15 @@ When the upload outcome says the deploy was denied, the uploaded version is kept
 `ENVIRONMENT_DENIED` refusal carries no version URL. `onDeployComplete` is not called for
 a denied deploy, whether or not the build fails.
 
+When the upload outcome lists environments whose permission profile requires approval
+(`outcome.pending`), the upload succeeds and the build passes: the version is uploaded,
+the other tags and environments move, and each listed environment keeps its version
+until a profile Maintainer approves the deployment request. The build summary prints
+`Deploy pending approval for <app>` with one line per environment, `pending approval` and
+the link to the environment page where the request is approved, then how many
+Maintainers can approve each (ids only, never names). Without `outcome.pending` (an older
+API, or approvals off for the org) the output is unchanged.
+
 ### Error categories
 
 `getZephyrErrorCategory(error)` reports what an error means, from the code of its root

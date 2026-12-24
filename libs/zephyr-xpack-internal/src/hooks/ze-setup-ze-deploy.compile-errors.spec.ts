@@ -1,5 +1,6 @@
 import { rspack } from '@rspack/core';
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -73,6 +74,16 @@ describe.each(bundlers)('$name compilation with errors', ({ bundler }) => {
   const write = (name: string, source: string) =>
     writeFile(path.join(project, `${name}.js`), source);
 
+  /**
+   * The deployed versions. A watcher can compile one change twice, or read a file before
+   * its content is written: ignore repeats and empty files.
+   */
+  const versions = (name: string) =>
+    uploads
+      .map((upload) => upload[`${name}.js`]?.match(/(?:version|client|server) \d/)?.[0])
+      .filter(Boolean)
+      .filter((version, index, all) => version !== all[index - 1]);
+
   function config(
     name: string,
     options: Partial<Parameters<typeof setupZeDeploy>[0]> = {}
@@ -117,30 +128,49 @@ describe.each(bundlers)('$name compilation with errors', ({ bundler }) => {
     });
   }
 
-  /** Watch the project. Each `next()` waits for one finished compilation. */
+  /** Watch the project until `close()`. */
   function watch(input: Configuration | Configuration[]) {
-    const results: (Error | MultiStats)[] = [];
-    let wake = () => undefined as void;
+    let fatal: Error | undefined;
+    let errors = 0;
     const watching = bundler(input as Configuration[]).watch(
       { aggregateTimeout: 20 },
       (error, stats) => {
-        results.push(error ?? (stats as MultiStats));
-        wake();
+        fatal ??= error ?? undefined;
+        if (stats && failed(stats as MultiStats)) errors += 1;
       }
     );
+    /** A fatal hook error stops the compiler, so it ends the wait. */
+    const waitFor = async (condition: () => boolean, timeout = Infinity) => {
+      const end = Date.now() + timeout;
+      while (!condition()) {
+        if (fatal) throw fatal;
+        if (Date.now() > end) return false;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      return true;
+    };
+    /**
+     * Save a file until the condition is true. Under load, Rspack can miss a change that
+     * is saved between the end of a compilation and the start of its watcher.
+     */
+    const save = async (name: string, source: string, condition: () => boolean) => {
+      do {
+        await write(name, source);
+      } while (!(await waitFor(condition, 1_000)));
+    };
     return {
-      next: async (accept: (stats: MultiStats) => boolean) => {
-        for (;;) {
-          while (results.length > 0) {
-            const result = results.shift();
-            if (result instanceof Error) throw result;
-            if (result && accept(result)) return;
-          }
-          await new Promise<void>((resolve) => {
-            wake = resolve;
-          });
-        }
+      waitFor,
+      save,
+      saveBroken: (name: string) => {
+        const before = errors;
+        return save(name, BROKEN, () => errors > before);
       },
+      saveVersion: (name: string, version: string) =>
+        save(
+          name,
+          `console.log('${version}');\n`,
+          () => versions(name).at(-1) === version
+        ),
       close: () =>
         new Promise<void>((resolve) => {
           watching?.close(() => resolve());
@@ -172,20 +202,16 @@ describe.each(bundlers)('$name compilation with errors', ({ bundler }) => {
       await write('main', "console.log('version 0');\n");
       const watching = watch(config('main', { failBuild }));
       try {
-        await watching.next(passed);
+        await watching.waitFor(() => uploads.length > 0);
         for (const version of ['version 1', 'version 2']) {
-          await write('main', BROKEN);
-          await watching.next(failed);
-          await write('main', `console.log('${version}');\n`);
-          await watching.next(passed);
+          await watching.saveBroken('main');
+          await watching.saveVersion('main', version);
         }
       } finally {
         await watching.close();
       }
 
-      expect(
-        uploads.map((upload) => upload['main.js']?.match(/version \d/)?.[0])
-      ).toEqual(['version 0', 'version 1', 'version 2']);
+      expect(versions('main')).toEqual(['version 0', 'version 1', 'version 2']);
     });
 
     describe.each([1, 2])('in a coordinated build with parallelism %s', (parallelism) => {
@@ -215,28 +241,81 @@ describe.each(bundlers)('$name compilation with errors', ({ bundler }) => {
           await write(broken, BROKEN);
           const watching = watch(coordinated(failBuild, parallelism));
           try {
-            await watching.next(failed);
-            for (const version of [1, 2]) {
-              await write(broken, `console.log('${broken} ${version}');\n`);
-              await watching.next(passed);
-              if (version === 2) break;
-              await write(broken, BROKEN);
-              await watching.next(failed);
-            }
+            await watching.saveBroken(broken);
+            await watching.saveVersion(broken, `${broken} 1`);
+            await watching.saveBroken(broken);
+            await watching.saveVersion(broken, `${broken} 2`);
           } finally {
             await watching.close();
           }
 
           const sibling = broken === 'client' ? 'server' : 'client';
-          expect(uploads).toHaveLength(2);
-          uploads.forEach((upload, index) => {
+          for (const upload of uploads) {
             expect(Object.keys(upload).sort()).toEqual(['client.js', 'server.js']);
-            expect(upload[`${broken}.js`]).toContain(`${broken} ${index + 1}`);
-            expect(upload[`${sibling}.js`]).toContain(`${sibling} 0`);
-          });
+          }
+          expect(versions(broken)).toEqual([`${broken} 1`, `${broken} 2`]);
+          expect(versions(sibling)).toEqual([`${sibling} 0`]);
         }
       );
     });
+  });
+
+  it('does not publish a sibling that compiled an older version of a shared file', async () => {
+    const shared = (version: string) =>
+      `exports.version = '${version}'; exports.marker = true;\n`;
+    await write('shared', shared('version 0'));
+    await write('extra', shared('extra 0'));
+    const source = "require('./shared'); require('./extra');\n";
+    await write('client', `${source}${BROKEN.replace(/import (.*);/, 'require($1);')}`);
+    await write('server', source);
+
+    // Hold the first server compilation after it read the shared files.
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const configs = coordinated(true, 2);
+    configs[1].plugins?.unshift({
+      apply: (compiler) => {
+        compiler.hooks.thisCompilation.tap('Hold', (compilation) => {
+          compilation.hooks.processAssets.tapPromise('Hold', () => held);
+        });
+      },
+    });
+    let client: string | undefined;
+    configs[0].plugins?.push({
+      apply: (compiler) => {
+        compiler.hooks.done.tap('Client', (stats) => {
+          client = stats.hasErrors()
+            ? 'errors'
+            : readFileSync(path.join(project, 'dist', 'client.js'), 'utf8');
+        });
+      },
+    });
+
+    const watching = watch(configs);
+    try {
+      await watching.waitFor(() => client === 'errors');
+      await write('client', source);
+      for (const [name, version] of [
+        ['extra', 'extra 1'],
+        ['shared', 'version 1'],
+      ]) {
+        await watching.save(name, shared(version), () => !!client?.includes(version));
+      }
+      release();
+      await watching.waitFor(() => uploads.length > 0);
+    } finally {
+      release();
+      await watching.close();
+    }
+
+    for (const upload of uploads) {
+      for (const name of ['client.js', 'server.js']) {
+        expect(upload[name]).toContain('version 1');
+        expect(upload[name]).toContain('extra 1');
+      }
+    }
   });
 
   it.each([false, true])(

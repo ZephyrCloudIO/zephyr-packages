@@ -1,4 +1,7 @@
 import { describe, expect, it, rs } from '@rstest/core';
+import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
 import type { ZeBuildAssetsMap, ZephyrEngine } from 'zephyr-agent';
 import type { ZephyrBuildStats } from 'zephyr-edge-contract';
 import { coordinateXPackCompilers } from './multi-compiler-coordinator';
@@ -823,7 +826,8 @@ describe('XPackBuildCoordinator', () => {
 
       expect(await finish('server', 0)).toBe(false);
       expect(zephyrEngine.start_new_build).not.toHaveBeenCalled();
-      expect(zephyrEngine.build_failed).toHaveBeenCalledTimes(1);
+      // The remote log must show the code of this error, not of the session wrapper.
+      expect(rs.mocked(zephyrEngine.build_failed).mock.calls).toEqual([[compileErrors]]);
 
       edit('client', 1);
       expect(await finish('client', 1)).toBe(true);
@@ -864,6 +868,7 @@ describe('XPackBuildCoordinator', () => {
         generation: 0,
         assetsMap: asset('server/0.js', 'server-0'),
         buildStats: { ...stats, version: null, app: { buildId: null } } as never,
+        dependencyPaths: dependencyPaths([files.server]),
       });
       expect(await finish('client', 1)).toBe(true);
 
@@ -875,6 +880,60 @@ describe('XPackBuildCoordinator', () => {
           }),
         })
       );
+    });
+
+    it.each([
+      { changed: 'directory', publishes: true },
+      { changed: 'file', publishes: false },
+    ])(
+      'uses the output of a sibling after a newer $changed: $publishes',
+      async ({ changed, publishes }) => {
+        const directory = await mkdtemp(path.join(tmpdir(), 'ze-coordinator-'));
+        const file = path.join(directory, 'shared.ts');
+        await writeFile(file, '');
+        const { coordinator, edit, finish, published } = setup();
+        const server = (generation: number) =>
+          coordinator.contribute({
+            participant: 'server',
+            generation,
+            assetsMap: asset(`server/${generation}.js`, `server-${generation}`),
+            buildStats: stats,
+            // webpack lists directories as file dependencies too.
+            dependencyPaths: dependencyPaths([directory, file]),
+          });
+        const past = new Date(Date.now() - 60_000);
+        const future = new Date(Date.now() + 60_000);
+        await utimes(file, past, changed === 'file' ? future : past);
+        await utimes(directory, past, changed === 'directory' ? future : past);
+
+        coordinator.beginParticipant('client', 0);
+        coordinator.beginParticipant('server', 0);
+        coordinator.skipParticipant('client', compileErrors);
+        edit('client', 1);
+        expect(await finish('client', 1)).toBe(false);
+        expect(await server(0)).toBe(publishes);
+
+        if (!publishes) {
+          coordinator.invalidateParticipant('server', file);
+          coordinator.beginParticipant('server', 1);
+          expect(await server(1)).toBe(true);
+        }
+        expect(published()).toEqual([['client-1', publishes ? 'server-0' : 'server-1']]);
+        await rm(directory, { recursive: true, force: true });
+      }
+    );
+
+    it('accepts a sibling that still compiles when a correction compiles twice', async () => {
+      const { coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.skipParticipant('client', compileErrors);
+      edit('server', 0);
+      edit('client', 1);
+      edit('client', 2);
+
+      expect(await finish('client', 2)).toBe(false);
+      expect(await finish('server', 0)).toBe(true);
+      expect(published()).toEqual([['client-2', 'server-0']]);
     });
 
     it('waits for both corrections when both participants have errors', async () => {

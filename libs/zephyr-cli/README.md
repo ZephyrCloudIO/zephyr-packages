@@ -147,7 +147,7 @@ with `viaTag` (`{"id","name"}`) when the environment follows a tag the upload mo
 are not listed), or is `null` when they could not be read. A listed request that does
 not match the contract is counted in `pendingApprovalsUnreadable` instead. The text
 output prints the same environments under `Deploy pending approval for <app>`, but not in
-the CI log of a public repository. The list is empty while approvals are off for the
+a GitHub Actions or GitLab CI log that may be public. The list is empty while approvals are off for the
 organization, and with an older API.
 
 The JSON document always has these details, also in a public repository: capture stdout

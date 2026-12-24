@@ -206,18 +206,21 @@ printed). Without `outcome.pending` (an older API, or approvals off for the org)
 output is unchanged.
 
 In GitHub Actions and GitLab CI, that block is printed only when the repository is private
-or internal. When it is public, or its visibility cannot be read, the build prints only
-that a deploy waits for approval, without names, counts or links, because strangers can
-read the log. Other CI systems do not report the visibility and get the full block. On
-GitLab, a task runner that filters environment variables (Turborepo does) has to pass
-`GITLAB_CI` and `CI_PROJECT_VISIBILITY` through.
+or internal. When it is public, or its visibility cannot be read, strangers can read the
+log, so the block is replaced by a notice that a deploy waits for approval, without names,
+counts or links. The deployed URLs are still printed. Other CI systems do not report the
+visibility and get the full block.
+
+A build that gets none of the CI variables cannot tell that it runs in CI, and prints the
+full block too. In a public repository, pass them through: `GITHUB_*` (Turborepo does by
+default), or `GITLAB_CI` and `CI_PROJECT_VISIBILITY` (Turborepo does not). The same
+applies to a `docker build`.
 
 In GitHub Actions the same environments and links are also added to the run summary page
 (`GITHUB_STEP_SUMMARY`), one section per upload, so nobody has to open the build log to
 find where to approve. The run page of a public repository says only that a deploy waits
 for approval, as the log does. The section is written when the upload finishes and does
-not change after the decision. A task runner that filters environment variables has to
-pass `GITHUB_*` through; Turborepo does by default.
+not change after the decision.
 
 ### Error categories
 

@@ -222,7 +222,15 @@ describe('ZephyrEngine build lifecycle', () => {
       url: 'https://app.zephyr-cloud.io/org/project/app/environments/production',
       approvers: 2,
     };
-    const ciVariables = ['GITHUB_ACTIONS', 'GITHUB_EVENT_PATH', 'GITLAB_CI'] as const;
+    const ciVariables = [
+      'GITHUB_ACTIONS',
+      'GITHUB_WORKFLOW',
+      'GITHUB_STEP_SUMMARY',
+      'GITHUB_EVENT_PATH',
+      'GITLAB_CI',
+      'CI_SERVER_NAME',
+      'CI_PROJECT_VISIBILITY',
+    ] as const;
     const ciBefore = ciVariables.map((name) => process.env[name]);
 
     beforeEach(() => {
@@ -237,20 +245,25 @@ describe('ZephyrEngine build lifecycle', () => {
       });
     });
 
-    const stepSummaryBefore = process.env['GITHUB_STEP_SUMMARY'];
     let directory: string;
     let stepSummary: string;
+
+    function setGitHubRepository(repository: { private: boolean }): void {
+      const eventPath = join(directory, 'event.json');
+      writeFileSync(eventPath, JSON.stringify({ repository }));
+      process.env['GITHUB_ACTIONS'] = 'true';
+      process.env['GITHUB_EVENT_PATH'] = eventPath;
+    }
 
     beforeEach(() => {
       directory = mkdtempSync(join(tmpdir(), 'ze-engine-summary-'));
       stepSummary = join(directory, 'summary.md');
       writeFileSync(stepSummary, '');
       process.env['GITHUB_STEP_SUMMARY'] = stepSummary;
+      setGitHubRepository({ private: true });
     });
 
     afterEach(() => {
-      if (stepSummaryBefore === undefined) delete process.env['GITHUB_STEP_SUMMARY'];
-      else process.env['GITHUB_STEP_SUMMARY'] = stepSummaryBefore;
       rmSync(directory, { recursive: true, force: true });
     });
 
@@ -312,8 +325,7 @@ describe('ZephyrEngine build lifecycle', () => {
     });
 
     it('prints no names, counts or links where the log may be public', async () => {
-      process.env['GITHUB_ACTIONS'] = 'true';
-      process.env['GITHUB_EVENT_PATH'] = join(directory, 'missing.json');
+      setGitHubRepository({ private: false });
       const value = finishedEngine();
       value.pending_approvals = { entries: [pending], unreadable: 0 };
 

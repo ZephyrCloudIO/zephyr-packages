@@ -1,6 +1,7 @@
 import type { ZeDependencyPair } from 'zephyr-agent';
 
-const URL_HOSTS = /https?:\/\/(\[[^\]]+\]|[^/:?#"'`\s]+)/gi;
+// A remote is declared as "url" or "container@url".
+const REMOTE_URL = /^(?:[^:?#]*@)?(https?:\/\/\S+)$/i;
 const LOOPBACK_HOST =
   /^(localhost|.+\.localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\])$/i;
 
@@ -10,10 +11,22 @@ export function isDevServer(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(env['RSPACK_SERVE'] || env['WEBPACK_SERVE']);
 }
 
-/** True when each URL of a remote declaration points to this computer. */
+/** Reads the endpoints of a remote. Extraction serializes an object or array to JSON. */
+function declaredEndpoints(version: string): string[] {
+  if (!/^[[{]/.test(version)) return [version];
+  const remote = JSON.parse(version) as string[] | { external?: string | string[] };
+  return Array.isArray(remote) ? remote : [remote.external ?? []].flat();
+}
+
+function isLocalEndpoint(endpoint: string): boolean {
+  const url = REMOTE_URL.exec(endpoint)?.[1];
+  return !!url && URL.canParse(url) && LOOPBACK_HOST.test(new URL(url).hostname);
+}
+
+/** True when each endpoint of a remote declaration is on this computer. */
 function isLocalRemote(version: string): boolean {
-  const hosts = [...version.matchAll(URL_HOSTS)].map((match) => match[1] ?? '');
-  return hosts.length > 0 && hosts.every((host) => LOOPBACK_HOST.test(host));
+  const endpoints = declaredEndpoints(version);
+  return endpoints.length > 0 && endpoints.every(isLocalEndpoint);
 }
 
 /**

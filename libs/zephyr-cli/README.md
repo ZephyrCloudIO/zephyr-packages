@@ -146,8 +146,12 @@ with `viaTag` (`{"id","name"}`) when the environment follows a tag the upload mo
 `approvers` counts the Maintainers who can approve (never the requester; names and ids
 are not listed), or is `null` when they could not be read. A listed request that does
 not match the contract is counted in `pendingApprovalsUnreadable` instead. The text
-output prints the same environments under `Deploy pending approval for <app>`. The list
-is empty while approvals are off for the organization, and with an older API.
+output prints the same environments under `Deploy pending approval for <app>`, but not in
+the CI log of a public repository. The list is empty while approvals are off for the
+organization, and with an older API.
+
+The JSON document always has these details, also in a public repository: capture stdout
+there (`result=$(ze-cli deploy ./dist --format json)`) and do not print it to the log.
 
 When the deploy fails, `--format json` still prints exactly one JSON document on stdout,
 the logs stay on stderr, and the exit code is 1:

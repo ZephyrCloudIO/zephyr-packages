@@ -218,6 +218,20 @@ describe('ZephyrEngine build lifecycle', () => {
       url: 'https://app.zephyr-cloud.io/org/project/app/environments/production',
       approvers: 2,
     };
+    const ciVariables = ['GITHUB_ACTIONS', 'GITLAB_CI'] as const;
+    const ciBefore = ciVariables.map((name) => process.env[name]);
+
+    beforeEach(() => {
+      for (const name of ciVariables) delete process.env[name];
+    });
+
+    afterEach(() => {
+      ciVariables.forEach((name, index) => {
+        const value = ciBefore[index];
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      });
+    });
 
     function finishedEngine(): ZephyrEngine {
       const value = engine();
@@ -253,6 +267,22 @@ describe('ZephyrEngine build lifecycle', () => {
         ].join('\n')
       );
       expect(value.pending_approvals).toBeNull();
+    });
+
+    it('prints no names, counts or links where the log may be public', async () => {
+      process.env['GITLAB_CI'] = 'true';
+      const value = finishedEngine();
+      value.pending_approvals = { entries: [pending], unreadable: 0 };
+
+      await value.build_finished();
+
+      expect(loggedPending()?.message).toBe(
+        [
+          '',
+          'Deploy pending approval (version uploaded)',
+          '  open Zephyr to review it; details are not printed where the log may be public',
+        ].join('\n')
+      );
     });
 
     it('prints nothing about approvals when no environment waits', async () => {

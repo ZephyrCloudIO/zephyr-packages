@@ -7,7 +7,8 @@ import { isRecord, isUuid, readHttpUrl, readUuidRef, type Ref } from './printabl
  * `outcome.pending` lists keeps its version until its deployment request has the
  * approvals it needs. The build does not fail. The body comes from the network, so each
  * entry is checked one at a time: a bad entry is counted, not printed, and does not hide
- * the others. Approver names are never printed, because CI logs can be public.
+ * the others. Approver names are never printed, and the log of a public repository gets
+ * `PUBLIC_PENDING_APPROVAL` instead: no names, counts or links.
  */
 
 /**
@@ -111,6 +112,12 @@ function approverLine(entries: PendingApproval[]): string {
   const counts = entries.map(approverCount).join(', ');
   return `  approvers: profile Maintainers (${counts}); see their names in Zephyr`;
 }
+
+/** The pending block where strangers can read the log (`mayBePublicCiLog`). */
+export const PUBLIC_PENDING_APPROVAL = [
+  'Deploy pending approval (version uploaded)',
+  '  open Zephyr to review it; details are not printed where the log may be public',
+].join('\n');
 
 /**
  * The pending block: the heading, a line per environment with the link to approve, how

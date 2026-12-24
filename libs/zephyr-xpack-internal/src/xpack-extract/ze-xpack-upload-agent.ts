@@ -58,23 +58,11 @@ export async function xpack_zephyr_agent<T extends UploadAgentPluginOptions>({
   const { wait_for_index_html, zephyr_engine } = pluginOptions;
   const coordinator = pluginOptions.coordinator;
   let coordinatedParticipant: string | undefined;
-  const preserveTapArtifactPaths = zephyr_engine.env?.target === 'tap-app';
   let logicalDeploymentCompleted = !coordinator;
 
   try {
-    if (preserveTapArtifactPaths) {
-      // The TAP SDK signs package-relative paths. A bundler base/public path must not
-      // turn those immutable artifact keys into local-output-prefixed paths later in
-      // createSnapshot.
-      zephyr_engine.buildProperties.baseHref = '';
-    }
-    let assetsMap = await buildWebpackAssetMap(assets, {
-      // The waiter synthesizes a replacement index.html after compilation. TAP owns
-      // descriptor-locked HTML itself, so only upload assets that the SDK emitted.
-      wait_for_index_html: preserveTapArtifactPaths ? false : wait_for_index_html,
-      failOnUnsupportedSource: preserveTapArtifactPaths,
-    });
-    if (pluginOptions.assetPrefix && !preserveTapArtifactPaths) {
+    let assetsMap = await buildWebpackAssetMap(assets, { wait_for_index_html });
+    if (pluginOptions.assetPrefix) {
       assetsMap = prefixAssetPaths(assetsMap, pluginOptions.assetPrefix);
     }
 

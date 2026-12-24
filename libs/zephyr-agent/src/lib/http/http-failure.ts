@@ -96,6 +96,13 @@ export function getHttpErrorStatus(error: unknown): number | undefined {
   return typeof status === 'number' ? status : undefined;
 }
 
+/** The redacted response body retained on HTTP errors, if available. */
+export function getHttpErrorContent(error: unknown): string | undefined {
+  if (!ZephyrError.is(error, ZeErrors.ERR_HTTP_ERROR)) return undefined;
+  const content = templateOf(error)['content'];
+  return typeof content === 'string' ? content : undefined;
+}
+
 /**
  * The edge does not implement the request: it answered `501`, or its router predates the
  * request and answered the plain-text `Not Implemented` body (thrown as `ERR_UNKNOWN`).

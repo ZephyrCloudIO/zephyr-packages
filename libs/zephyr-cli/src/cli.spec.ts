@@ -12,6 +12,15 @@
 //     Given --help
 //     Then the target line is built from the shared list, including worker
 //
+//   Scenario: ze-cli no longer accepts the retired tap-app target
+//     Given --target tap-app with a run command or a deploy directory
+//     Then parsing throws "Unsupported Zephyr build target"
+//
+//   Scenario: ze-cli rejects the retired --debounce option
+//     Given --debounce, with or without a valid value, before a command or after a deploy
+//       directory
+//     Then parsing throws "--debounce was removed" instead of running its value
+//
 // The remaining scenarios are described by the test names in this file.
 import { describe, expect, it, rs } from '@rstest/core';
 import { isJsonDeploy, parseArgs } from './cli';
@@ -45,59 +54,88 @@ describe('parseArgs build target', () => {
     );
   });
 
-  it('lists every build target, including worker, in the help text', () => {
+  it('lists every build target, including worker, in the help text without watch', () => {
     const log = rs.spyOn(console, 'log').mockImplementation(() => undefined);
     const exit = rs.spyOn(process, 'exit').mockImplementation((() => {
       throw new Error('exit');
     }) as never);
     try {
       expect(() => parseArgs(['--help'])).toThrow('exit');
-      expect(log.mock.calls.flat().join('\n')).toContain(
-        'Build target: web, ios, android, tap-app, or worker (default: web)'
-      );
+      const help = log.mock.calls.flat().join('\n');
+      expect(help).toContain('Build target: web, ios, android, or worker (default: web)');
+      expect(help).not.toContain('tap-app');
+      expect(help).not.toContain('watch <directory>');
+      expect(help).not.toContain('--debounce');
     } finally {
       log.mockRestore();
       exit.mockRestore();
     }
   });
 
-  it('accepts tap-app before a run command', () => {
-    expect(parseArgs(['--target', 'tap-app', 'pnpm', 'build'])).toMatchObject({
-      command: 'run',
-      commandLine: 'pnpm build',
-      target: 'tap-app',
-    });
+  it('rejects the retired tap-app target before a run command and after a deploy directory', () => {
+    expect(() => parseArgs(['--target', 'tap-app', 'pnpm', 'build'])).toThrow(
+      'Unsupported Zephyr build target: tap-app'
+    );
+    expect(() => parseArgs(['deploy', './dist', '--target', 'tap-app'])).toThrow(
+      'Unsupported Zephyr build target: tap-app'
+    );
   });
 
-  it('accepts tap-app after a deploy directory', () => {
-    expect(parseArgs(['deploy', './dist', '--target', 'tap-app'])).toMatchObject({
-      command: 'deploy',
-      directory: './dist',
-      target: 'tap-app',
-    });
-  });
-
-  it('accepts a tap-app output watch with a debounce', () => {
-    expect(
-      parseArgs(['watch', './dist', '--target', 'tap-app', '--debounce', '500'])
-    ).toMatchObject({
-      command: 'watch',
-      directory: './dist',
-      target: 'tap-app',
-      debounceMs: 500,
-    });
-  });
-
-  it('accepts a metadata sidecar before a run command and after directory commands', () => {
-    expect(
+  it('rejects the retired subcommand instead of running the system watch binary', () => {
+    expect(() =>
       parseArgs([
+        'watch',
+        './dist',
         '--target',
         'tap-app',
         '--metadata',
-        './dist/zephyr-publication.json',
-        'pnpm',
-        'build',
+        './metadata.json',
       ])
+    ).toThrow('ze-cli watch was removed');
+    expect(() => parseArgs(['--verbose', 'watch', './dist'])).toThrow('watch mode');
+  });
+
+  it('passes watch scripts and bundler flags through to the build command', () => {
+    expect(parseArgs(['pnpm', 'run', 'watch'])).toMatchObject({
+      command: 'run',
+      commandLine: 'pnpm run watch',
+    });
+    expect(parseArgs(['rsbuild', 'build', '--watch']).commandLine).toBe(
+      'rsbuild build --watch'
+    );
+  });
+
+  it('rejects the retired --debounce before a command and after a deploy directory', () => {
+    for (const args of [
+      ['--debounce', '250', 'pnpm', 'build'],
+      ['--verbose', '--debounce', 'soon', 'pnpm', 'build'],
+      ['--debounce'],
+      ['--debounce', 'deploy', './dist', '--target', 'worker'],
+      ['--debounce', '250', 'watch', './dist', '--target', 'tap-app'],
+      ['--debounce=250', 'pnpm', 'build'],
+      ['deploy', './dist', '--debounce=250'],
+      ['--debounce', '250', 'deploy', './dist'],
+      ['deploy', './dist', '--debounce', '250'],
+      ['deploy', './dist', '--format', 'json', '--debounce'],
+      ['deploy', './dist', '--debounce', '-1', '--target', 'web'],
+    ]) {
+      expect(() => parseArgs(args)).toThrow('--debounce was removed');
+    }
+  });
+
+  it('passes --debounce through to the build command', () => {
+    expect(
+      parseArgs(['--verbose', 'rspack', 'build', '--debounce', '250'])
+    ).toMatchObject({
+      command: 'run',
+      commandLine: 'rspack build --debounce 250',
+      verbose: true,
+    });
+  });
+
+  it('accepts a metadata sidecar before a run command and after a deploy directory', () => {
+    expect(
+      parseArgs(['--metadata', './dist/zephyr-publication.json', 'pnpm', 'build'])
     ).toMatchObject({
       command: 'run',
       commandLine: 'pnpm build',
@@ -105,15 +143,16 @@ describe('parseArgs build target', () => {
     });
     expect(
       parseArgs([
-        'watch',
+        'deploy',
         './dist',
         '--target',
-        'tap-app',
+        'web',
         '--metadata',
         './dist/zephyr-publication.json',
       ])
     ).toMatchObject({
-      command: 'watch',
+      command: 'deploy',
+      target: 'web',
       metadataPath: './dist/zephyr-publication.json',
     });
   });
@@ -219,6 +258,18 @@ describe('isJsonDeploy', () => {
     expect(
       isJsonDeploy(['--target', 'web', 'deploy', './dist', '--format', 'json'])
     ).toBe(true);
+  });
+
+  it('detects json deploy after the retired --debounce, so its error stays one JSON document', () => {
+    expect(
+      isJsonDeploy(['--debounce', '250', 'deploy', './dist', '--format', 'json'])
+    ).toBe(true);
+    expect(isJsonDeploy(['--debounce', 'deploy', './dist', '--format', 'json'])).toBe(
+      true
+    );
+    expect(isJsonDeploy(['deploy', './dist', '--debounce', '--format', 'json'])).toBe(
+      true
+    );
   });
 
   it('ignores other commands and text output', () => {

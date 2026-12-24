@@ -360,7 +360,7 @@ describe('Pure HTTP Request Functions', () => {
   });
 
   describe('makeRequest', () => {
-    it('should call makeHttpRequest with the parsed URL', async () => {
+    it('passes the parsed URL and deadline to the request transport', async () => {
       mockFetchWithRetries.mockResolvedValueOnce({
         status: 200,
         text: async () => JSON.stringify({ success: true }),
@@ -368,7 +368,8 @@ describe('Pure HTTP Request Functions', () => {
       } as Response);
 
       const [ok, error, data] = await makeRequest<{ success: boolean }>(
-        'https://api.example.com/endpoint'
+        'https://api.example.com/endpoint',
+        { deadlineMs: 120_000 }
       );
 
       expect(ok).toBe(true);
@@ -379,7 +380,9 @@ describe('Pure HTTP Request Functions', () => {
           href: 'https://api.example.com/endpoint',
           host: 'api.example.com',
         }),
-        expect.any(Object)
+        expect.any(Object),
+        undefined,
+        120_000
       );
     });
   });

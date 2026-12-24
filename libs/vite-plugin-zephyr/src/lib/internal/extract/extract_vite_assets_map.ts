@@ -1,8 +1,8 @@
 import { buildAssetsMap, type ZeBuildAssetsMap, type ZephyrEngine } from 'zephyr-agent';
 import type { ZephyrInternalOptions } from '../types/zephyr-internal-options';
 import type { ZephyrOutput } from '../types/zephyr-output';
+import { normalizeVitePath } from '../utils/normalize-vite-path';
 import { loadStaticAssets } from './load_static_assets';
-import { mergeViteOutputAssets } from './merge_vite_output_assets';
 
 export async function extract_vite_assets_map(
   _zephyr_engine: ZephyrEngine,
@@ -12,9 +12,9 @@ export async function extract_vite_assets_map(
 
   const runtime_assets = vite_internal_options.assets;
   const complete_assets = { ...assets };
-  mergeViteOutputAssets(complete_assets, Object.entries(runtime_assets ?? {}), {
-    target: vite_internal_options.target,
-  });
+  for (const [assetPath, asset] of Object.entries(runtime_assets ?? {})) {
+    complete_assets[normalizeVitePath(assetPath)] = asset;
+  }
   const filtered_assets = Object.fromEntries(
     Object.entries(complete_assets)
       .map(toRollupOutputEntry)

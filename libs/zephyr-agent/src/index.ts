@@ -64,6 +64,7 @@ export {
 } from './lib/build-context/zephyr-config';
 
 // deploy result
+export type { SkippedFile } from './lib/edge-actions/upload-log-data';
 export {
   getAllAppDeployResults,
   getAllDeployedApps,

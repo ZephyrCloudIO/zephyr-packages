@@ -96,7 +96,7 @@ export function withZephyr(zephyrOptions: ZephyrMetroOptions = {}) {
 
 function assertConfiguredMetroTarget(target: unknown): void {
   if (target !== undefined) {
-    assertNativeBuildTarget(target, 'withZephyr({ target })', 'metro');
+    assertNativeBuildTarget(target, 'withZephyr({ target })');
   }
 }
 

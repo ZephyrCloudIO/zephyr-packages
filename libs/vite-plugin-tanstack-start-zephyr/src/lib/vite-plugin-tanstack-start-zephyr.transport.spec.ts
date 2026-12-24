@@ -2,7 +2,7 @@
 //
 //   Scenario: the mocked agent keeps the real bundler target guard
 //     Given the spec replaces zephyr-agent with a partial mock
-//     Then assertZephyrBundlerBuildTarget is the real guard, so the plugin still rejects the worker target and unsupported targets while accepting web and tap-app
+//     Then assertZephyrBundlerBuildTarget is the real guard, so the plugin still rejects the worker target and unsupported targets while accepting web, ios and android
 //
 // The remaining scenarios are described by the test names in this file.
 import { beforeEach, describe, expect, it, rs } from '@rstest/core';
@@ -58,24 +58,7 @@ rs.mock('./internal/extract/load-tanstack-output', () => ({
 
 import { withZephyr } from './vite-plugin-tanstack-start-zephyr';
 
-const TAP_FEDERATION_METADATA = {
-  mfConfigs: [
-    {
-      name: 'desktop',
-      filename: 'targets/desktop/remoteEntry.mjs',
-      library: { type: 'module' },
-    },
-  ],
-  federation: [
-    {
-      name: 'desktop',
-      remote: 'targets/desktop/remoteEntry.mjs',
-      library_type: 'module',
-    },
-  ],
-};
-
-describe('TanStack Start TAP output transport', () => {
+describe('TanStack Start output transport', () => {
   beforeEach(() => {
     rs.clearAllMocks();
     mocks.deferCreate.mockReturnValue({
@@ -100,10 +83,10 @@ describe('TanStack Start TAP output transport', () => {
     expect(() => withZephyr({ target: 'web' })).not.toThrow();
   });
 
-  it('passes tap-app to the output loader before assets are mapped', async () => {
-    const plugin = withZephyr({ target: 'tap-app', ...TAP_FEDERATION_METADATA });
+  it('loads the final output tree from the resolved output directory', async () => {
+    const plugin = withZephyr({ target: 'web' });
     (plugin.configResolved as (config: unknown) => void)({
-      root: '/workspace/tap-package',
+      root: '/workspace/web-app',
     });
 
     await (plugin.buildApp as { handler: (builder: unknown) => Promise<void> }).handler({
@@ -114,8 +97,7 @@ describe('TanStack Start TAP output transport', () => {
     });
 
     expect(mocks.loadTanStackOutput).toHaveBeenCalledWith(
-      path.join('/workspace/tap-package', 'dist'),
-      { target: 'tap-app' }
+      path.join('/workspace/web-app', 'dist')
     );
   });
 });

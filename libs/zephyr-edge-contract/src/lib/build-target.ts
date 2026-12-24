@@ -1,10 +1,4 @@
-export const ZEPHYR_BUILD_TARGETS = [
-  'web',
-  'ios',
-  'android',
-  'tap-app',
-  'worker',
-] as const;
+export const ZEPHYR_BUILD_TARGETS = ['web', 'ios', 'android', 'worker'] as const;
 
 export type ZephyrBuildTarget = (typeof ZEPHYR_BUILD_TARGETS)[number];
 

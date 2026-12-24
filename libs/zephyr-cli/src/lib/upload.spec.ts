@@ -35,6 +35,7 @@ describe('CLI upload lifecycle', () => {
     await expect(uploadAssets(options)).resolves.toEqual({
       versionUrl: null,
       targetUrls: [],
+      skippedFiles: [],
     });
 
     expect(engine.build_failed).toHaveBeenCalledTimes(1);
@@ -73,13 +74,27 @@ describe('CLI upload lifecycle', () => {
   });
 
   it('returns the URLs captured before build_finished resets them', async () => {
+    const skipped = {
+      path: 'app.js',
+      target: 'environment',
+      environment: 'preview',
+      provider: 'fastly',
+      outcome: 'skipped_too_large',
+      sizeBytes: 100,
+    };
     const urls = {
+      skipped_files: [skipped],
       version_url: 'https://acme-1-site-acme.zephyrcloud.app',
       target_urls: ['https://site-acme.zephyrcloud.app'],
     };
     Object.assign(engine, urls);
     engine.build_finished.mockImplementationOnce(async () => {
-      Object.assign(engine, { version_url: null, target_urls: null });
+      urls.skipped_files.length = 0;
+      Object.assign(engine, {
+        version_url: null,
+        target_urls: null,
+        skipped_files: undefined,
+      });
     });
 
     await expect(
@@ -87,6 +102,7 @@ describe('CLI upload lifecycle', () => {
     ).resolves.toEqual({
       versionUrl: urls.version_url,
       targetUrls: urls.target_urls,
+      skippedFiles: [skipped],
     });
     Object.assign(engine, { version_url: undefined, target_urls: undefined });
   });

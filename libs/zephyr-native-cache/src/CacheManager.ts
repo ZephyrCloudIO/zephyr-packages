@@ -7,12 +7,18 @@ import type {
 } from './types';
 import { getBundleCacheKey, getBundleCacheVariant } from './cache-key';
 import {
+  COLD_LOAD_VERSION_INFO_TIMEOUT_MS,
   fetchVersionInfo,
   toVersionedBundleUrl,
   VERSION_INFO_TIMEOUT_MS,
 } from './version-info';
 
 const LOG_PREFIX = '[MFE-Cache]';
+
+interface VerifiedBundle {
+  metadata: BundleMetadata;
+  downloaded: boolean;
+}
 
 // Default configuration values
 const DEFAULT_MAX_CACHE_SIZE_BYTES = 20 * 1024 * 1024; // 20MB
@@ -25,6 +31,8 @@ export class CacheManager {
 
   // In-memory index: bundleUrl → BundleMetadata
   private urlIndex = new Map<string, BundleMetadata>();
+
+  private inflightDownloads = new Map<string, Promise<VerifiedBundle | null>>();
 
   private initialized = false;
   private manifestWrite: Promise<boolean> = Promise.resolve(true);
@@ -174,6 +182,27 @@ export class CacheManager {
   }
 
   /**
+   * Share the disk lookup, verified download and save between loads and update checks.
+   * Only the foreground caller evaluates the file. A hash mismatch returns null.
+   */
+  cacheVerifiedBundle(
+    remoteName: string,
+    bundleUrl: string,
+    expectedHash: string
+  ): Promise<VerifiedBundle | null> {
+    // Cache keys drop the fragment, so `#` separates the key from the hash.
+    const key = `${getBundleCacheKey(bundleUrl)}#${expectedHash}`;
+    let pending = this.inflightDownloads.get(key);
+    if (!pending) {
+      pending = this.fetchVerifiedBundle(remoteName, bundleUrl, expectedHash).finally(
+        () => this.inflightDownloads.delete(key)
+      );
+      this.inflightDownloads.set(key, pending);
+    }
+    return pending;
+  }
+
+  /**
    * Relabel cached bundles whose bytes a newer Zephyr version also serves. A publish that
    * leaves a bundle's bytes unchanged doesn't trigger a download, so without this the
    * bundle would keep naming the version it was first downloaded from.
@@ -266,23 +295,14 @@ export class CacheManager {
   async preDownloadBundle(bundleUrl: string, newHash: string): Promise<boolean> {
     if (!NativeMFECache) return false;
 
-    const existing = this.urlIndex.get(getBundleCacheKey(bundleUrl));
-    const cached = await this.getCachedBundle(bundleUrl);
-    // Already cached with the same hash and still present on disk — skip.
-    if (cached?.metadata.bundleHash === newHash) return false;
-
-    const remoteName = existing?.remoteName ?? this.inferRemoteName(bundleUrl);
-    const destPath = await this.getBundleDestPath(remoteName, bundleUrl, newHash);
+    const remoteName =
+      this.urlIndex.get(getBundleCacheKey(bundleUrl))?.remoteName ??
+      this.inferRemoteName(bundleUrl);
 
     try {
-      const downloaded = await this.downloadVerifiedBundle(bundleUrl, destPath, newHash);
-      if (!downloaded) return false;
-
-      await this.saveBundleToCache(remoteName, destPath, {
-        bundleUrl,
-        bundleHash: newHash,
-        version: downloaded.version,
-      });
+      // Not downloaded: already cached at this hash and present on disk, or no match.
+      const cached = await this.cacheVerifiedBundle(remoteName, bundleUrl, newHash);
+      if (!cached?.downloaded) return false;
 
       console.info(`${LOG_PREFIX} pre-downloaded updated bundle: ${bundleUrl}`);
       return true;
@@ -312,6 +332,34 @@ export class CacheManager {
   }
 
   // --- Private helpers ---
+
+  private async fetchVerifiedBundle(
+    remoteName: string,
+    bundleUrl: string,
+    expectedHash: string
+  ): Promise<VerifiedBundle | null> {
+    const cached = await this.getCachedBundle(bundleUrl);
+    if (cached?.metadata.bundleHash === expectedHash) {
+      return { metadata: cached.metadata, downloaded: false };
+    }
+
+    const destPath = await this.getBundleDestPath(remoteName, bundleUrl, expectedHash);
+    // A foreground load can join even when a background check started the download.
+    const downloaded = await this.downloadVerifiedBundle(
+      bundleUrl,
+      destPath,
+      expectedHash,
+      COLD_LOAD_VERSION_INFO_TIMEOUT_MS
+    );
+    if (!downloaded) return null;
+
+    const metadata = await this.saveBundleToCache(remoteName, destPath, {
+      bundleUrl,
+      bundleHash: expectedHash,
+      version: downloaded.version,
+    });
+    return { metadata, downloaded: true };
+  }
 
   private async downloadMatching(
     url: string,

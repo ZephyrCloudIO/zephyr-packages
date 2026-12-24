@@ -26,7 +26,6 @@ rs.mock('../edge-hash-list/distributed-hash-control', () => ({
 }));
 rs.mock('../edge-actions', () => ({ zeUploadSnapshot: mocks.zeUploadSnapshot }));
 rs.mock('./upload-base', () => ({
-  uploadAssets: rs.fn(),
   uploadBuildStatsAndEnableEnvs: mocks.uploadBuildStatsAndEnableEnvs,
 }));
 
@@ -58,7 +57,12 @@ function headerNames(headers: Record<string, string> | undefined): string[] {
 }
 
 describe('awsUploadStrategy request identity', () => {
-  const appConfig = { application_uid: 'app-id', EDGE_URL, jwt: 'write-token' };
+  const appConfig = {
+    PLATFORM: 'aws',
+    application_uid: 'app-id',
+    EDGE_URL,
+    jwt: 'write-token',
+  };
 
   beforeEach(() => {
     rs.clearAllMocks();
@@ -117,6 +121,8 @@ describe('awsUploadStrategy request identity', () => {
     expect(edgeCalls).toHaveLength(1 + assets.missingAssets.length);
     for (const call of edgeCalls) {
       expect(call.headers?.['x-ze-build-id']).toBe('11887');
+      const signing = new URL(call.url).searchParams.get('type') === 'uploadUrl';
+      expect(call.headers?.['x-ze-upload-outcomes']).toBe(signing ? '1' : undefined);
       expect(call.headers?.['User-Agent']).toMatch(
         /^zephyr-agent\/\S+ \(webpack; zephyr-webpack-plugin\/1\.8\.0; node\/\S+\)$/
       );

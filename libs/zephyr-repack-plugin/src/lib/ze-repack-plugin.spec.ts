@@ -16,7 +16,7 @@ describe('ZeRepackPlugin', () => {
           mfConfig: undefined,
           target: 'tap-app' as never,
         })
-    ).toThrow('Re.Pack cannot publish tap-app artifacts.');
+    ).toThrow('must be "ios" or "android"; received "tap-app".');
   });
 
   it('rejects a tap-app engine mutation before deployment hooks register', () => {
@@ -32,7 +32,7 @@ describe('ZeRepackPlugin', () => {
     engine.env.target = 'tap-app';
 
     expect(() => plugin.apply({ outputPath: '/repo/dist' } as never)).toThrow(
-      'Re.Pack cannot publish tap-app artifacts.'
+      'must be "ios" or "android"; received "tap-app".'
     );
   });
 });

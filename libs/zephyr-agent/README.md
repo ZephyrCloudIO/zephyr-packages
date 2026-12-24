@@ -154,7 +154,7 @@ generations.
 ### Build target placeholder
 
 A remote selector may contain `${target}`, which is replaced with the build target
-(`web`, `ios`, `android`, or `tap-app`) when the dependency is resolved. One selector
+(`web`, `ios`, or `android`) when the dependency is resolved. One selector
 then picks a per-target tag or environment, so a React Native host built for each
 platform consumes that platform's remote without editing `package.json`:
 

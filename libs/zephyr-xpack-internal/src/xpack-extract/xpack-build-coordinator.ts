@@ -14,6 +14,7 @@ import type {
   ZephyrBuildStats,
   ZephyrModuleFederationConfig,
 } from 'zephyr-edge-contract';
+import { statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import {
@@ -292,8 +293,8 @@ export class XPackBuildCoordinator {
    * output joins the build that is active when they finish, unless it is outdated then.
    */
   private readonly detachedParticipants = new Map<string, DetachedCompilation>();
-  /** Participants with outdated output. The bundler compiles them again. */
-  private readonly rebuildingParticipants = new Set<string>();
+  /** Participants with a changed source file. The bundler will compile them again. */
+  private readonly queuedParticipants = new Set<string>();
   private readonly localGenerations = new Map<string, LocalGenerationState>();
   private readonly rejectedLocalGenerations = new Map<string, Map<number, unknown>>();
   private readonly pendingRecoveryParticipants = new Set<string>();
@@ -489,7 +490,7 @@ export class XPackBuildCoordinator {
     }
 
     const startedAt = Date.now();
-    this.rebuildingParticipants.delete(participant);
+    this.queuedParticipants.delete(participant);
     let active = this.activeBuild;
     if (active?.hasCompileErrors && !active.startedParticipants.has(participant)) {
       // A sibling of the broken compiler starts later in the same batch. Its output is
@@ -638,13 +639,15 @@ export class XPackBuildCoordinator {
   }
 
   /** Let a participant that compiles now finish for a later build. */
-  private detachParticipant(build: ActiveXPackBuild, participant: string): boolean {
+  private detachParticipant(build: ActiveXPackBuild, participant: string): void {
     const startedAt = this.localGenerations.get(participant)?.startedAt;
-    if (startedAt === undefined || !this.isCompiling(build, participant)) return false;
-    if (!this.detachedParticipants.has(participant)) {
+    if (
+      startedAt !== undefined &&
+      this.isCompiling(build, participant) &&
+      !this.detachedParticipants.has(participant)
+    ) {
       this.detachedParticipants.set(participant, { startedAt, outdated: false });
     }
-    return true;
   }
 
   /** Drop outdated output. The build stays open for the compilation that replaces it. */
@@ -652,7 +655,7 @@ export class XPackBuildCoordinator {
     const { participant } = contribution;
     const active = this.resolveBuild(contribution);
     this.detachedParticipants.delete(participant);
-    this.rebuildingParticipants.add(participant);
+    this.queuedParticipants.add(participant);
     this.pendingRecoveryParticipants.add(participant);
     active.dirtyParticipants.add(participant);
     active.startedParticipants.delete(participant);
@@ -666,11 +669,9 @@ export class XPackBuildCoordinator {
       }
     }
     // Read the state of the superseded build first: beginBuild() aborts its session.
-    const detached = superseded
-      ? [...superseded.startedParticipants].filter((name) =>
-          this.detachParticipant(superseded, name)
-        )
-      : [];
+    for (const name of superseded?.startedParticipants ?? []) {
+      if (superseded) this.detachParticipant(superseded, name);
+    }
     const logicalGeneration = this.nextLogicalGeneration++;
     const session = this.context.beginBuild({
       invocationId: 'xpack-multi-compiler',
@@ -680,7 +681,11 @@ export class XPackBuildCoordinator {
     const active = {
       logicalGeneration,
       session,
-      dirtyParticipants: new Set([...this.pendingRecoveryParticipants, ...detached]),
+      dirtyParticipants: new Set([
+        ...this.pendingRecoveryParticipants,
+        ...this.detachedParticipants.keys(),
+        ...this.queuedParticipants,
+      ]),
       startedParticipants: new Set<string>(),
       contributions: new Map<string, XPackBuildContribution>(),
       invalidationKeys: new Set<string>(),
@@ -859,13 +864,8 @@ export class XPackBuildCoordinator {
     filename?: string | null
   ): Set<string> {
     const direct = new Set<string>([originParticipant]);
-    // After outdated output, the other compilers already reported their own changes.
-    if (!this.rebuildingParticipants.has(originParticipant)) {
-      const invalidatedPath = filename?.trim()
-        ? normalizedDependencyPath(filename)
-        : undefined;
-      this.addParticipantsUsing(invalidatedPath, direct);
-    }
+    this.queuedParticipants.add(originParticipant);
+    this.addParticipantsUsing(filename?.trim() || undefined, direct);
 
     const affected = new Set(direct);
     const queue = [...direct];
@@ -876,16 +876,35 @@ export class XPackBuildCoordinator {
         if (affected.has(dependent)) continue;
         affected.add(dependent);
         queue.push(dependent);
+        if (this.queuedParticipants.has(dependency)) {
+          this.queuedParticipants.add(dependent);
+        }
       }
     }
     return affected;
   }
 
+  /** Whether the last compilation of a participant already contains a change. */
+  private startedAfter(participant: string, changedAt: number | undefined): boolean {
+    const startedAt = this.localGenerations.get(participant)?.startedAt;
+    return (
+      startedAt !== undefined &&
+      changedAt !== undefined &&
+      startedAt >= Math.floor(changedAt)
+    );
+  }
+
   /** Add the participants that use a path, or all participants for an unknown path. */
   private addParticipantsUsing(
-    invalidatedPath: string | undefined,
+    filename: string | undefined,
     affected: Set<string>
   ): void {
+    const invalidatedPath = filename && normalizedDependencyPath(filename);
+    // Read the file: the change time of the bundler hook can be the detection time.
+    const file = filename ? statSync(filename, { throwIfNoEntry: false }) : undefined;
+    // webpack lists parent directories as file dependencies of each compiler. A change
+    // in a directory does not prove that another compiler runs again.
+    if (file && !file.isFile()) return;
     for (const participant of this.participantNames) {
       // A compiler that runs now reports its own invalidation when it finishes.
       if (
@@ -901,12 +920,14 @@ export class XPackBuildCoordinator {
       )?.dependencyPaths;
       // Missing dependency metadata makes a negative match unsafe. This occurs only
       // before a complete baseline or with an unsupported compiler.
-      if (
-        !invalidatedPath ||
-        !dependencies ||
-        dependencyPathsInclude(dependencies, invalidatedPath)
+      if (!invalidatedPath || !dependencies) {
+        affected.add(participant);
+      } else if (
+        dependencyPathsInclude(dependencies, invalidatedPath) &&
+        !this.startedAfter(participant, file?.mtimeMs)
       ) {
         affected.add(participant);
+        this.queuedParticipants.add(participant);
       }
     }
   }

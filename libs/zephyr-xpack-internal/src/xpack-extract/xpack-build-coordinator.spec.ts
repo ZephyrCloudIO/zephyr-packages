@@ -917,8 +917,20 @@ describe('XPackBuildCoordinator', () => {
           coordinator.invalidateParticipant('server', file);
           coordinator.beginParticipant('server', 1);
           expect(await server(1)).toBe(true);
+        } else {
+          // Only the client compiles again after a change in the directory.
+          coordinator.invalidateParticipant('client', directory);
+          coordinator.beginParticipant('client', 2);
+          expect(await finish('client', 2)).toBe(true);
         }
-        expect(published()).toEqual([['client-1', publishes ? 'server-0' : 'server-1']]);
+        expect(published()).toEqual(
+          publishes
+            ? [
+                ['client-1', 'server-0'],
+                ['client-2', 'server-0'],
+              ]
+            : [['client-1', 'server-1']]
+        );
         await rm(directory, { recursive: true, force: true });
       }
     );

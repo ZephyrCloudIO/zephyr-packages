@@ -205,6 +205,12 @@ approved, then how many Maintainers can approve each (a count; names and ids are
 printed). Without `outcome.pending` (an older API, or approvals off for the org) the
 output is unchanged.
 
+In GitHub Actions the same environments and links are also added to the run summary page
+(`GITHUB_STEP_SUMMARY`), one section per upload, so nobody has to open the build log to find
+where to approve. The section is written when the upload finishes and does not change
+after the decision. A task runner that filters environment variables has to pass
+`GITHUB_STEP_SUMMARY` through (`globalPassThroughEnv` in Turborepo).
+
 ### Error categories
 
 `getZephyrErrorCategory(error)` reports what an error means, from the code of its root

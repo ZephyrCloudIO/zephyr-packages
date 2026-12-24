@@ -30,6 +30,7 @@ import {
   formatPendingApprovals,
   type PendingList,
 } from '../lib/deployment/deploy-pending';
+import { writePendingStepSummary } from '../lib/deployment/pending-step-summary';
 import { getUploadStrategy } from '../lib/deployment/get-upload-strategy';
 import type { SkippedFile } from '../lib/edge-actions/upload-log-data';
 import { get_hash_list } from '../lib/edge-hash-list/distributed-hash-control';
@@ -692,6 +693,10 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
           },
           message: `\n${formatPendingApprovals(zephyr_engine.applicationProperties.name, pendingApprovals)}`,
         });
+        writePendingStepSummary(
+          zephyr_engine.applicationProperties.name,
+          pendingApprovals
+        );
       }
 
       // The final URL is the event most worth keeping; don't let the process exit first.

@@ -686,7 +686,8 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
       const pendingCount =
         (pendingApprovals?.entries.length ?? 0) + (pendingApprovals?.unreadable ?? 0);
       if (pendingApprovals && pendingCount) {
-        const block = mayBePublicCiLog()
+        const mayBePublic = mayBePublicCiLog();
+        const block = mayBePublic
           ? PUBLIC_PENDING_APPROVAL
           : formatPendingApprovals(
               zephyr_engine.applicationProperties.name,
@@ -703,7 +704,8 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
         });
         writePendingStepSummary(
           zephyr_engine.applicationProperties.name,
-          pendingApprovals
+          pendingApprovals,
+          mayBePublic
         );
       }
 

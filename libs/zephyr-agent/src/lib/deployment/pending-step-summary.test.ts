@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from '@rstest/core';
 import type { PendingApproval } from './deploy-pending';
 import {
   formatPendingStepSummary,
+  PUBLIC_PENDING_STEP_SUMMARY,
   writePendingStepSummary,
 } from './pending-step-summary';
 
@@ -134,18 +135,27 @@ describe('writePendingStepSummary', () => {
   it('adds a section per upload after what the step already wrote', () => {
     writeFileSync(file, 'earlier output');
 
-    writePendingStepSummary('shop', { entries: [entry()], unreadable: 0 });
-    writePendingStepSummary('cart', { entries: [entry()], unreadable: 0 });
+    writePendingStepSummary('shop', { entries: [entry()], unreadable: 0 }, false);
+    writePendingStepSummary('cart', { entries: [entry()], unreadable: 0 }, false);
 
     const text = readFileSync(file, 'utf8');
     expect(text).toMatch(/^earlier output\n### ⏳ <code>shop<\/code>: /);
     expect(text).toMatch(/\|\n\n### ⏳ <code>cart<\/code>: /);
   });
 
+  it('writes one section without names, counts or links where the page may be public', () => {
+    writePendingStepSummary('shop', { entries: [entry()], unreadable: 0 }, true);
+    writePendingStepSummary('cart', { entries: [entry()], unreadable: 1 }, true);
+
+    const text = readFileSync(file, 'utf8');
+    expect(text).toBe(`\n${PUBLIC_PENDING_STEP_SUMMARY}\n`);
+    expect(text).not.toMatch(/shop|cart|production|Maintainer|http|\d/);
+  });
+
   it('writes nothing when no environment waits', () => {
     writeFileSync(file, '');
 
-    writePendingStepSummary('shop', { entries: [], unreadable: 0 });
+    writePendingStepSummary('shop', { entries: [], unreadable: 0 }, false);
 
     expect(readFileSync(file, 'utf8')).toBe('');
   });
@@ -154,7 +164,7 @@ describe('writePendingStepSummary', () => {
     delete process.env['GITHUB_STEP_SUMMARY'];
 
     expect(() =>
-      writePendingStepSummary('shop', { entries: [entry()], unreadable: 0 })
+      writePendingStepSummary('shop', { entries: [entry()], unreadable: 0 }, false)
     ).not.toThrow();
   });
 
@@ -162,7 +172,7 @@ describe('writePendingStepSummary', () => {
     process.env['GITHUB_STEP_SUMMARY'] = join(directory, 'missing', 'summary.md');
 
     expect(() =>
-      writePendingStepSummary('shop', { entries: [entry()], unreadable: 0 })
+      writePendingStepSummary('shop', { entries: [entry()], unreadable: 0 }, false)
     ).not.toThrow();
   });
 });

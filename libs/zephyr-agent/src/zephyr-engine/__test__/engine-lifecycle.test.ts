@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 import type { ZeApplicationConfig } from '../../lib/node-persist/upload-provider-options';
+import { PUBLIC_PENDING_STEP_SUMMARY } from '../../lib/deployment/pending-step-summary';
 import { ZeErrors, ZephyrError } from '../../lib/errors';
 import { getRequestIdentity } from '../../lib/http/request-identity';
 import { ApplicationContext, ZephyrEngine } from '../../index';
@@ -221,7 +222,7 @@ describe('ZephyrEngine build lifecycle', () => {
       url: 'https://app.zephyr-cloud.io/org/project/app/environments/production',
       approvers: 2,
     };
-    const ciVariables = ['GITHUB_ACTIONS', 'GITLAB_CI'] as const;
+    const ciVariables = ['GITHUB_ACTIONS', 'GITHUB_EVENT_PATH', 'GITLAB_CI'] as const;
     const ciBefore = ciVariables.map((name) => process.env[name]);
 
     beforeEach(() => {
@@ -311,7 +312,8 @@ describe('ZephyrEngine build lifecycle', () => {
     });
 
     it('prints no names, counts or links where the log may be public', async () => {
-      process.env['GITLAB_CI'] = 'true';
+      process.env['GITHUB_ACTIONS'] = 'true';
+      process.env['GITHUB_EVENT_PATH'] = join(directory, 'missing.json');
       const value = finishedEngine();
       value.pending_approvals = { entries: [pending], unreadable: 0 };
 
@@ -323,6 +325,9 @@ describe('ZephyrEngine build lifecycle', () => {
           'Deploy pending approval (version uploaded)',
           '  open Zephyr to review it; details are not printed where the log may be public',
         ].join('\n')
+      );
+      expect(readFileSync(stepSummary, 'utf8')).toBe(
+        `\n${PUBLIC_PENDING_STEP_SUMMARY}\n`
       );
     });
 

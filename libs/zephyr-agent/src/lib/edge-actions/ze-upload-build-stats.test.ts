@@ -144,15 +144,66 @@ describe('zeUploadBuildStats upload outcome', () => {
       },
     ]);
 
-    await expect(zeUploadBuildStats(buildStats('build-1'))).resolves.toEqual([
-      'https://tag.edge.test',
+    await expect(zeUploadBuildStats(buildStats('build-1'))).resolves.toEqual({
+      targets: ['https://tag.edge.test'],
+      pending: { entries: [], unreadable: 0 },
+    });
+  });
+
+  it('succeeds and lists the environments waiting for approval', async () => {
+    const requestId = '0190a1b2-0000-7000-8000-000000000050';
+    const url = 'https://app.zephyr-cloud.io/org/project/checkout-web/environments/prod';
+    mocks.makeRequest.mockResolvedValue([
+      true,
+      null,
+      {
+        status: 'ok',
+        targets: ['https://tag.edge.test'],
+        outcome: {
+          result: 'deployed',
+          version: { id: versionId, snapshotId: 'snapshot-1' },
+          denied: [],
+          pending: [
+            {
+              id: requestId,
+              status: 'pending',
+              environment: { id: envId, name: 'production', type: 'production' },
+              viaTag: null,
+              requiredApprovals: 1,
+              url,
+              approvers: [{ id: '0190a1b2-0000-7000-8000-000000000041' }],
+              moreApprovers: 0,
+            },
+          ],
+        },
+        ignoredEnvs: [{ id: envId, name: 'production' }],
+      },
     ]);
+
+    await expect(zeUploadBuildStats(buildStats('build-1'))).resolves.toEqual({
+      targets: ['https://tag.edge.test'],
+      pending: {
+        entries: [
+          {
+            requestId,
+            environment: { id: envId, name: 'production' },
+            requiredApprovals: 1,
+            url,
+            approvers: 1,
+          },
+        ],
+        unreadable: 0,
+      },
+    });
   });
 
   it('behaves as before without an outcome (flag off or older gateway)', async () => {
     mocks.makeRequest.mockResolvedValue([true, null, { status: 'ok' }]);
 
-    await expect(zeUploadBuildStats(buildStats('build-1'))).resolves.toEqual([]);
+    await expect(zeUploadBuildStats(buildStats('build-1'))).resolves.toEqual({
+      targets: [],
+      pending: { entries: [], unreadable: 0 },
+    });
   });
 
   it('passes a deploy denial from the HTTP layer through unchanged', async () => {

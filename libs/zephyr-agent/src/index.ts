@@ -64,6 +64,7 @@ export {
 } from './lib/build-context/zephyr-config';
 
 // deploy result
+export type { PendingApproval } from './lib/deployment/deploy-pending';
 export type { SkippedFile } from './lib/edge-actions/upload-log-data';
 export {
   getAllAppDeployResults,

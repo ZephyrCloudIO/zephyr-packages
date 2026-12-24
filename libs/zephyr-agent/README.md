@@ -195,6 +195,27 @@ When the upload outcome says the deploy was denied, the uploaded version is kept
 `ENVIRONMENT_DENIED` refusal carries no version URL. `onDeployComplete` is not called for
 a denied deploy, whether or not the build fails.
 
+When the upload outcome lists environments whose permission profile requires approval
+(`outcome.pending`), the upload succeeds and the build passes: the version is uploaded,
+the other tags and environments move, and each listed environment keeps its version
+until a profile Maintainer approves the deployment request. The build summary prints
+`Deploy pending approval for <app>` with one line per environment, `pending approval`,
+how many approvals it needs and the link to the environment page where the request is
+approved, then how many Maintainers can approve each (a count; names and ids are never
+printed). Without `outcome.pending` (an older API, or approvals off for the org) the
+output is unchanged.
+
+In GitHub Actions and GitLab CI, that block is printed only when the repository is private
+or internal. When it is public, or its visibility cannot be read, strangers can read the
+log, so the block is replaced by a notice that a deploy waits for approval, without names,
+counts or links. The deployed URLs are still printed. Other CI systems do not report the
+visibility and get the full block.
+
+A build that gets none of the CI variables cannot tell that it runs in CI, and prints the
+full block too. In a public repository, pass them through: `GITHUB_*` (Turborepo does by
+default), or `GITLAB_CI` and `CI_PROJECT_VISIBILITY` (Turborepo does not). The same
+applies to a `docker build`.
+
 ### Error categories
 
 `getZephyrErrorCategory(error)` reports what an error means, from the code of its root

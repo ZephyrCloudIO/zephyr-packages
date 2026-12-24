@@ -28,6 +28,7 @@ export type {
 export type {
   BuildStatsResponse,
   DeniedEnvironment,
+  DeploymentRequest,
   EnvironmentDeniedResponse,
   IgnoredEnv,
   PublishOutcome,

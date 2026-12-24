@@ -205,6 +205,13 @@ approved, then how many Maintainers can approve each (a count; names and ids are
 printed). Without `outcome.pending` (an older API, or approvals off for the org) the
 output is unchanged.
 
+In GitHub Actions and GitLab CI, that block is printed only when the repository is private
+or internal. When it is public, or its visibility cannot be read, the build prints only
+that a deploy waits for approval, without names, counts or links, because strangers can
+read the log. Other CI systems do not report the visibility and get the full block. On
+GitLab, a task runner that filters environment variables (Turborepo does) has to pass
+`GITLAB_CI` and `CI_PROJECT_VISIBILITY` through.
+
 In GitHub Actions the same environments and links are also added to the run summary page
 (`GITHUB_STEP_SUMMARY`), one section per upload, so nobody has to open the build log to find
 where to approve. The section is written when the upload finishes and does not change

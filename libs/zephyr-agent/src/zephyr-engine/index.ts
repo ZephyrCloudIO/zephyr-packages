@@ -28,8 +28,10 @@ import {
 } from '../lib/build-context/zephyr-config';
 import {
   formatPendingApprovals,
+  PUBLIC_PENDING_APPROVAL,
   type PendingList,
 } from '../lib/deployment/deploy-pending';
+import { mayBePublicCiLog } from '../lib/build-context/ci-log-visibility';
 import { writePendingStepSummary } from '../lib/deployment/pending-step-summary';
 import { getUploadStrategy } from '../lib/deployment/get-upload-strategy';
 import type { SkippedFile } from '../lib/edge-actions/upload-log-data';
@@ -684,6 +686,12 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
       const pendingCount =
         (pendingApprovals?.entries.length ?? 0) + (pendingApprovals?.unreadable ?? 0);
       if (pendingApprovals && pendingCount) {
+        const block = mayBePublicCiLog()
+          ? PUBLIC_PENDING_APPROVAL
+          : formatPendingApprovals(
+              zephyr_engine.applicationProperties.name,
+              pendingApprovals
+            );
         logger({
           level: 'info',
           action: 'deploy:pending',
@@ -691,7 +699,7 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
             pending_count: pendingCount,
             request_ids: pendingApprovals.entries.map((entry) => entry.requestId),
           },
-          message: `\n${formatPendingApprovals(zephyr_engine.applicationProperties.name, pendingApprovals)}`,
+          message: `\n${block}`,
         });
         writePendingStepSummary(
           zephyr_engine.applicationProperties.name,

@@ -179,7 +179,9 @@ in plain quotes, not a template literal, so JavaScript does not interpolate it.
 
 `ZE_FAIL_BUILD` applies on every path: a single or an array config (webpack, rspack,
 rsbuild), a coordinated build, a missing build ID, an upload, and an unreachable Zephyr
-during remote resolution. A remote that Zephyr answers about but cannot resolve (for
+during remote resolution. It does not apply to a webpack, Rspack or Rsbuild compilation
+that has errors: Zephyr does not deploy it, and the bundler reports the errors and fails
+the build. A remote that Zephyr answers about but cannot resolve (for
 example a 404 because the remote is not published yet) is skipped even when the build
 must fail, so a host can build before its remote. The `failBuild` option of `withZephyr`
 in `zephyr-webpack-plugin` and `zephyr-rspack-plugin` overrides the variable; the other

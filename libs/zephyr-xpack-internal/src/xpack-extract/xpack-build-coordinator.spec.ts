@@ -780,6 +780,141 @@ describe('XPackBuildCoordinator', () => {
     );
   });
 
+  describe('when a participant has compile errors', () => {
+    const compileErrors = new Error('the client compilation has errors');
+    const files = { client: '/repo/src/client.ts', server: '/repo/src/server.ts' };
+    type Name = keyof typeof files;
+
+    function setup() {
+      const zephyrEngine = engine();
+      const coordinator = new XPackBuildCoordinator(zephyrEngine, [
+        { name: 'client' },
+        { name: 'server' },
+      ]);
+      return {
+        zephyrEngine,
+        coordinator,
+        edit: (name: Name, generation: number) => {
+          coordinator.invalidateParticipant(name, files[name]);
+          coordinator.beginParticipant(name, generation);
+        },
+        finish: async (name: Name, generation: number) => {
+          await coordinator.prepareParticipant(name, generation);
+          return coordinator.contribute({
+            participant: name,
+            generation,
+            assetsMap: asset(`${name}/${generation}.js`, `${name}-${generation}`),
+            buildStats: stats,
+            dependencyPaths: dependencyPaths([files[name]]),
+          });
+        },
+        published: () =>
+          rs
+            .mocked(zephyrEngine.upload_assets)
+            .mock.calls.map(([{ assetsMap }]) => Object.keys(assetsMap).sort()),
+      };
+    }
+
+    it('publishes the correction with a sibling that finished during the errors', async () => {
+      const { zephyrEngine, coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.beginParticipant('server', 0);
+      coordinator.skipParticipant('client', compileErrors);
+
+      expect(await finish('server', 0)).toBe(false);
+      expect(zephyrEngine.start_new_build).not.toHaveBeenCalled();
+      expect(zephyrEngine.build_failed).toHaveBeenCalledTimes(1);
+
+      edit('client', 1);
+      expect(await finish('client', 1)).toBe(true);
+      expect(published()).toEqual([['client-1', 'server-0']]);
+    });
+
+    it('waits for a sibling that still compiles when the correction finishes', async () => {
+      const { coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.beginParticipant('server', 0);
+      coordinator.skipParticipant('client', compileErrors);
+
+      edit('client', 1);
+      expect(await finish('client', 1)).toBe(false);
+      edit('client', 2);
+      expect(await finish('client', 2)).toBe(false);
+      expect(published()).toEqual([]);
+
+      expect(await finish('server', 0)).toBe(true);
+      expect(published()).toEqual([['client-2', 'server-0']]);
+    });
+
+    it('publishes the identity of the correction with a sibling that had none', async () => {
+      const { zephyrEngine, coordinator, edit, finish } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.beginParticipant('server', 0);
+      coordinator.skipParticipant('client', compileErrors);
+      // The server computes its stats now, while no build is active.
+      await coordinator.prepareParticipant('server', 0);
+      edit('client', 1);
+      Object.assign(zephyrEngine, {
+        snapshotId: Promise.resolve('snapshot-2'),
+        build_id: Promise.resolve('build-2'),
+      });
+
+      await coordinator.contribute({
+        participant: 'server',
+        generation: 0,
+        assetsMap: asset('server/0.js', 'server-0'),
+        buildStats: { ...stats, version: null, app: { buildId: null } } as never,
+      });
+      expect(await finish('client', 1)).toBe(true);
+
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledWith(
+        expect.objectContaining({
+          buildStats: expect.objectContaining({
+            version: 'snapshot-2',
+            app: expect.objectContaining({ buildId: 'build-2' }),
+          }),
+        })
+      );
+    });
+
+    it('waits for both corrections when both participants have errors', async () => {
+      const { zephyrEngine, coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.skipParticipant('client', compileErrors);
+      coordinator.beginParticipant('server', 0);
+      coordinator.skipParticipant('server', compileErrors);
+      expect(zephyrEngine.build_failed).toHaveBeenCalledTimes(1);
+
+      edit('server', 1);
+      expect(await finish('server', 1)).toBe(false);
+      edit('client', 1);
+      expect(await finish('client', 1)).toBe(true);
+      expect(published()).toEqual([['client-1', 'server-1']]);
+    });
+
+    it('does not publish old output while the errors remain', async () => {
+      const { coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.beginParticipant('server', 0);
+      await finish('client', 0);
+      await finish('server', 0);
+
+      edit('client', 1);
+      coordinator.skipParticipant('client', compileErrors);
+      edit('server', 1);
+      expect(await finish('server', 1)).toBe(false);
+      expect(published()).toHaveLength(1);
+
+      edit('client', 2);
+      expect(await finish('client', 2)).toBe(true);
+      expect(published()[1]).toEqual(['client-2', 'server-1']);
+
+      edit('server', 2);
+      expect(await finish('server', 2)).toBe(true);
+      expect(published()[2]).toEqual(['client-2', 'server-2']);
+    });
+  });
+
   it('invalidates transitive MultiCompiler dependents from the config graph', async () => {
     const zephyrEngine = engine();
     const coordinator = new XPackBuildCoordinator(zephyrEngine, [

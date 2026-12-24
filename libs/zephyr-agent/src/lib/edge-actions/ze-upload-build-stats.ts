@@ -6,21 +6,37 @@ import {
 } from 'zephyr-edge-contract';
 import { createHash } from 'node:crypto';
 import { deployDeniedError, isDeniedOutcome } from '../deployment/deploy-denied';
+import { readPendingList, type PendingList } from '../deployment/deploy-pending';
 import { ZeErrors, ZephyrError } from '../errors';
 import { makeRequest } from '../http/http-request';
 import { ze_log } from '../logging';
 import { getToken } from '../node-persist/token';
 
+/** What the upload did with the app's tags and environments. */
+export interface BuildStatsUpload {
+  /**
+   * Deployed tags and envs. Empty unless the upload waits for deployments
+   * (`waitForCompletion`, set by `ZE_WAIT_FOR_DEPLOYMENTS`).
+   */
+  targets: string[];
+  /**
+   * Environments that keep their version until a profile Maintainer approves the deploy
+   * (`outcome.pending`). Empty without an outcome, and while approvals are off.
+   */
+  pending: PendingList;
+}
+
 /**
- * @returns Array of deployed tags and envs. Empty unless the upload waits for deployments
- *   (`waitForCompletion`, set by `ZE_WAIT_FOR_DEPLOYMENTS`)
+ * @returns The deployed targets and the environments waiting for approval
  * @throws {@link ZephyrError} `ERR_DEPLOY_DENIED` when the upload outcome says a
  *   permission profile denied the deploy: the version is kept (its URL is in the message
  *   and `data.versionUrl`), and none of the app's tags or environments moved. A 403
  *   `ENVIRONMENT_DENIED` is passed through as the HTTP layer reports it, without the
  *   URL.
  */
-export async function zeUploadBuildStats(dashData: ZephyrBuildStats): Promise<string[]> {
+export async function zeUploadBuildStats(
+  dashData: ZephyrBuildStats
+): Promise<BuildStatsUpload> {
   ze_log.upload('Uploading build stats to Zephyr...', dashData);
 
   const token = await getToken();
@@ -72,5 +88,5 @@ export async function zeUploadBuildStats(dashData: ZephyrBuildStats): Promise<st
 
   ze_log.upload('Build stats uploaded to Zephyr...');
 
-  return res.targets ?? [];
+  return { targets: res.targets ?? [], pending: readPendingList(res.outcome) };
 }

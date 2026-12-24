@@ -26,6 +26,12 @@ import {
   mergeRemoteDependencies,
   type ResolvedZephyrConfig,
 } from '../lib/build-context/zephyr-config';
+import {
+  formatPendingApprovals,
+  PUBLIC_PENDING_APPROVAL,
+  type PendingList,
+} from '../lib/deployment/deploy-pending';
+import { mayBePublicCiLog } from '../lib/build-context/ci-log-visibility';
 import { getUploadStrategy } from '../lib/deployment/get-upload-strategy';
 import type { SkippedFile } from '../lib/edge-actions/upload-log-data';
 import { get_hash_list } from '../lib/edge-hash-list/distributed-hash-control';
@@ -216,6 +222,8 @@ export class ZephyrEngine {
   version_url: string | null = null;
   // set when waitForDeployments is true and build stats are uploaded
   target_urls: string[] | null = null;
+  /** Environments waiting for a deploy approval, set when build stats are uploaded. */
+  pending_approvals: PendingList | null = null;
   /** Size refusals for this build only, one per affected file and edge. */
   skipped_files?: SkippedFile[];
   // time it took to finish uploading build stats
@@ -613,6 +621,7 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
       const buildStatsTime = zephyr_engine.build_stats_time;
       const versionUrl = zephyr_engine.version_url;
       const targetUrls = zephyr_engine.target_urls;
+      const pendingApprovals = zephyr_engine.pending_approvals;
       const dependencies = zephyr_engine.federated_dependencies;
 
       const if_target_is_react_native =
@@ -668,6 +677,28 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
             urls: targetUrls,
           },
           message: `\nUpdated ${greenBright(targetUrls.length.toString())} targets in ${yellow(buildStatsTime?.toString())}ms\n- ${targetUrls.join('\n- ')}`,
+        });
+      }
+
+      // The upload succeeded, so the build passes; the developer gets the link to ask
+      // for approval (ZephyrCloudIO/zephyr-cloud-io#4849).
+      const pendingCount =
+        (pendingApprovals?.entries.length ?? 0) + (pendingApprovals?.unreadable ?? 0);
+      if (pendingApprovals && pendingCount) {
+        const block = mayBePublicCiLog()
+          ? PUBLIC_PENDING_APPROVAL
+          : formatPendingApprovals(
+              zephyr_engine.applicationProperties.name,
+              pendingApprovals
+            );
+        logger({
+          level: 'info',
+          action: 'deploy:pending',
+          data: {
+            pending_count: pendingCount,
+            request_ids: pendingApprovals.entries.map((entry) => entry.requestId),
+          },
+          message: `\n${block}`,
         });
       }
 
@@ -903,6 +934,7 @@ function resetBuildState(zephyr_engine: ZephyrEngine): void {
   zephyr_engine.resolved_hash_list = null;
   zephyr_engine.version_url = null;
   zephyr_engine.target_urls = null;
+  zephyr_engine.pending_approvals = null;
   zephyr_engine.skipped_files = undefined;
   zephyr_engine.build_start_time = null;
   zephyr_engine.build_stats_time = null;

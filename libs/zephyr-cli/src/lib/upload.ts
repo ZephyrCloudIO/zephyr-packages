@@ -1,5 +1,5 @@
 import type { ZeBuildAssetsMap } from 'zephyr-edge-contract';
-import type { SkippedFile, ZephyrEngine } from 'zephyr-agent';
+import type { PendingApproval, SkippedFile, ZephyrEngine } from 'zephyr-agent';
 import { logFn, ZephyrError } from 'zephyr-agent';
 import { getBuildStats } from './build-stats';
 import type { CliPublicationMetadata } from './publication-metadata';
@@ -19,6 +19,16 @@ export interface UploadResult {
   targetUrls: string[];
   /** One entry per file and edge that refused its size. */
   skippedFiles: SkippedFile[];
+  /**
+   * Environments that keep their version until a profile Maintainer approves the deploy,
+   * each with the request id and the page where it is approved. Empty when none waits.
+   */
+  pendingApprovals: PendingApproval[];
+  /**
+   * Pending requests the response listed that could not be read; not in
+   * `pendingApprovals`.
+   */
+  pendingApprovalsUnreadable: number;
 }
 
 /**
@@ -62,6 +72,8 @@ export async function uploadAssets(options: UploadOptions): Promise<UploadResult
       versionUrl: zephyr_engine.version_url ?? null,
       targetUrls: [...(zephyr_engine.target_urls ?? [])],
       skippedFiles: [...(zephyr_engine.skipped_files ?? [])],
+      pendingApprovals: [...(zephyr_engine.pending_approvals?.entries ?? [])],
+      pendingApprovalsUnreadable: zephyr_engine.pending_approvals?.unreadable ?? 0,
     };
     await zephyr_engine.build_finished();
     return result;

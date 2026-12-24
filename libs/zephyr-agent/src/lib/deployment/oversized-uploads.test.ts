@@ -45,6 +45,10 @@ function deployment(platform: string, files: ZeBuildAsset[], environment?: strin
     },
   };
   mocks.config.mockResolvedValue(config);
+  mocks.publish.mockResolvedValue({
+    targets: [],
+    pending: { entries: [], unreadable: 0 },
+  });
   const skippedFiles: unknown[] = [];
   const engine = {
     skipped_files: skippedFiles,

@@ -1,7 +1,7 @@
 import { rspack } from '@rspack/core';
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import webpack, { type Configuration, type MultiStats } from 'webpack';
@@ -14,6 +14,8 @@ rs.mock('../federation-dashboard-legacy/get-build-stats', () => ({
   getBuildStats: rs.fn(async () => ({ version: 'snapshot', app: { buildId: 'build' } })),
   getModuleFederationConfigs: rs.fn(() => []),
 }));
+
+type MultiWatching = { watchings: { invalidate: () => void }[] };
 
 const SKIPPED = 'Zephyr did not deploy this build because';
 const BROKEN = "import './does-not-exist';\n";
@@ -31,7 +33,8 @@ describe.each(bundlers)('$name compilation with errors', ({ bundler }) => {
   let printed: () => string;
 
   beforeEach(async () => {
-    project = await mkdtemp(path.join(tmpdir(), 'ze-compile-errors-'));
+    // Rspack reports real paths, and the temporary directory of macOS is a symlink.
+    project = await mkdtemp(path.join(await realpath(tmpdir()), 'ze-compile-errors-'));
     uploads = [];
     const calls = (['log', 'warn', 'error'] as const).map((method) =>
       rs.spyOn(console, method).mockImplementation(() => undefined)
@@ -161,6 +164,12 @@ describe.each(bundlers)('$name compilation with errors', ({ bundler }) => {
     return {
       waitFor,
       save,
+      errors: () => errors,
+      /** Compile one compiler again without a changed file. */
+      invalidate: (name: string) => {
+        const index = (input as Configuration[]).findIndex((item) => item.name === name);
+        (watching as MultiWatching).watchings[index].invalidate();
+      },
       saveBroken: (name: string) => {
         const before = errors;
         return save(name, BROKEN, () => errors > before);
@@ -316,6 +325,59 @@ describe.each(bundlers)('$name compilation with errors', ({ bundler }) => {
         expect(upload[name]).toContain('extra 1');
       }
     }
+  });
+
+  it('deploys a correction after an invalidation without a file name', async () => {
+    await write('client', "console.log('client 0');\n");
+    await write('server', BROKEN);
+    // A watcher reports new files again, which compiles the client a second time.
+    for (const name of ['client.js', 'server.js']) {
+      await utimes(path.join(project, name), new Date(0), new Date(0));
+    }
+    const watching = watch(coordinated(true, 2));
+    try {
+      await watching.waitFor(() => watching.errors() === 1);
+      watching.invalidate('server');
+      await watching.waitFor(() => watching.errors() === 2);
+      await watching.saveVersion('server', 'server 1');
+    } finally {
+      await watching.close();
+    }
+
+    expect(versions('client')).toEqual(['client 0']);
+    expect(versions('server')).toEqual(['server 1']);
+  });
+
+  it('does not wait for a sibling that uses a changed file only for its cache', async () => {
+    const settings = (version: string) => `exports.settings = '${version}';\n`;
+    const client = (version: string) => `require('./settings'); '${version}';\n`;
+    await write('settings', settings('settings 0'));
+    await write('client', client('client 0'));
+    await write('server', "console.log('server 0');\n");
+    const configs = coordinated(true, 2);
+    configs[1].plugins?.unshift({
+      apply: (compiler) => {
+        compiler.hooks.thisCompilation.tap('Cache', (compilation) => {
+          compilation.buildDependencies.add(path.join(project, 'settings.js'));
+        });
+      },
+    });
+    const published = (version: string) => () =>
+      !!uploads.at(-1)?.['client.js']?.includes(version);
+
+    const watching = watch(configs);
+    try {
+      await watching.waitFor(published('client 0'));
+      for (const version of [1, 2]) {
+        const [setting, source] = [`settings ${version}`, `client ${version}`];
+        await watching.save('settings', settings(setting), published(setting));
+        await watching.save('client', client(source), published(source));
+      }
+    } finally {
+      await watching.close();
+    }
+
+    expect(Object.keys(uploads.at(-1) ?? {}).sort()).toEqual(['client.js', 'server.js']);
   });
 
   it.each([false, true])(

@@ -44,7 +44,6 @@ interface DeployCompilation {
   fileDependencies?: Iterable<string>;
   contextDependencies?: Iterable<string>;
   missingDependencies?: Iterable<string>;
-  buildDependencies?: Iterable<string>;
   hooks: {
     processAssets: {
       tapPromise: (
@@ -68,7 +67,6 @@ function collectDependencyPaths(
     fileDependencies: dependencyList(compilation.fileDependencies),
     contextDependencies: dependencyList(compilation.contextDependencies),
     missingDependencies: dependencyList(compilation.missingDependencies),
-    buildDependencies: dependencyList(compilation.buildDependencies),
   };
 }
 

@@ -14,8 +14,7 @@ import type {
   ZephyrBuildStats,
   ZephyrModuleFederationConfig,
 } from 'zephyr-edge-contract';
-import { statSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { statSync, type Stats } from 'node:fs';
 import * as path from 'node:path';
 import {
   getLegacyModuleFederationConfig,
@@ -23,11 +22,11 @@ import {
   mergeModuleFederationConfigs,
 } from './federation-config-metadata';
 
+/** The paths that the bundler watches. It uses build dependencies only for its cache. */
 export interface XPackParticipantDependencyPaths {
   fileDependencies: readonly string[];
   contextDependencies: readonly string[];
   missingDependencies: readonly string[];
-  buildDependencies: readonly string[];
 }
 
 export interface XPackBuildContribution {
@@ -86,7 +85,6 @@ function dependencyPathsInclude(
   const exactDependencies = [
     ...dependencies.fileDependencies,
     ...dependencies.missingDependencies,
-    ...dependencies.buildDependencies,
   ];
   if (
     exactDependencies.some(
@@ -243,29 +241,31 @@ interface DetachedCompilation {
   outdated: boolean;
 }
 
+function readStats(file: string): Stats | undefined {
+  try {
+    return statSync(file, { throwIfNoEntry: false });
+  } catch {
+    // A file that cannot be read gives no evidence of a change.
+    return undefined;
+  }
+}
+
 /**
  * Whether a file changed after the compilation started. The compilation can contain the
  * old source, and the watcher of the bundler starts a new one. The dependencies can
  * contain directories. Ignore them: the output of a sibling changes a directory, but it
  * does not start a new compilation.
  */
-async function hasNewerSources(
-  dependencies: XPackParticipantDependencyPaths | undefined,
+function hasNewerSources(
+  dependencies: XPackParticipantDependencyPaths,
   startedAt: number
-): Promise<boolean> {
-  const files = [
-    ...(dependencies?.fileDependencies ?? []),
-    ...(dependencies?.missingDependencies ?? []),
-  ];
-  const changes = await Promise.all(
-    files.map((file) =>
-      stat(file).then(
-        (stats) => stats.isFile() && Math.floor(stats.mtimeMs) > startedAt,
-        () => false
-      )
-    )
+): boolean {
+  return [...dependencies.fileDependencies, ...dependencies.missingDependencies].some(
+    (file) => {
+      const stats = readStats(file);
+      return !!stats?.isFile() && Math.floor(stats.mtimeMs) > startedAt;
+    }
   );
-  return changes.includes(true);
 }
 
 interface LocalGenerationState {
@@ -543,13 +543,14 @@ export class XPackBuildCoordinator {
 
   async contribute(contribution: XPackBuildContribution): Promise<boolean> {
     const detached = this.detachedParticipants.get(contribution.participant);
-    if (detached && !contribution.dependencyPaths) {
+    const { dependencyPaths } = contribution;
+    if (detached && !dependencyPaths) {
       // Without dependency metadata, nothing proves that this output is current.
       this.detachedParticipants.delete(contribution.participant);
     } else if (
       detached &&
-      (detached.outdated ||
-        (await hasNewerSources(contribution.dependencyPaths, detached.startedAt)))
+      dependencyPaths &&
+      (detached.outdated || hasNewerSources(dependencyPaths, detached.startedAt))
     ) {
       this.awaitRebuild(contribution);
       return false;
@@ -884,24 +885,18 @@ export class XPackBuildCoordinator {
     return affected;
   }
 
-  /** Whether the last compilation of a participant already contains a change. */
-  private startedAfter(participant: string, changedAt: number | undefined): boolean {
-    const startedAt = this.localGenerations.get(participant)?.startedAt;
-    return (
-      startedAt !== undefined &&
-      changedAt !== undefined &&
-      startedAt >= Math.floor(changedAt)
-    );
-  }
-
-  /** Add the participants that use a path, or all participants for an unknown path. */
+  /**
+   * Add the participants that use a path. webpack does not always know the path, for
+   * example after `watching.invalidate()`. Then add the participants with newer sources:
+   * the bundler does not compile the others again.
+   */
   private addParticipantsUsing(
     filename: string | undefined,
     affected: Set<string>
   ): void {
     const invalidatedPath = filename && normalizedDependencyPath(filename);
     // Read the file: the change time of the bundler hook can be the detection time.
-    const file = filename ? statSync(filename, { throwIfNoEntry: false }) : undefined;
+    const file = filename ? readStats(filename) : undefined;
     // webpack lists parent directories as file dependencies of each compiler. A change
     // in a directory does not prove that another compiler runs again.
     if (file && !file.isFile()) return;
@@ -918,13 +913,17 @@ export class XPackBuildCoordinator {
         this.heldContributions.get(participant) ??
         this.lastSuccessful.get(participant)
       )?.dependencyPaths;
-      // Missing dependency metadata makes a negative match unsafe. This occurs only
-      // before a complete baseline or with an unsupported compiler.
-      if (!invalidatedPath || !dependencies) {
+      const startedAt = this.localGenerations.get(participant)?.startedAt;
+      // Missing metadata makes a negative match unsafe. This occurs only before a
+      // complete baseline or with an unsupported compiler.
+      const hasMetadata = invalidatedPath || dependencies?.fileDependencies.length;
+      if (!dependencies || !hasMetadata || startedAt === undefined) {
         affected.add(participant);
       } else if (
-        dependencyPathsInclude(dependencies, invalidatedPath) &&
-        !this.startedAfter(participant, file?.mtimeMs)
+        invalidatedPath
+          ? dependencyPathsInclude(dependencies, invalidatedPath) &&
+            !(file && startedAt >= Math.floor(file.mtimeMs))
+          : hasNewerSources(dependencies, startedAt)
       ) {
         affected.add(participant);
         this.queuedParticipants.add(participant);

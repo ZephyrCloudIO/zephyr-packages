@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 import * as actualFs from 'node:fs' with { rstest: 'importActual' };
-import * as actualFsPromises from 'node:fs/promises' with { rstest: 'importActual' };
 import type { ZephyrEngine } from 'zephyr-agent';
 import type { ZephyrBuildStats } from 'zephyr-edge-contract';
 import { XPackBuildCoordinator } from './xpack-build-coordinator';
@@ -18,14 +17,6 @@ const { files, waiting, wait } = rs.hoisted(() => {
 rs.mock('node:fs', () => ({
   ...actualFs,
   statSync: (path: string) => ({ isFile: () => true, ...files.get(path) }),
-}));
-
-rs.mock('node:fs/promises', () => ({
-  ...actualFsPromises,
-  stat: async (path: string) => {
-    if (path === '/shared') await wait();
-    return { isFile: () => true, mtimeMs: files.get(path)?.mtimeMs ?? 0 };
-  },
 }));
 
 const SEEDS = Number(process.env['COORDINATOR_SEEDS'] ?? 300);
@@ -93,7 +84,9 @@ async function simulate(seed: number, parallelism: number) {
   const coordinator = new XPackBuildCoordinator(engine, compilers);
   const errors: unknown[] = [];
 
-  const invalidate = (compiler: Compiler, path: string) => {
+  const invalidate = (compiler: Compiler, changed: string) => {
+    // webpack does not know the file when `watching.invalidate()` starts a compilation.
+    const path = next(8) === 0 ? null : changed;
     trace.push(`invalid ${compiler.name} ${path}`);
     compiler.state = 'queued';
     coordinator.invalidateParticipant(compiler.name, path);
@@ -144,7 +137,6 @@ async function simulate(seed: number, parallelism: number) {
           fileDependencies: compiler.sources,
           contextDependencies: [],
           missingDependencies: [],
-          buildDependencies: [],
         },
       });
     }

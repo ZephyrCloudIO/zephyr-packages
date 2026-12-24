@@ -16,7 +16,6 @@ describe('setupZeDeploy', () => {
     fileDependencies: new Set(['/repo/src/client.ts']),
     contextDependencies: new Set(['/repo/src']),
     missingDependencies: new Set(['/repo/src/generated.ts']),
-    buildDependencies: new Set(['/repo/rspack.config.ts']),
     getStats: rs.fn().mockReturnValue({
       toJson: rs.fn().mockReturnValue({ hash: 'stats-json' }),
     }),
@@ -98,7 +97,6 @@ describe('setupZeDeploy', () => {
             fileDependencies: ['/repo/src/client.ts'],
             contextDependencies: ['/repo/src'],
             missingDependencies: ['/repo/src/generated.ts'],
-            buildDependencies: ['/repo/rspack.config.ts'],
           },
         }),
       })

@@ -39,7 +39,6 @@ function dependencyPaths(
     fileDependencies: files,
     contextDependencies: contexts,
     missingDependencies: [],
-    buildDependencies: [],
   };
 }
 
@@ -666,40 +665,47 @@ describe('XPackBuildCoordinator', () => {
     );
   });
 
-  it('conservatively invalidates all participants when the filename is unknown', async () => {
+  it('waits only for siblings with newer sources when the filename is unknown', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'ze-coordinator-'));
+    const server = path.join(directory, 'server.ts');
+    await writeFile(server, '');
+    await utimes(server, new Date(0), new Date(0));
     const zephyrEngine = engine();
     const coordinator = new XPackBuildCoordinator(zephyrEngine, [
       { name: 'client' },
       { name: 'server' },
     ]);
+    const compile = async (participant: string, generation: number, file: string) => {
+      coordinator.beginParticipant(participant, generation);
+      await coordinator.contribute({
+        participant,
+        generation,
+        assetsMap: asset(`${participant}.js`, `${participant}-${generation}`),
+        buildStats: stats,
+        dependencyPaths: dependencyPaths([file]),
+      });
+    };
 
-    coordinator.beginParticipant('client', 0);
-    coordinator.beginParticipant('server', 0);
-    await coordinator.contribute({
-      participant: 'client',
-      generation: 0,
-      assetsMap: asset('client/old.js', 'client-old'),
-      buildStats: stats,
-      dependencyPaths: dependencyPaths(['/repo/client.ts']),
-    });
-    await coordinator.contribute({
-      participant: 'server',
-      generation: 0,
-      assetsMap: asset('server/old.js', 'server-old'),
-      buildStats: stats,
-      dependencyPaths: dependencyPaths(['/repo/server.ts']),
-    });
+    try {
+      await compile('client', 0, '/repo/client.ts');
+      await compile('server', 0, server);
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(1);
 
-    coordinator.invalidateParticipant('client', null);
-    coordinator.beginParticipant('client', 1);
-    await coordinator.contribute({
-      participant: 'client',
-      generation: 1,
-      assetsMap: asset('client/new.js', 'client-new'),
-      buildStats: stats,
-      dependencyPaths: dependencyPaths(['/repo/client.ts']),
-    });
-    expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(1);
+      coordinator.invalidateParticipant('client', null);
+      await compile('client', 1, '/repo/client.ts');
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(2);
+
+      const later = new Date(Date.now() + 1_000);
+      await utimes(server, later, later);
+      coordinator.invalidateParticipant('client', null);
+      await compile('client', 2, '/repo/client.ts');
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(2);
+
+      await compile('server', 1, server);
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(3);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('fails the shared session and resets the engine when a compiler fails', () => {

@@ -3,7 +3,7 @@ import {
   type UploadAgentPluginOptions,
 } from '../xpack-extract/ze-xpack-upload-agent';
 import type { Source } from 'zephyr-edge-contract';
-import { handleGlobalError, ZeErrors, ZephyrError } from 'zephyr-agent';
+import { handleGlobalError, logFn, ZeErrors, ZephyrError } from 'zephyr-agent';
 import { emitDeploymentDone } from '../lifecycle-events';
 import type { XStats } from '../xpack.types';
 import type { XPackParticipantDependencyPaths } from '../xpack-extract/xpack-build-coordinator';
@@ -44,7 +44,6 @@ interface DeployCompilation {
   fileDependencies?: Iterable<string>;
   contextDependencies?: Iterable<string>;
   missingDependencies?: Iterable<string>;
-  buildDependencies?: Iterable<string>;
   hooks: {
     processAssets: {
       tapPromise: (
@@ -68,7 +67,6 @@ function collectDependencyPaths(
     fileDependencies: dependencyList(compilation.fileDependencies),
     contextDependencies: dependencyList(compilation.contextDependencies),
     missingDependencies: dependencyList(compilation.missingDependencies),
-    buildDependencies: dependencyList(compilation.buildDependencies),
   };
 }
 
@@ -83,21 +81,31 @@ export function setupZeDeploy<
     { assets: Record<string, Source>; generation: number }
   >();
 
-  const getSuccessfulStats = (compilation: DeployCompilation): XStats => {
+  /**
+   * Return the stats, or release the Zephyr build when the compilation has errors.
+   *
+   * The bundler owns these errors: it prints them, fails a production build, and lets
+   * watch mode continue. Do not throw here. Rspack and webpack handle a hook error as
+   * fatal, hide `compilation.errors`, and stop the dev server.
+   */
+  const getSuccessfulStats = (compilation: DeployCompilation): XStats | undefined => {
     const stats = compilation.getStats();
     if (!stats.hasErrors?.() && (compilation.errors?.length ?? 0) === 0) {
       return stats;
     }
 
-    const error = new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, {
-      message: `Zephyr will not upload ${pluginOptions.participant ?? 'xpack'} output because the compilation contains errors.`,
-    });
-    if (pluginOptions.coordinator && pluginOptions.participant) {
-      pluginOptions.coordinator.failParticipant(pluginOptions.participant, error);
+    const { coordinator, participant } = pluginOptions;
+    const message = `Zephyr did not deploy this build because the ${participant ? `${participant} ` : ''}compilation has errors.`;
+    const error = new ZephyrError(ZeErrors.ERR_DEPLOY_LOCAL_BUILD, { message });
+    logFn('warn', message);
+    if (coordinator && participant) {
+      coordinator.skipParticipant(participant, error);
     } else if (pluginOptions.zephyr_engine.hasActiveBuild) {
       void pluginOptions.zephyr_engine.build_failed(error);
     }
-    throw error;
+    // This build will never publish, so release anyone awaiting onDeploymentDone().
+    emitDeploymentDone();
+    return undefined;
   };
 
   const upload = async (
@@ -107,6 +115,7 @@ export function setupZeDeploy<
     assetsAreFinal: boolean
   ): Promise<void> => {
     const stats = getSuccessfulStats(compilation);
+    if (!stats) return;
     const stats_json = stats.toJson();
 
     if (!pluginOptions.coordinator) {
@@ -205,7 +214,7 @@ export function setupZeDeploy<
           // Production Webpack/Rspack can skip emit and therefore afterEmit when a
           // compilation has errors. Fail the lifecycle here instead of leaving the
           // deferred upload and coordinated participant barrier active forever.
-          getSuccessfulStats(compilation);
+          if (!getSuccessfulStats(compilation)) return;
           finalizedUploads.set(compilation, {
             assets,
             generation: compilationGeneration,

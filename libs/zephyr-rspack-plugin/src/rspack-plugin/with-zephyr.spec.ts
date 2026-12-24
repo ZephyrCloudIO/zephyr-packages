@@ -30,6 +30,7 @@ import type { Configuration } from './with-zephyr';
 const mocks = rs.hoisted(() => {
   const engine = {
     env: { target: 'web' },
+    npmProperties: {} as { zephyrDependencies?: Record<string, unknown> },
     federated_dependencies: null as ZeResolvedDependency[] | null,
     resolve_remote_dependencies: rs.fn(),
     build_id: Promise.resolve('build-1'),
@@ -65,6 +66,9 @@ rs.mock('zephyr-agent', () => ({
 }));
 
 rs.mock('zephyr-xpack-internal', () => ({
+  ...(rs.requireActual(
+    '../../../zephyr-xpack-internal/src/xpack-extract/keep-local-dev-remotes'
+  ) as object),
   disableZephyrForXpack: mocks.disableZephyrForXpack,
   extractFederatedDependencyPairs: mocks.extractFederatedDependencyPairs,
   extractLibraryType: mocks.extractLibraryType,
@@ -325,6 +329,25 @@ describe('Rspack withZephyr compiler arrays', () => {
 
     const [plugin] = config.plugins as unknown as { options: { failBuild?: boolean } }[];
     expect(plugin?.options.failBuild).toBe(true);
+  });
+
+  it('leaves local remotes to the dev server unless zephyr:dependencies declares them', async () => {
+    const local = { name: 'catalog', version: 'catalog@http://localhost:3001/entry.js' };
+    const declared = { name: 'cart', version: 'cart@http://localhost:3002/entry.js' };
+    mocks.extractFederatedDependencyPairs.mockReturnValue([local, declared]);
+    mocks.engine.npmProperties = { zephyrDependencies: { cart: { version: 'latest' } } };
+    process.env['RSPACK_SERVE'] = 'true';
+
+    try {
+      await withZephyr()({ name: 'host', context: '/repo' } as unknown as Configuration);
+    } finally {
+      delete process.env['RSPACK_SERVE'];
+      mocks.engine.npmProperties = {};
+    }
+
+    expect(mocks.engine.resolve_remote_dependencies.mock.calls[0]?.[0]).toEqual([
+      declared,
+    ]);
   });
 
   it('rejects direct configuration errors when failBuild is set', async () => {

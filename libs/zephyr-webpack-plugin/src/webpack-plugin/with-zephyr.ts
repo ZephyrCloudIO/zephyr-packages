@@ -14,6 +14,8 @@ import {
   disableZephyrForXpack,
   extractFederatedDependencyPairs,
   extractLibraryType,
+  isDevServer,
+  keepLocalDevRemotes,
   coordinateXPackCompilers,
   restorePlugins,
   snapshotPlugins,
@@ -129,7 +131,10 @@ async function _zephyr_configuration(
     applyBuildTarget(zephyr_engine, target);
 
     // Resolve dependencies and update the config
-    const dependencyPairs = extractFederatedDependencyPairs(config);
+    const dependencyPairs = keepLocalDevRemotes(extractFederatedDependencyPairs(config), {
+      devServer: isDevServer(),
+      declared: zephyr_engine.npmProperties.zephyrDependencies,
+    });
     const previousDependencies = zephyr_engine.federated_dependencies ?? [];
     const resolved_dependency_pairs = await zephyr_engine.resolve_remote_dependencies(
       dependencyPairs,

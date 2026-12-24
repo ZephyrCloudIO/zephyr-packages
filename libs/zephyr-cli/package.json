@@ -1,6 +1,6 @@
 {
   "name": "zephyr-cli",
-  "version": "1.11.1",
+  "version": "1.12.0",
   "description": "CLI tool for running build commands and uploading assets to Zephyr",
   "keywords": [
     "build",

@@ -23,7 +23,8 @@ export function mayBePublicCiLog(env: NodeJS.ProcessEnv = process.env): boolean 
   if (
     env['GITHUB_ACTIONS'] === 'true' ||
     env['GITHUB_WORKFLOW'] ||
-    env['GITHUB_STEP_SUMMARY']
+    env['GITHUB_STEP_SUMMARY'] ||
+    env['GITHUB_EVENT_PATH']
   ) {
     return !isPrivateGitHubRepository(env['GITHUB_EVENT_PATH']);
   }

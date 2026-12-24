@@ -23,7 +23,7 @@
 //
 // The remaining scenarios are described by the test names in this file.
 import { describe, expect, it, rs } from '@rstest/core';
-import { isJsonDeploy, parseArgs } from './cli';
+import { isJsonOutput, parseArgs } from './cli';
 
 describe('parseArgs build target', () => {
   it('accepts worker before a run command', () => {
@@ -252,34 +252,137 @@ describe('parseArgs deploy result format', () => {
   });
 });
 
-describe('isJsonDeploy', () => {
-  it('detects deploy with --format json, before or after other options', () => {
-    expect(isJsonDeploy(['deploy', './dist', '--format', 'json'])).toBe(true);
+describe('parseArgs tag', () => {
+  const app = ['--app', 'host.example-repo.example-org'];
+  const branch = ['--branch', 'feat/Example_Branch'];
+  const id = '3f7c1e2a-9b4d-4e8a-bc21-5d6f7a8b9c0d';
+
+  it('parses ensure and delete with the raw branch', () => {
     expect(
-      isJsonDeploy(['--target', 'web', 'deploy', './dist', '--format', 'json'])
+      parseArgs([
+        'tag',
+        'ensure',
+        'eph-pr-42',
+        ...app,
+        ...branch,
+        '--ci',
+        'true',
+        '--format',
+        'json',
+      ])
+    ).toMatchObject({
+      command: 'tag',
+      format: 'json',
+      tag: {
+        action: 'ensure',
+        name: 'eph-pr-42',
+        applicationUid: 'host.example-repo.example-org',
+        branch: 'feat/Example_Branch',
+      },
+    });
+    expect(
+      parseArgs([
+        'tag',
+        'delete',
+        'eph-pr-42',
+        ...app,
+        ...branch,
+        '--ci',
+        'true',
+        '--id',
+        id,
+      ])
+    ).toMatchObject({ command: 'tag', format: 'text', tag: { action: 'delete', id } });
+  });
+
+  it.each([
+    [['tag', 'rename', 'eph-pr-42'], 'Unknown tag action'],
+    ...[
+      'preview-42',
+      'eph-pr-0',
+      'eph-pr-042',
+      'eph-pr-1000000000',
+      'eph-pr-*',
+      'eph-pr-42-x',
+      'EPH-PR-42',
+    ].map((name): [string[], string] => [
+      ['tag', 'ensure', name, ...app, ...branch, '--ci', 'true'],
+      'requires a tag name eph-pr-<pull request number>',
+    ]),
+    [
+      ['tag', 'ensure', 'eph-pr-42', ...branch, '--ci', 'true'],
+      'requires --app, --branch',
+    ],
+    [
+      ['tag', 'ensure', 'eph-pr-42', ...app, ...branch, '--ci', 'false'],
+      '--ci must be true',
+    ],
+    [
+      ['tag', 'ensure', 'eph-pr-42', '--app', 'Host.Repo.Org', ...branch, '--ci', 'true'],
+      '--app must be',
+    ],
+    [
+      ['tag', 'ensure', 'eph-pr-42', '--app', 'host.repo', ...branch, '--ci', 'true'],
+      '--app must be',
+    ],
+    [
+      ['tag', 'ensure', 'eph-pr-42', ...app, ...branch, '--ci', 'true', '--id', id],
+      'Unknown tag ensure option: --id',
+    ],
+    [
+      ['tag', 'ensure', 'eph-pr-42', ...app, ...branch, ...branch, '--ci', 'true'],
+      '--branch can only be given once',
+    ],
+    [
+      ['tag', 'ensure', 'eph-pr-42', ...app, '--branch', '', '--ci', 'true'],
+      '--branch requires a value',
+    ],
+    [
+      ['tag', 'delete', 'eph-pr-42', ...app, ...branch, '--ci', 'true'],
+      'tag delete requires --id',
+    ],
+    [
+      ['tag', 'delete', 'eph-pr-42', ...app, ...branch, '--ci', 'true', '--id', 'latest'],
+      'tag delete requires --id',
+    ],
+  ])('rejects %j', (args, message) => {
+    expect(() => parseArgs(args)).toThrow(message);
+  });
+});
+
+describe('isJsonOutput', () => {
+  it('detects deploy with --format json, before or after other options', () => {
+    expect(isJsonOutput(['deploy', './dist', '--format', 'json'])).toBe(true);
+    expect(
+      isJsonOutput(['--target', 'web', 'deploy', './dist', '--format', 'json'])
     ).toBe(true);
   });
 
   it('detects json deploy after the retired --debounce, so its error stays one JSON document', () => {
     expect(
-      isJsonDeploy(['--debounce', '250', 'deploy', './dist', '--format', 'json'])
+      isJsonOutput(['--debounce', '250', 'deploy', './dist', '--format', 'json'])
     ).toBe(true);
-    expect(isJsonDeploy(['--debounce', 'deploy', './dist', '--format', 'json'])).toBe(
+    expect(isJsonOutput(['--debounce', 'deploy', './dist', '--format', 'json'])).toBe(
       true
     );
-    expect(isJsonDeploy(['deploy', './dist', '--debounce', '--format', 'json'])).toBe(
+    expect(isJsonOutput(['deploy', './dist', '--debounce', '--format', 'json'])).toBe(
       true
     );
   });
+  it('detects tag with --format json', () => {
+    expect(isJsonOutput(['tag', 'ensure', 'eph-pr-42', '--format', 'json'])).toBe(true);
+    expect(isJsonOutput(['tag', 'bogus', '--format', 'json'])).toBe(true);
+    expect(isJsonOutput(['tag', 'ensure', 'eph-pr-42'])).toBe(false);
+  });
 
   it('ignores other commands and text output', () => {
-    expect(isJsonDeploy(['deploy', './dist'])).toBe(false);
-    expect(isJsonDeploy(['deploy', 'd', '--format', 'json', '--format', 'text'])).toBe(
+    expect(isJsonOutput(['deploy', './dist'])).toBe(false);
+    expect(isJsonOutput(['deploy', 'd', '--format', 'json', '--format', 'text'])).toBe(
       false
     );
-    expect(isJsonDeploy(['deploy', './dist', '--format', 'text'])).toBe(false);
-    expect(isJsonDeploy(['deploy', '--format', 'json'])).toBe(false);
-    expect(isJsonDeploy(['doctor', '.', '--format', 'json'])).toBe(false);
-    expect(isJsonDeploy(['npm', 'run', 'deploy', '--format', 'json'])).toBe(false);
+    expect(isJsonOutput(['deploy', './dist', '--format', 'text'])).toBe(false);
+    expect(isJsonOutput(['deploy', '--format', 'json'])).toBe(false);
+    expect(isJsonOutput(['doctor', '.', '--format', 'json'])).toBe(false);
+    expect(isJsonOutput(['npm', 'run', 'deploy', '--format', 'json'])).toBe(false);
   });
 });

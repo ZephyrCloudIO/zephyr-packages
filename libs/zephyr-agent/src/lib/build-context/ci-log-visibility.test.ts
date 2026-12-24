@@ -59,6 +59,7 @@ describe('mayBePublicCiLog', () => {
   it.each([
     [{ GITHUB_WORKFLOW: 'Deploy' }],
     [{ GITHUB_STEP_SUMMARY: '/tmp/summary.md' }],
+    [{ GITHUB_EVENT_PATH: '/tmp/event.json' }],
     [{ CI_SERVER_NAME: 'GitLab' }],
     [{ CI_PROJECT_VISIBILITY: 'public' }],
   ])('recognises the provider when a task runner passes only %j', (env) => {

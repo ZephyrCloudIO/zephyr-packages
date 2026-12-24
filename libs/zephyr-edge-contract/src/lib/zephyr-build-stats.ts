@@ -1,5 +1,6 @@
 /* istanbul ignore file */
 
+import type { NativeRuntimeEvidence } from './native-runtime';
 import type { ZephyrBuildTarget } from './build-target';
 import type { ZephyrModuleFederationBuildMetadata } from './module-federation';
 
@@ -130,6 +131,8 @@ export interface ZephyrBuildStats {
   platform?: DeploymentIntegrationPlatform | undefined;
   /** The target platform or artifact family of the build. */
   build_target?: ZephyrBuildTarget;
+  /** Opted-in Metro remote validated against an explicit shell record. */
+  nativeRuntime?: NativeRuntimeEvidence;
   /** Module Federation library type exposed by this build (for example `var` or `module`). */
   library_type?: string;
   /** Serialized Module Federation exposes used to publish this build. */

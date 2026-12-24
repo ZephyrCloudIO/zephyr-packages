@@ -218,7 +218,15 @@ describe('ZephyrEngine build lifecycle', () => {
       url: 'https://app.zephyr-cloud.io/org/project/app/environments/production',
       approvers: 2,
     };
-    const ciVariables = ['GITHUB_ACTIONS', 'GITLAB_CI'] as const;
+    const ciVariables = [
+      'GITHUB_ACTIONS',
+      'GITHUB_WORKFLOW',
+      'GITHUB_STEP_SUMMARY',
+      'GITHUB_EVENT_PATH',
+      'GITLAB_CI',
+      'CI_SERVER_NAME',
+      'CI_PROJECT_VISIBILITY',
+    ] as const;
     const ciBefore = ciVariables.map((name) => process.env[name]);
 
     beforeEach(() => {

@@ -56,6 +56,15 @@ describe('mayBePublicCiLog', () => {
     ).toBe(expected);
   });
 
+  it.each([
+    [{ GITHUB_WORKFLOW: 'Deploy' }],
+    [{ GITHUB_STEP_SUMMARY: '/tmp/summary.md' }],
+    [{ CI_SERVER_NAME: 'GitLab' }],
+    [{ CI_PROJECT_VISIBILITY: 'public' }],
+  ])('recognises the provider when a task runner passes only %j', (env) => {
+    expect(mayBePublicCiLog(env)).toBe(true);
+  });
+
   it('counts a local terminal and other CI systems as private', () => {
     expect(mayBePublicCiLog({})).toBe(false);
     expect(mayBePublicCiLog({ CI: 'true', JENKINS_URL: 'https://ci.test' })).toBe(false);

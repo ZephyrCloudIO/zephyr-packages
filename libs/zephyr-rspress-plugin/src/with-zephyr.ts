@@ -15,7 +15,9 @@ import type {
   SSGConfig,
   RspressUserConfig,
   RspressPlugin,
+  RspressPluginUtils,
   BuilderConfigWithPlugins,
+  ZephyrRspressPlugin,
   ZephyrRspressSSGOptions,
 } from './types';
 
@@ -66,14 +68,12 @@ function isSsgEnabled(
  *     plugins: [withZephyr()],
  *   });
  *   ```;
- *
- * @template TConfig - Rspress config type. Rspress overloads `defineConfig`, so
- *   TypeScript uses the default here and does not infer the type. `any` keeps the plugin
- *   assignable to the Rspress v1 and v2 plugin types.
  */
-export function withZephyr<TConfig extends RspressUserConfig = any>(
+export function withZephyr(options?: ZephyrRspressOptions): ZephyrRspressPlugin;
+export function withZephyr<TConfig extends RspressUserConfig>(
   options?: ZephyrRspressOptions
-): RspressPlugin<TConfig> {
+): RspressPlugin<TConfig>;
+export function withZephyr(options?: ZephyrRspressOptions): ZephyrRspressPlugin {
   if (options?.target !== undefined) {
     assertZephyrBundlerBuildTarget(options.target, 'withZephyr({ target })');
   }
@@ -96,7 +96,10 @@ export function withZephyr<TConfig extends RspressUserConfig = any>(
 
   return {
     name: 'zephyr-rspress-plugin',
-    async config(config, { addPlugin }) {
+    async config<TConfig extends RspressUserConfig>(
+      config: TConfig,
+      { addPlugin }: RspressPluginUtils<TConfig>
+    ) {
       const { ssg } = config;
 
       if (disabled && isSsgEnabled(ssg)) {

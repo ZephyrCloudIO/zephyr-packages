@@ -29,6 +29,19 @@ export interface SkippedFile {
   outcome: 'skipped_too_large';
 }
 
+/** Names an upload destination in a message and in the event's `data`. */
+export function describeTarget(environment?: string): {
+  destination: string;
+  fields: { target: 'primary' } | { target: 'environment'; environment: string };
+} {
+  return environment === undefined
+    ? { destination: 'the primary edge', fields: { target: 'primary' } }
+    : {
+        destination: `environment "${environment}"`,
+        fields: { target: 'environment', environment },
+      };
+}
+
 /** One local warning and one correlated remote event per declined file and target. */
 export function warnOversizedFile(
   logger: LogEvent,
@@ -39,9 +52,7 @@ export function warnOversizedFile(
 ): SkippedFile {
   const { limit_bytes, stored_size_bytes, http_status } = skip;
   const size_bytes = skip.size_bytes ?? asset.size;
-  const target = environment === undefined ? 'primary' : 'environment';
-  const destination =
-    target === 'primary' ? 'the primary edge' : `environment "${environment}"`;
+  const { destination, fields } = describeTarget(environment);
   const akamai = provider === UploadProviderType.AKAMAI;
   const backend = skip.storage ?? (akamai ? 'edgekv' : undefined);
   const label = akamai
@@ -75,8 +86,7 @@ export function warnOversizedFile(
       size_bytes,
       provider,
       ...(backend && { storage: backend }),
-      target,
-      ...(environment === undefined ? {} : { environment }),
+      ...fields,
       ...(limit_bytes === undefined ? {} : { limit_bytes }),
       ...(stored_size_bytes === undefined ? {} : { stored_size_bytes }),
       ...(http_status === undefined ? {} : { http_status }),
@@ -85,7 +95,7 @@ export function warnOversizedFile(
   return {
     path: asset.path,
     provider,
-    target,
+    target: fields.target,
     environment,
     outcome: skip.outcome,
     sizeBytes: size_bytes,

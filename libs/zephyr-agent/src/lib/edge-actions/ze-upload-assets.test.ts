@@ -191,31 +191,43 @@ describe('zeUploadAssets environment fanout', () => {
     expect(maximumActiveUploads).toBe(6);
   });
 
-  it('logs the asset and cause of a failed upload before the build fails', async () => {
-    const { assets, assetsMap } = createAssets(1);
-    const logger = rs.fn();
-    const failure = new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
-      type: 'file "assets/0.js"',
-      data: { path: 'assets/0.js', hash: 'hash-0', status: 500, attempts: 4 },
-    });
-    mocks.uploadFile.mockRejectedValue(failure);
+  it.each([
+    {
+      name: 'the primary edge',
+      environments: 0,
+      fields: { target: 'primary' },
+    },
+    {
+      name: 'environment "environment-0"',
+      environments: 1,
+      fields: { target: 'environment', environment: 'environment-0' },
+    },
+  ])(
+    'logs the asset, cause and destination of a failed upload to $name before the build fails',
+    async ({ name, environments, fields }) => {
+      const { assets, assetsMap } = createAssets(1);
+      const logger = rs.fn();
+      const data = { path: 'assets/0.js', hash: 'hash-0', status: 500, attempts: 4 };
+      const failure = new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
+        type: 'file "assets/0.js"',
+        data,
+      });
+      mocks.getApplicationHashList.mockResolvedValue({ hashes: [] });
+      mocks.uploadFile.mockRejectedValue(failure);
 
-    await expect(
-      zeUploadAssets(
-        { ...(createEngine(0) as object), logger: Promise.resolve(logger) } as never,
-        {
+      await expect(
+        zeUploadAssets(createEngine(environments, logger), {
           missingAssets: assets,
           assetsMap,
-        }
-      )
-    ).rejects.toBe(failure);
+        })
+      ).rejects.toBe(failure);
 
-    expect(logger).toHaveBeenCalledWith(
-      expect.objectContaining({
+      expect(logger).toHaveBeenCalledWith({
         level: 'info',
         action: 'snapshot:assets:upload:failed',
-        data: { path: 'assets/0.js', hash: 'hash-0', status: 500, attempts: 4 },
-      })
-    );
-  });
+        data: { ...data, ...fields },
+        message: `Upload to ${name} failed: ${failure.message}`,
+      });
+    }
+  );
 });

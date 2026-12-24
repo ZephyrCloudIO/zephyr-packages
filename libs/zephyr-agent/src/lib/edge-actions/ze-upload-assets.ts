@@ -8,6 +8,7 @@ import { get_missing_assets } from '../edge-hash-list/get-missing-assets';
 import {
   assetsUploadDoneData,
   assetsUploadEmptyData,
+  describeTarget,
   warnOversizedFile,
   type UploadedAsset,
 } from './upload-log-data';
@@ -126,11 +127,15 @@ export async function zeUploadAssets(
         try {
           result = await send({ hash, asset }, config);
         } catch (error) {
+          const { destination, fields } = describeTarget(environment);
           logger({
             level: 'info',
             action: 'snapshot:assets:upload:failed',
-            data: ZephyrError.is(error) ? (error.data as Record<string, JsonValue>) : {},
-            message: error instanceof Error ? error.message : String(error),
+            data: {
+              ...(ZephyrError.is(error) && (error.data as Record<string, JsonValue>)),
+              ...fields,
+            },
+            message: `Upload to ${destination} failed: ${error instanceof Error ? error.message : String(error)}`,
           });
           throw error;
         }

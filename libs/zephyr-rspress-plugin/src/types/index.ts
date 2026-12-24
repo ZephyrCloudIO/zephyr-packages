@@ -56,6 +56,12 @@ export interface RspressUserConfig {
   builderConfig?: BuilderConfigWithPlugins;
 }
 
+/** Functions that Rspress passes to the `config` hook of a plugin. */
+export interface RspressPluginUtils<TConfig extends RspressUserConfig> {
+  addPlugin: (plugin: RspressPlugin<TConfig>) => void;
+  removePlugin: (pluginName: string) => void;
+}
+
 /**
  * Generic rspress plugin interface that works with both v1 and v2 Uses a generic config
  * type parameter with default
@@ -64,14 +70,23 @@ export interface RspressPlugin<TConfig extends RspressUserConfig = RspressUserCo
   name: string;
   config?: (
     config: TConfig,
-    utils: {
-      addPlugin: (plugin: RspressPlugin<TConfig>) => void;
-      removePlugin: (pluginName: string) => void;
-    },
+    utils: RspressPluginUtils<TConfig>,
     isProd: boolean
   ) => TConfig | Promise<TConfig>;
   beforeBuild?: (config?: TConfig, isProd?: boolean) => void | Promise<void>;
   afterBuild?: (config?: TConfig, isProd?: boolean) => void | Promise<void>;
+}
+
+/**
+ * Plugin that `withZephyr()` returns. The `config` hook is generic and returns the config
+ * type that it receives, so the plugin fits the plugin types of rspress v1 and v2.
+ */
+export interface ZephyrRspressPlugin extends RspressPlugin {
+  config: <TConfig extends RspressUserConfig>(
+    config: TConfig,
+    utils: RspressPluginUtils<TConfig>,
+    isProd: boolean
+  ) => Promise<TConfig>;
 }
 
 export interface StatsAsset {

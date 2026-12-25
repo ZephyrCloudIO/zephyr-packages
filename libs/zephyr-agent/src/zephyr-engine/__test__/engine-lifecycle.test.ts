@@ -339,7 +339,7 @@ describe('ZephyrEngine build lifecycle', () => {
         ].join('\n')
       );
       expect(readFileSync(stepSummary, 'utf8')).toBe(
-        `\n${PUBLIC_PENDING_STEP_SUMMARY}\n`
+        `\n\n${PUBLIC_PENDING_STEP_SUMMARY}\n`
       );
     });
 

@@ -56,7 +56,7 @@ export function formatPendingStepSummary(appName: string, list: PendingList): st
   const lines = [
     `### ⏳ ${plain(appName)}: deploy waiting for approval`,
     '',
-    'The version is uploaded. Each environment below keeps its current version until the deploy is approved.',
+    'The version is uploaded. Each waiting environment keeps its current version until its deploy is approved.',
   ];
   if (list.entries.length) {
     lines.push(
@@ -84,8 +84,9 @@ export const PUBLIC_PENDING_STEP_SUMMARY = [
   'The version is uploaded. Open Zephyr to review it. Details are not shown where the run page may be public.',
 ].join('\n');
 
+/** Starts with a blank line: without one, HTML the step wrote before takes in the heading. */
 function append(file: string, section: string): void {
-  appendFileSync(file, `\n${section}\n`, 'utf8');
+  appendFileSync(file, `\n\n${section}\n`, 'utf8');
 }
 
 function has(file: string, section: string): boolean {

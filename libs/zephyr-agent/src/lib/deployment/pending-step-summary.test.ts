@@ -34,7 +34,7 @@ describe('formatPendingStepSummary', () => {
       [
         '### ⏳ <code>shop</code>: deploy waiting for approval',
         '',
-        'The version is uploaded. Each environment below keeps its current version until the deploy is approved.',
+        'The version is uploaded. Each waiting environment keeps its current version until its deploy is approved.',
         '',
         '| Environment | Approvals needed | Who can approve | Link |',
         '| :-- | :-- | :-- | :-- |',
@@ -139,16 +139,27 @@ describe('writePendingStepSummary', () => {
     writePendingStepSummary('cart', { entries: [entry()], unreadable: 0 }, false);
 
     const text = readFileSync(file, 'utf8');
-    expect(text).toMatch(/^earlier output\n### ⏳ <code>shop<\/code>: /);
-    expect(text).toMatch(/\|\n\n### ⏳ <code>cart<\/code>: /);
+    expect(text).toMatch(/^earlier output\n\n### ⏳ <code>shop<\/code>: /);
+    expect(text).toMatch(/\|\n\n\n### ⏳ <code>cart<\/code>: /);
   });
+
+  it.each([false, true])(
+    'keeps its heading out of HTML the step left open-ended (public: %s)',
+    (mayBePublic) => {
+      writeFileSync(file, '<details>earlier</details>');
+
+      writePendingStepSummary('shop', { entries: [entry()], unreadable: 0 }, mayBePublic);
+
+      expect(readFileSync(file, 'utf8')).toMatch(/<\/details>\n\n### ⏳ /);
+    }
+  );
 
   it('writes one section without names, counts or links where the page may be public', () => {
     writePendingStepSummary('shop', { entries: [entry()], unreadable: 0 }, true);
     writePendingStepSummary('cart', { entries: [entry()], unreadable: 1 }, true);
 
     const text = readFileSync(file, 'utf8');
-    expect(text).toBe(`\n${PUBLIC_PENDING_STEP_SUMMARY}\n`);
+    expect(text).toBe(`\n\n${PUBLIC_PENDING_STEP_SUMMARY}\n`);
     expect(text).not.toMatch(/shop|cart|production|Maintainer|http|\d/);
   });
 

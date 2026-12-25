@@ -8,14 +8,18 @@ import { get_missing_assets } from '../edge-hash-list/get-missing-assets';
 import {
   assetsUploadDoneData,
   assetsUploadEmptyData,
+  describeTarget,
   warnOversizedFile,
   type UploadedAsset,
 } from './upload-log-data';
 import { getApplicationHashList } from '../edge-requests/get-application-hash-list';
 import { createBucket, uploadAwsFile } from '../http/upload-aws-file';
 import { uploadFile } from '../http/upload-file';
+import type { FileUploadResult } from '../http/upload-response';
 import { additionalUploadTargets } from '../http/upload-targets';
+import { ZephyrError } from '../errors';
 import { ze_log } from '../logging';
+import type { JsonValue } from '../logging/ze-log-event';
 import { white, whiteBright } from '../logging/picocolor';
 import {
   UploadProviderType,
@@ -119,7 +123,22 @@ export async function zeUploadAssets(
       assets.map(({ hash }) => async () => {
         const started = Date.now();
         const asset = assetsMap[hash];
-        const result = await send({ hash, asset }, config);
+        let result: FileUploadResult;
+        try {
+          result = await send({ hash, asset }, config);
+        } catch (error) {
+          const { destination, fields } = describeTarget(environment);
+          logger({
+            level: 'info',
+            action: 'snapshot:assets:upload:failed',
+            data: {
+              ...(ZephyrError.is(error) && (error.data as Record<string, JsonValue>)),
+              ...fields,
+            },
+            message: `Upload to ${destination} failed: ${error instanceof Error ? error.message : String(error)}`,
+          });
+          throw error;
+        }
         if (result === 'skipped_existing') return;
         if (result) {
           if (environment === undefined) skippedHashes.add(hash);

@@ -29,12 +29,17 @@ function plain(text: string): string {
   return `<code>${escaped}</code>`;
 }
 
-/** The URL as a Markdown link target: it cannot end the link or the table cell. */
+/**
+ * The URL as a Markdown link target: it cannot end the link or the table cell, and
+ * `&copy` in a query is not read as an HTML entity.
+ */
 function linkTarget(url: string): string {
-  return new URL(url).href.replace(
-    /[()<>|\\]/g,
-    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`
-  );
+  return new URL(url).href
+    .replace(
+      /[()<>|\\]/g,
+      (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+    )
+    .replace(/&/g, '&amp;');
 }
 
 function approversCell({ approvers }: PendingApproval): string {

@@ -113,6 +113,12 @@ describe('formatPendingStepSummary', () => {
 
     expect(row).toContain('(https://a.test/x%29%7C%28y?q=%3Cz%3E) |');
   });
+
+  it('keeps GitHub from reading an entity in the URL', () => {
+    const [row] = rows([entry({ url: 'https://a.test/x?filter=one&copy;two' })]);
+
+    expect(row).toContain('(https://a.test/x?filter=one&amp;copy;two) |');
+  });
 });
 
 describe('writePendingStepSummary', () => {

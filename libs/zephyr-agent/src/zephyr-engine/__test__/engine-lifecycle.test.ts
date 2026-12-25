@@ -1,5 +1,9 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, rs } from '@rstest/core';
 import type { ZeApplicationConfig } from '../../lib/node-persist/upload-provider-options';
+import { PUBLIC_PENDING_STEP_SUMMARY } from '../../lib/deployment/pending-step-summary';
 import { ZeErrors, ZephyrError } from '../../lib/errors';
 import { getRequestIdentity } from '../../lib/http/request-identity';
 import { ApplicationContext, ZephyrEngine } from '../../index';
@@ -241,6 +245,28 @@ describe('ZephyrEngine build lifecycle', () => {
       });
     });
 
+    let directory: string;
+    let stepSummary: string;
+
+    function setGitHubRepository(repository: { private: boolean }): void {
+      const eventPath = join(directory, 'event.json');
+      writeFileSync(eventPath, JSON.stringify({ repository }));
+      process.env['GITHUB_ACTIONS'] = 'true';
+      process.env['GITHUB_EVENT_PATH'] = eventPath;
+    }
+
+    beforeEach(() => {
+      directory = mkdtempSync(join(tmpdir(), 'ze-engine-summary-'));
+      stepSummary = join(directory, 'summary.md');
+      writeFileSync(stepSummary, '');
+      process.env['GITHUB_STEP_SUMMARY'] = stepSummary;
+      setGitHubRepository({ private: true });
+    });
+
+    afterEach(() => {
+      rmSync(directory, { recursive: true, force: true });
+    });
+
     function finishedEngine(): ZephyrEngine {
       const value = engine();
       value.logger = Promise.resolve(mocks.logEvent as never);
@@ -277,8 +303,29 @@ describe('ZephyrEngine build lifecycle', () => {
       expect(value.pending_approvals).toBeNull();
     });
 
+    it('links each waiting environment on the GitHub run summary page', async () => {
+      const value = finishedEngine();
+      value.pending_approvals = { entries: [pending], unreadable: 0 };
+
+      await value.build_finished();
+
+      const text = readFileSync(stepSummary, 'utf8');
+      expect(text).toContain('### ⏳ <code>app</code>: deploy waiting for approval');
+      expect(text).toContain(`[Review and approve in Zephyr](${pending.url})`);
+    });
+
+    it('passes and still prints the link when the run summary cannot be written', async () => {
+      process.env['GITHUB_STEP_SUMMARY'] = join(directory, 'missing', 'summary.md');
+      const value = finishedEngine();
+      value.pending_approvals = { entries: [pending], unreadable: 0 };
+
+      await expect(value.build_finished()).resolves.toBeUndefined();
+
+      expect(loggedPending()?.message).toContain(pending.url);
+    });
+
     it('prints no names, counts or links where the log may be public', async () => {
-      process.env['GITLAB_CI'] = 'true';
+      setGitHubRepository({ private: false });
       const value = finishedEngine();
       value.pending_approvals = { entries: [pending], unreadable: 0 };
 
@@ -291,6 +338,9 @@ describe('ZephyrEngine build lifecycle', () => {
           '  open Zephyr to review it; details are not printed where the log may be public',
         ].join('\n')
       );
+      expect(readFileSync(stepSummary, 'utf8')).toBe(
+        `\n\n${PUBLIC_PENDING_STEP_SUMMARY}\n`
+      );
     });
 
     it('prints nothing about approvals when no environment waits', async () => {
@@ -300,6 +350,7 @@ describe('ZephyrEngine build lifecycle', () => {
       await value.build_finished();
 
       expect(loggedPending()).toBeUndefined();
+      expect(readFileSync(stepSummary, 'utf8')).toBe('');
       expect(mocks.logEvent).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'deploy:url' })
       );

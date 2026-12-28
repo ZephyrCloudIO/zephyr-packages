@@ -210,6 +210,8 @@ catalogs:
     webpack: ^5.0.0
   peer-native-cache:
     react-native: '>=0.79.0'
+  peer-rollup:
+    rollup: ^4.0.0 || ^5.0.0
   peer-vite-modern:
     vite: ^7.0.0 || ^8.0.0
   postcss:

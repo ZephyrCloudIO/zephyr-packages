@@ -64,6 +64,6 @@
     "typescript": "catalog:typescript"
   },
   "peerDependencies": {
-    "rollup": "catalog:peer-compat"
+    "rollup": "catalog:peer-rollup"
   }
 }

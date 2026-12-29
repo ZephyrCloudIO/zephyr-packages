@@ -216,6 +216,12 @@ full block too. In a public repository, pass them through: `GITHUB_*` (Turborepo
 default), or `GITLAB_CI` and `CI_PROJECT_VISIBILITY` (Turborepo does not). The same
 applies to a `docker build`.
 
+In GitHub Actions the same environments and links are also added to the run summary page
+(`GITHUB_STEP_SUMMARY`), one section per upload, so nobody has to open the build log to
+find where to approve. The run page of a public repository says only that a deploy waits
+for approval, as the log does. The section is written when the upload finishes and does
+not change after the decision.
+
 ### Error categories
 
 `getZephyrErrorCategory(error)` reports what an error means, from the code of its root

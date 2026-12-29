@@ -32,6 +32,7 @@ import {
   type PendingList,
 } from '../lib/deployment/deploy-pending';
 import { mayBePublicCiLog } from '../lib/build-context/ci-log-visibility';
+import { writePendingStepSummary } from '../lib/deployment/pending-step-summary';
 import { getUploadStrategy } from '../lib/deployment/get-upload-strategy';
 import type { SkippedFile } from '../lib/edge-actions/upload-log-data';
 import { get_hash_list } from '../lib/edge-hash-list/distributed-hash-control';
@@ -685,7 +686,8 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
       const pendingCount =
         (pendingApprovals?.entries.length ?? 0) + (pendingApprovals?.unreadable ?? 0);
       if (pendingApprovals && pendingCount) {
-        const block = mayBePublicCiLog()
+        const mayBePublic = mayBePublicCiLog();
+        const block = mayBePublic
           ? PUBLIC_PENDING_APPROVAL
           : formatPendingApprovals(
               zephyr_engine.applicationProperties.name,
@@ -700,6 +702,11 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
           },
           message: `\n${block}`,
         });
+        writePendingStepSummary(
+          zephyr_engine.applicationProperties.name,
+          pendingApprovals,
+          mayBePublic
+        );
       }
 
       // The final URL is the event most worth keeping; don't let the process exit first.

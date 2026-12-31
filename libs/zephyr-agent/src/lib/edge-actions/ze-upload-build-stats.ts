@@ -1,4 +1,5 @@
 import {
+  safe_json_parse,
   ZE_API_ENDPOINT,
   ze_api_gateway,
   type BuildStatsResponse,
@@ -7,8 +8,9 @@ import {
 import { createHash } from 'node:crypto';
 import { deployDeniedError, isDeniedOutcome } from '../deployment/deploy-denied';
 import { readPendingList, type PendingList } from '../deployment/deploy-pending';
-import { isUuid } from '../deployment/printable';
+import { isRecord, isUuid } from '../deployment/printable';
 import { ZeErrors, ZephyrError } from '../errors';
+import { getHttpErrorContent, getHttpErrorStatus } from '../http/http-failure';
 import { makeRequest } from '../http/http-request';
 import { ze_log } from '../logging';
 import { getToken } from '../node-persist/token';
@@ -24,6 +26,22 @@ export interface BuildStatsUpload {
    * (`outcome.pending`). Empty without an outcome, and while approvals are off.
    */
   pending: PendingList;
+}
+
+function unconfirmedPublication(status?: number, body?: unknown) {
+  const id =
+    isRecord(body) && isUuid(body['publicationAttemptId'])
+      ? body['publicationAttemptId']
+      : undefined;
+  const conflict = status === 409 && !id;
+  const summary = conflict ? 'Publication conflict' : 'Publication unconfirmed';
+  return new ZephyrError(ZeErrors.ERR_PUBLICATION_UNCONFIRMED, {
+    detail: `${summary}${status ? ` (HTTP ${status})` : ''}.${id ? ` Attempt ${id}.` : ''}`,
+    data: {
+      ...(status && { httpStatus: status }),
+      ...(id && { publicationAttemptId: id }),
+    },
+  });
 }
 
 /**
@@ -75,7 +93,7 @@ export async function zeUploadBuildStats(
 
   // The API kept the version but moved nothing of the app
   // (ZephyrCloudIO/zephyr-cloud-io#4004). Only `result` decides.
-  if (ok && isDeniedOutcome(res.outcome)) {
+  if (ok && isDeniedOutcome(res?.outcome)) {
     const versionUrl = dashData.edge.versionUrl;
     const confirmed =
       !!versionUrl &&
@@ -96,7 +114,7 @@ export async function zeUploadBuildStats(
   if (
     ok &&
     status === 202 &&
-    res.status === 'pending' &&
+    res?.status === 'pending' &&
     isUuid(res.publicationAttemptId) &&
     !dashData.waitForCompletion
   ) {
@@ -107,7 +125,22 @@ export async function zeUploadBuildStats(
     };
   }
 
-  if (!ok || status !== 200 || res.status !== 'ok') {
+  if (!ok) {
+    const httpStatus = getHttpErrorStatus(cause);
+    if (httpStatus === 409 || ZephyrError.is(cause, ZeErrors.ERR_ZEPHYR_UNREACHABLE)) {
+      const content =
+        getHttpErrorContent(cause) ??
+        (ZephyrError.is(cause) ? cause.data?.['response'] : undefined);
+      throw unconfirmedPublication(
+        httpStatus,
+        typeof content === 'string' ? safe_json_parse<unknown>(content) : undefined
+      );
+    }
+  } else if (status === 202 || res?.status === 'pending') {
+    throw unconfirmedPublication(status, res);
+  }
+
+  if (!ok || status !== 200 || res?.status !== 'ok') {
     throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
       type: 'build stats',
       cause,

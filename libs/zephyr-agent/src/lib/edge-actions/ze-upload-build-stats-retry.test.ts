@@ -12,7 +12,7 @@ rs.mock('../logging/ze-log-event', () => ({ logFn: rs.fn() }));
 describe('build registration across the HTTP retry boundary', () => {
   beforeEach(() => send.mockReset());
 
-  it.each([500, 409, 'lost response'])(
+  it.each([500, 504, 409, 'lost response'])(
     'does not register an older build again after %s',
     async (outcome) => {
       const input = {
@@ -34,10 +34,40 @@ describe('build registration across the HTTP retry boundary', () => {
           return { status: 200, headers: {}, data: { status: 'ok' } };
         });
 
-      await expect(zeUploadBuildStats(input)).rejects.toMatchObject({ code: 'ZE20017' });
+      const failure = await zeUploadBuildStats(input).catch((error) => error);
+      expect(failure).toMatchObject({ code: 'ZE20040', reason: 'ZE20040' });
+      expect(failure.message).toContain('Check the original build');
+      expect(failure.message).toContain(outcome === 409 ? 'conflict' : 'unconfirmed');
+      expect(failure.message).not.toMatch(/try again|edge.test/i);
+      expect(failure.data.httpStatus).toBe(
+        typeof outcome === 'number' ? outcome : undefined
+      );
+      expect(failure.data.publicationAttemptId).toBeUndefined();
       expect(send).toHaveBeenCalledTimes(1);
       expect(send.mock.calls[0][1].headers['Idempotency-Key']).toMatch(/^[a-f0-9]{64}$/);
       expect(current).toBe('B');
+    }
+  );
+
+  it.each([409, 504])(
+    'keeps a validated original attempt for HTTP %i',
+    async (status) => {
+      const publicationAttemptId = '0190a1b2-0000-7000-8000-000000000003';
+      send.mockResolvedValueOnce({
+        status,
+        headers: {},
+        data: { publicationAttemptId, detail: 'do not echo' },
+      });
+      const input = {
+        id: 'app.project.org',
+        app: { buildId: 'A' },
+        edge: {},
+      } as unknown as ZephyrBuildStats;
+      const failure = await zeUploadBuildStats(input).catch((error) => error);
+      expect(failure.data).toEqual({ httpStatus: status, publicationAttemptId });
+      expect(failure.message).toContain(publicationAttemptId);
+      expect(failure.message).not.toContain('do not echo');
+      expect(send).toHaveBeenCalledTimes(1);
     }
   );
 });

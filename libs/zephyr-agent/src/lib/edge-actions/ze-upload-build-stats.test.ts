@@ -117,7 +117,7 @@ describe('zeUploadBuildStats upload outcome', () => {
   ])('rejects an inconsistent handoff (%s %j)', async (status, body) => {
     mocks.makeRequest.mockResolvedValue([true, null, body, status]);
     await expect(zeUploadBuildStats(buildStats('build-1'))).rejects.toMatchObject({
-      code: 'ZE20017',
+      code: 'ZE20040',
     });
   });
 
@@ -131,7 +131,7 @@ describe('zeUploadBuildStats upload outcome', () => {
     await expect(
       zeUploadBuildStats({ ...buildStats('build-1'), waitForCompletion: true })
     ).rejects.toMatchObject({
-      code: 'ZE20017',
+      code: 'ZE20040',
     });
     expect(JSON.parse(mocks.makeRequest.mock.calls[0][2] as string)).toMatchObject({
       waitForCompletion: true,

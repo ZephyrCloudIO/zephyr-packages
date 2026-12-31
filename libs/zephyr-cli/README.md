@@ -166,7 +166,7 @@ the logs stay on stderr, and the exit code is 1:
 
 ```json
 {
-  "schemaVersion": "1.1.0",
+  "schemaVersion": "1.2.0",
   "ok": false,
   "error": { "code": "ZE20014", "reason": "ZE50001", "kind": "unreachable", "message": "…" }
 }
@@ -181,6 +181,13 @@ deploy (`ZE10038`). It is omitted unless the gateway confirmed that version URL.
 The message has no colors and no
 secrets. A successful result has no `ok` field, so use the exit code to tell a failure
 from a success.
+
+Failure schema `1.2.0` adds optional `error.httpStatus` and
+`error.publicationAttemptId` for an unconfirmed publication or conflict
+(`ZE20040`). A 409 with an attempt ID identifies an existing pending build.
+A 409 without one can indicate a different conflict. A 504 or lost response
+can arrive while publication continues. Check the original build and the
+version served on each target before starting another deploy.
 
 ### Doctor Command
 

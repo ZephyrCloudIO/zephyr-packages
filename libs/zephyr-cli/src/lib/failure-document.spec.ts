@@ -42,13 +42,39 @@ describe('createFailureDocument', () => {
     });
   });
 
+  it('includes only validated publication metadata, including through wrappers', () => {
+    const publicationAttemptId = '0190a1b2-0000-7000-8000-000000000003';
+    const failure = new ZephyrError(ZeErrors.ERR_PUBLICATION_UNCONFIRMED, {
+      detail: 'Unconfirmed',
+      data: { httpStatus: 409, publicationAttemptId },
+    });
+    const wrapper = new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
+      type: 'build stats',
+      cause: failure,
+      data: {},
+    });
+    for (const error of [failure, wrapper]) {
+      expect(createFailureDocument(error).error).toMatchObject({
+        kind: 'deploy',
+        httpStatus: 409,
+        publicationAttemptId,
+      });
+      expect(createFailureDocument(error).error).not.toHaveProperty('versionUrl');
+    }
+    failure.data = { httpStatus: 999, publicationAttemptId: 'bad\nID' };
+    expect(createFailureDocument(failure).error).not.toHaveProperty('httpStatus');
+    expect(createFailureDocument(failure).error).not.toHaveProperty(
+      'publicationAttemptId'
+    );
+  });
+
   it('reports the kept version URL of a denied deploy', () => {
     const denial = new ZephyrError(ZeErrors.ERR_DEPLOY_DENIED, {
       message: 'Deploy denied for app (version kept, nothing moved)',
       data: { versionUrl: 'https://app-v1.edge.example.test' },
     });
 
-    expect(FAILURE_DOCUMENT_SCHEMA_VERSION).toBe('1.1.0');
+    expect(FAILURE_DOCUMENT_SCHEMA_VERSION).toBe('1.2.0');
     expect(createFailureDocument(denial).error).toMatchObject({
       code: 'ZE10038',
       versionUrl: 'https://app-v1.edge.example.test',

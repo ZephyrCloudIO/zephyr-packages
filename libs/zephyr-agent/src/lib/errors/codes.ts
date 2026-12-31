@@ -269,6 +269,13 @@ Check the reason below. If it is a network or server error, try again later.
     kind: 'deploy',
   },
 
+  ERR_PUBLICATION_UNCONFIRMED: {
+    id: '040',
+    message:
+      '{{ detail }} Check the original build and the version served on each target before retrying.',
+    kind: 'deploy',
+  },
+
   /** Snapshot uploads gave no results. */
   ERR_SNAPSHOT_UPLOADS_NO_RESULTS: {
     id: '019',

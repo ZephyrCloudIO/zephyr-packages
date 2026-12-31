@@ -2,11 +2,12 @@ import { stripVTControlCharacters } from 'node:util';
 import {
   getZephyrErrorCategory,
   redactString,
+  ZeErrors,
   ZephyrError,
   type ZephyrErrorCategory,
 } from 'zephyr-agent';
 
-export const FAILURE_DOCUMENT_SCHEMA_VERSION = '1.1.0';
+export const FAILURE_DOCUMENT_SCHEMA_VERSION = '1.2.0';
 
 /**
  * What `ze-cli deploy --format json` prints on stdout when it fails. The only document on
@@ -35,6 +36,9 @@ export interface FailureDocument {
      * profile denied (`ZE10038`). Absent otherwise. Added in schema 1.1.0.
      */
     versionUrl?: string;
+    /** Status and validated attempt for a publication conflict or lost confirmation. */
+    httpStatus?: number;
+    publicationAttemptId?: string;
   };
 }
 
@@ -45,6 +49,26 @@ function keptVersionUrl(error: unknown): string | undefined {
     if (typeof versionUrl === 'string' && versionUrl) return versionUrl;
   }
   return undefined;
+}
+
+function publicationDetails(error: unknown) {
+  for (let current = error; ZephyrError.is(current); current = current.cause) {
+    if (current.code !== ZephyrError.toZeCode(ZeErrors.ERR_PUBLICATION_UNCONFIRMED))
+      continue;
+    const httpStatus = current.data?.['httpStatus'];
+    const id = current.data?.['publicationAttemptId'];
+    return {
+      ...(typeof httpStatus === 'number' &&
+        Number.isInteger(httpStatus) &&
+        httpStatus >= 100 &&
+        httpStatus <= 599 && { httpStatus }),
+      ...(typeof id === 'string' &&
+        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) && {
+          publicationAttemptId: id,
+        }),
+    };
+  }
+  return {};
 }
 
 export function createFailureDocument(error: unknown): FailureDocument {
@@ -63,6 +87,7 @@ export function createFailureDocument(error: unknown): FailureDocument {
         : {}),
       kind: getZephyrErrorCategory(error),
       message: stripVTControlCharacters(redactString(message)),
+      ...publicationDetails(error),
       ...(versionUrl ? { versionUrl } : {}),
     },
   };

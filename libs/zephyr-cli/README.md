@@ -130,6 +130,12 @@ With `--format json`, a successful deploy prints
 none; `targetUrls` lists the tag and environment URLs that now serve it. Tools that
 deploy on a user's behalf should read this line instead of parsing logs.
 
+If the gateway queued a publication retry, the upload exits 0 and includes
+`pendingPublicationId` in the JSON result. In that case `versionUrl` is `null`
+and `targetUrls` is empty. Check the version in Zephyr before using it. Set
+`ZE_WAIT_FOR_DEPLOYMENTS=1` when a job must wait for edge confirmation.
+Older gateways can still return the legacy upload result before publication finishes.
+
 `skippedFiles` lists each size refusal with its `path`, `provider`, `target`
 (`primary` or `environment`), `outcome` and `sizeBytes`. Named targets also
 include `environment`. Check `limitBytes`, `storedSizeBytes` and `httpStatus`

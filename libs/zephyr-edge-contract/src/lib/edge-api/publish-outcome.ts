@@ -181,7 +181,9 @@ export interface IgnoredEnv {
 export interface BuildStatsResponse {
   status: string;
   message?: string;
-  /** Published target URLs, when the plugin waits for deployments. */
+  /** Present on HTTP 202 with status `pending` when the gateway queued a retry. */
+  publicationAttemptId?: string;
+  /** Confirmed target URLs. */
   targets?: string[];
   outcome?: PublishOutcome;
   /** Environments the upload did not move. Sent with `outcome`. */

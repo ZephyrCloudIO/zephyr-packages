@@ -15,10 +15,12 @@ import { createHttpResponseError, NOT_IMPLEMENTED_MESSAGE } from './http-failure
 
 /** Http request wrapper that returns a tuple with the response data or an error. */
 export type HttpResponse<T> =
-  | [ok: true, error: null, data: T]
+  | [ok: true, error: null, data: T, status?: number]
   | [ok: false, error: Error];
 
 export interface HttpRequestOptions extends RequestInit {
+  /** Include the HTTP status when a caller distinguishes successful responses. */
+  includeStatus?: boolean;
   /** Optional budget across all attempts, in milliseconds. */
   deadlineMs?: number;
   /**
@@ -110,6 +112,7 @@ export async function makeHttpRequest<T = void>(
   const {
     credentialToken,
     deadlineMs,
+    includeStatus,
     invalidateCredentialOn401 = false,
     ...requestOptions
   } = options;
@@ -187,7 +190,9 @@ export async function makeHttpRequest<T = void>(
 
     // TODO(ZephyrCloudIO/zephyr-cloud-io#4593): parse with the caller's parser, not a
     // cast; wrap a thrown non-Error value.
-    return [true, null, resData as T];
+    return includeStatus
+      ? [true, null, resData as T, response.status]
+      : [true, null, resData as T];
   } catch (error) {
     return [false, error as Error];
   }

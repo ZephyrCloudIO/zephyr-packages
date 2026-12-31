@@ -46,6 +46,26 @@ describe('CLI upload lifecycle', () => {
     expect(engine.build_finished).toHaveBeenCalledTimes(1);
   });
 
+  it('includes the queued publication ID before build_finished resets it', async () => {
+    const pendingPublicationId = '0190a1b2-0000-7000-8000-000000000003';
+    const queued = {
+      ...engine,
+      pending_publication_id: pendingPublicationId as string | null,
+    };
+    queued.build_finished.mockImplementationOnce(async () => {
+      queued.pending_publication_id = null;
+    });
+
+    await expect(
+      uploadAssets({ zephyr_engine: queued as never, assetsMap: {} })
+    ).resolves.toMatchObject({
+      versionUrl: null,
+      targetUrls: [],
+      pendingPublicationId,
+    });
+    expect(queued.pending_publication_id).toBeNull();
+  });
+
   it('passes every sidecar config and build-stat entry without selecting a first config', async () => {
     const mfConfigs = [
       { name: 'desktop', filename: 'targets/desktop/remoteEntry.mjs' },

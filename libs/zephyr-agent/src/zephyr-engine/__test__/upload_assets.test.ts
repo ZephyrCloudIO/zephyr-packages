@@ -9,6 +9,7 @@ import {
 import type { ZeApplicationConfig } from '../../lib/node-persist/upload-provider-options';
 import { UploadProviderType } from '../../lib/node-persist/upload-provider-options';
 import { deployDeniedError } from '../../lib/deployment/deploy-denied';
+import { uploadBuildStatsAndEnableEnvs } from '../../lib/deployment/upload-base/upload-build-stats-and-enable-envs';
 import { zeBuildAssets } from '../../lib/transformers/ze-build-assets';
 import { ZephyrEngine, type UploadOptions } from '../index';
 
@@ -16,6 +17,11 @@ const mocks = rs.hoisted(() => ({
   getUploadStrategy: rs.fn(),
   uploadStrategy: rs.fn(),
   setAppDeployResult: rs.fn(),
+  zeUploadBuildStats: rs.fn(),
+}));
+
+rs.mock('../../lib/edge-actions/ze-upload-build-stats', () => ({
+  zeUploadBuildStats: mocks.zeUploadBuildStats,
 }));
 
 rs.mock('../../lib/deployment/get-upload-strategy', () => ({
@@ -230,6 +236,37 @@ describe('ZephyrEngine.upload_assets', () => {
     expect(skippedFiles).not.toBe(engine.skipped_files);
     expect(skippedFiles[0]).not.toBe(refused);
     expect(mocks.setAppDeployResult).toHaveBeenCalledOnce();
+  });
+
+  it('keeps queued uploads out of the deployment cache and completion hook', async () => {
+    const engine = readyEngine();
+    const onDeployComplete = rs.fn();
+    const pendingPublicationId = '0190a1b2-0000-7000-8000-000000000003';
+    const versionUrl = 'https://app-v1.edge.example.test';
+    mocks.zeUploadBuildStats.mockResolvedValueOnce({
+      targets: [],
+      pending: { entries: [], unreadable: 0 },
+      pendingPublicationId,
+    });
+    mocks.uploadStrategy.mockImplementationOnce(async () => {
+      await uploadBuildStatsAndEnableEnvs(engine, {
+        getDashData: () => ({ edge: {} }) as never,
+        versionUrl,
+      });
+      return versionUrl;
+    });
+
+    await engine.upload_assets({
+      assetsMap: {},
+      buildStats: {} as never,
+      hooks: { onDeployComplete },
+    });
+
+    expect(engine.pending_publication_id).toBe(pendingPublicationId);
+    expect(engine.version_url).toBeNull();
+    expect(engine.target_urls).toEqual([]);
+    expect(mocks.setAppDeployResult).not.toHaveBeenCalled();
+    expect(onDeployComplete).not.toHaveBeenCalled();
   });
 
   it('skips the deploy result and onDeployComplete when the deploy is denied', async () => {

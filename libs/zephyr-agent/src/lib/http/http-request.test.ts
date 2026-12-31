@@ -84,6 +84,19 @@ describe('Pure HTTP Request Functions', () => {
   });
 
   describe('makeHttpRequest', () => {
+    it('exposes 202 to callers that need to distinguish accepted from complete', async () => {
+      const body = { status: 'pending' };
+      mockFetchWithRetries.mockResolvedValueOnce(Response.json(body, { status: 202 }));
+      const url = new URL('https://api.example.com/build-stats');
+      await expect(makeHttpRequest(url, { includeStatus: true })).resolves.toEqual([
+        true,
+        null,
+        body,
+        202,
+      ]);
+      expect(mockFetchWithRetries.mock.calls[0][1]).not.toHaveProperty('includeStatus');
+    });
+
     it('should handle successful JSON responses', async () => {
       mockFetchWithRetries.mockResolvedValueOnce({
         status: 200,

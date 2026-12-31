@@ -17,6 +17,7 @@ export async function uploadBuildStatsAndEnableEnvs(
   const start = Date.now();
   const upload = await zeUploadBuildStats(dashData);
   zephyr_engine.target_urls = upload.targets;
+  zephyr_engine.pending_publication_id = upload.pendingPublicationId ?? null;
   zephyr_engine.pending_approvals = upload.pending;
   zephyr_engine.build_stats_time = Date.now() - start;
 

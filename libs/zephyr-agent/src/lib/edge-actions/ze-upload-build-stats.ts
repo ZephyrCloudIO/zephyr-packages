@@ -7,6 +7,7 @@ import {
 import { createHash } from 'node:crypto';
 import { deployDeniedError, isDeniedOutcome } from '../deployment/deploy-denied';
 import { readPendingList, type PendingList } from '../deployment/deploy-pending';
+import { isUuid } from '../deployment/printable';
 import { ZeErrors, ZephyrError } from '../errors';
 import { makeRequest } from '../http/http-request';
 import { ze_log } from '../logging';
@@ -14,11 +15,10 @@ import { getToken } from '../node-persist/token';
 
 /** What the upload did with the app's tags and environments. */
 export interface BuildStatsUpload {
-  /**
-   * Deployed tags and envs. Empty unless the upload waits for deployments
-   * (`waitForCompletion`, set by `ZE_WAIT_FOR_DEPLOYMENTS`).
-   */
+  /** Confirmed tags and environments. Empty while publication is pending. */
   targets: string[];
+  /** A queued publication retry, independent of environment approvals. */
+  pendingPublicationId?: string;
   /**
    * Environments that keep their version until a profile Maintainer approves the deploy
    * (`outcome.pending`). Empty without an outcome, and while approvals are off.
@@ -46,10 +46,11 @@ export async function zeUploadBuildStats(
     .update(`${dashData.id}\0${dashData.app.buildId}`)
     .digest('hex');
 
-  const [ok, cause, res] = await makeRequest<BuildStatsResponse>(
+  const [ok, cause, res, status] = await makeRequest<BuildStatsResponse>(
     url,
     {
       method: 'POST',
+      includeStatus: true,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
@@ -58,8 +59,12 @@ export async function zeUploadBuildStats(
       },
       credentialToken: token,
     },
-    // This client reads the outcome below, so it asks the gateway to wait for it.
-    JSON.stringify({ ...dashData, reportOutcome: true } satisfies ZephyrBuildStats)
+    // Older gateways only read reportOutcome. Keep asking for the permission decision.
+    JSON.stringify({
+      ...dashData,
+      reportOutcome: true,
+      reportPublication: true,
+    } satisfies ZephyrBuildStats)
   );
 
   // A refusal from a permission profile is final: report it as is.
@@ -67,7 +72,30 @@ export async function zeUploadBuildStats(
     throw cause;
   }
 
-  if (!ok || res.status !== 'ok') {
+  // The API kept the version but moved nothing of the app
+  // (ZephyrCloudIO/zephyr-cloud-io#4004). Only `result` decides.
+  if (ok && isDeniedOutcome(res.outcome)) {
+    throw deployDeniedError(
+      { name: dashData.app.name, uid: dashData.id, versionUrl: dashData.edge.versionUrl },
+      { outcome: res.outcome, ignoredEnvs: res.ignoredEnvs }
+    );
+  }
+
+  if (
+    ok &&
+    status === 202 &&
+    res.status === 'pending' &&
+    isUuid(res.publicationAttemptId) &&
+    !dashData.waitForCompletion
+  ) {
+    return {
+      targets: [],
+      pendingPublicationId: res.publicationAttemptId,
+      pending: readPendingList(res.outcome),
+    };
+  }
+
+  if (!ok || status !== 200 || res.status !== 'ok') {
     throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
       type: 'build stats',
       cause,
@@ -75,15 +103,6 @@ export async function zeUploadBuildStats(
         url: url.toString(),
       },
     });
-  }
-
-  // The API kept the version but moved nothing of the app
-  // (ZephyrCloudIO/zephyr-cloud-io#4004). Only `result` decides.
-  if (isDeniedOutcome(res.outcome)) {
-    throw deployDeniedError(
-      { name: dashData.app.name, uid: dashData.id, versionUrl: dashData.edge.versionUrl },
-      { outcome: res.outcome, ignoredEnvs: res.ignoredEnvs }
-    );
   }
 
   ze_log.upload('Build stats uploaded to Zephyr...');

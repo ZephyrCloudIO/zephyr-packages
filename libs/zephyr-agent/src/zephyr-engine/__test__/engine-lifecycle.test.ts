@@ -283,6 +283,22 @@ describe('ZephyrEngine build lifecycle', () => {
         .find((event) => event.action === 'deploy:pending');
     }
 
+    it('reports queued publication without URLs and still reports approvals', async () => {
+      const value = finishedEngine();
+      const attemptId = '0190a1b2-0000-7000-8000-000000000003';
+      value.pending_publication_id = attemptId;
+      value.pending_approvals = { entries: [pending], unreadable: 0 };
+      await value.build_finished();
+
+      expect(loggedPending()?.message).toContain('Publication pending');
+      expect(loggedPending()?.message).not.toContain(attemptId);
+      expect(mocks.logEvent).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'deploy:url' })
+      );
+      expect(readFileSync(stepSummary, 'utf8')).toContain(pending.url);
+      expect(value.pending_publication_id).toBeNull();
+    });
+
     it('prints each waiting environment with its link, succeeds and resets the list', async () => {
       const value = finishedEngine();
       value.pending_approvals = { entries: [pending], unreadable: 0 };

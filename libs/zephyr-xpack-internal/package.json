@@ -73,7 +73,9 @@
   },
   "devDependencies": {
     "@rslib/core": "catalog:rslib",
+    "@rspack/core": "catalog:rspack",
     "@rstest/core": "catalog:rstest",
-    "typescript": "catalog:typescript"
+    "typescript": "catalog:typescript",
+    "webpack": "catalog:webpack5"
   }
 }

@@ -16,7 +16,6 @@ describe('setupZeDeploy', () => {
     fileDependencies: new Set(['/repo/src/client.ts']),
     contextDependencies: new Set(['/repo/src']),
     missingDependencies: new Set(['/repo/src/generated.ts']),
-    buildDependencies: new Set(['/repo/rspack.config.ts']),
     getStats: rs.fn().mockReturnValue({
       toJson: rs.fn().mockReturnValue({ hash: 'stats-json' }),
     }),
@@ -98,7 +97,6 @@ describe('setupZeDeploy', () => {
             fileDependencies: ['/repo/src/client.ts'],
             contextDependencies: ['/repo/src'],
             missingDependencies: ['/repo/src/generated.ts'],
-            buildDependencies: ['/repo/rspack.config.ts'],
           },
         }),
       })
@@ -333,8 +331,8 @@ describe('setupZeDeploy', () => {
     expect(failParticipant).toHaveBeenCalledWith('server', error);
   });
 
-  it('fails closed before upload when compilation stats contain errors', async () => {
-    const failParticipant = rs.fn();
+  it('skips the upload when compilation stats contain errors', async () => {
+    const skipParticipant = rs.fn();
     compilation.getStats.mockReturnValueOnce({
       hasErrors: () => true,
       toJson: rs.fn().mockReturnValue({ errors: ['compile failed'] }),
@@ -348,7 +346,7 @@ describe('setupZeDeploy', () => {
         coordinator: {
           beginParticipant: rs.fn(),
           invalidateParticipant: rs.fn(),
-          failParticipant,
+          skipParticipant,
         } as never,
         participant: 'client',
       },
@@ -357,15 +355,13 @@ describe('setupZeDeploy', () => {
     const processAssetsCallback = (compilation.hooks.processAssets.tapPromise as Mock)
       .mock.calls[0][1];
 
-    await expect(processAssetsCallback({})).rejects.toThrow(
-      'compilation contains errors'
-    );
-    expect(failParticipant).toHaveBeenCalledTimes(1);
+    await expect(processAssetsCallback({})).resolves.toBeUndefined();
+    expect(skipParticipant).toHaveBeenCalledTimes(1);
     expect(xpack_zephyr_agent).not.toHaveBeenCalled();
   });
 
-  it('fails a deferred index upload before afterEmit can be skipped on errors', async () => {
-    const failParticipant = rs.fn();
+  it('skips a deferred index upload before afterEmit can be skipped on errors', async () => {
+    const skipParticipant = rs.fn();
     compilation.getStats.mockReturnValueOnce({
       hasErrors: () => true,
       toJson: rs.fn().mockReturnValue({ errors: ['compile failed'] }),
@@ -380,7 +376,7 @@ describe('setupZeDeploy', () => {
         coordinator: {
           beginParticipant: rs.fn(),
           invalidateParticipant: rs.fn(),
-          failParticipant,
+          skipParticipant,
         } as never,
         participant: 'server',
       },
@@ -389,10 +385,8 @@ describe('setupZeDeploy', () => {
     const processAssetsCallback = (compilation.hooks.processAssets.tapPromise as Mock)
       .mock.calls[0][1];
 
-    await expect(processAssetsCallback({})).rejects.toThrow(
-      'compilation contains errors'
-    );
-    expect(failParticipant).toHaveBeenCalledTimes(1);
+    await expect(processAssetsCallback({})).resolves.toBeUndefined();
+    expect(skipParticipant).toHaveBeenCalledTimes(1);
     expect(xpack_zephyr_agent).not.toHaveBeenCalled();
 
     const afterEmitCallback = (compiler.hooks.afterEmit.tapPromise as Mock).mock

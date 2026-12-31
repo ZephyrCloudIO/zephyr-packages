@@ -28,8 +28,8 @@ export interface UploadAgentPluginOptions {
   hooks?: ZephyrBuildHooks;
   /**
    * Overrides `ZE_FAIL_BUILD` for errors routed through `handleGlobalError`: upload,
-   * `start_new_build` and coordinated-build failures. Compilation errors throw
-   * independently of this option.
+   * `start_new_build` and coordinated-build failures. It does not apply to compilation
+   * errors: Zephyr skips the upload, and the bundler reports the errors.
    */
   failBuild?: boolean;
   coordinator?: XPackBuildCoordinator;

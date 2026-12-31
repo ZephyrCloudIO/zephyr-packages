@@ -1,4 +1,7 @@
 import { describe, expect, it, rs } from '@rstest/core';
+import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
 import type { ZeBuildAssetsMap, ZephyrEngine } from 'zephyr-agent';
 import type { ZephyrBuildStats } from 'zephyr-edge-contract';
 import { coordinateXPackCompilers } from './multi-compiler-coordinator';
@@ -36,7 +39,6 @@ function dependencyPaths(
     fileDependencies: files,
     contextDependencies: contexts,
     missingDependencies: [],
-    buildDependencies: [],
   };
 }
 
@@ -663,40 +665,47 @@ describe('XPackBuildCoordinator', () => {
     );
   });
 
-  it('conservatively invalidates all participants when the filename is unknown', async () => {
+  it('waits only for siblings with newer sources when the filename is unknown', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'ze-coordinator-'));
+    const server = path.join(directory, 'server.ts');
+    await writeFile(server, '');
+    await utimes(server, new Date(0), new Date(0));
     const zephyrEngine = engine();
     const coordinator = new XPackBuildCoordinator(zephyrEngine, [
       { name: 'client' },
       { name: 'server' },
     ]);
+    const compile = async (participant: string, generation: number, file: string) => {
+      coordinator.beginParticipant(participant, generation);
+      await coordinator.contribute({
+        participant,
+        generation,
+        assetsMap: asset(`${participant}.js`, `${participant}-${generation}`),
+        buildStats: stats,
+        dependencyPaths: dependencyPaths([file]),
+      });
+    };
 
-    coordinator.beginParticipant('client', 0);
-    coordinator.beginParticipant('server', 0);
-    await coordinator.contribute({
-      participant: 'client',
-      generation: 0,
-      assetsMap: asset('client/old.js', 'client-old'),
-      buildStats: stats,
-      dependencyPaths: dependencyPaths(['/repo/client.ts']),
-    });
-    await coordinator.contribute({
-      participant: 'server',
-      generation: 0,
-      assetsMap: asset('server/old.js', 'server-old'),
-      buildStats: stats,
-      dependencyPaths: dependencyPaths(['/repo/server.ts']),
-    });
+    try {
+      await compile('client', 0, '/repo/client.ts');
+      await compile('server', 0, server);
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(1);
 
-    coordinator.invalidateParticipant('client', null);
-    coordinator.beginParticipant('client', 1);
-    await coordinator.contribute({
-      participant: 'client',
-      generation: 1,
-      assetsMap: asset('client/new.js', 'client-new'),
-      buildStats: stats,
-      dependencyPaths: dependencyPaths(['/repo/client.ts']),
-    });
-    expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(1);
+      coordinator.invalidateParticipant('client', null);
+      await compile('client', 1, '/repo/client.ts');
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(2);
+
+      const later = new Date(Date.now() + 1_000);
+      await utimes(server, later, later);
+      coordinator.invalidateParticipant('client', null);
+      await compile('client', 2, '/repo/client.ts');
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(2);
+
+      await compile('server', 1, server);
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledTimes(3);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('fails the shared session and resets the engine when a compiler fails', () => {
@@ -778,6 +787,209 @@ describe('XPackBuildCoordinator', () => {
         }),
       })
     );
+  });
+
+  describe('when a participant has compile errors', () => {
+    const compileErrors = new Error('the client compilation has errors');
+    const files = { client: '/repo/src/client.ts', server: '/repo/src/server.ts' };
+    type Name = keyof typeof files;
+
+    function setup() {
+      const zephyrEngine = engine();
+      const coordinator = new XPackBuildCoordinator(zephyrEngine, [
+        { name: 'client' },
+        { name: 'server' },
+      ]);
+      return {
+        zephyrEngine,
+        coordinator,
+        edit: (name: Name, generation: number) => {
+          coordinator.invalidateParticipant(name, files[name]);
+          coordinator.beginParticipant(name, generation);
+        },
+        finish: async (name: Name, generation: number) => {
+          await coordinator.prepareParticipant(name, generation);
+          return coordinator.contribute({
+            participant: name,
+            generation,
+            assetsMap: asset(`${name}/${generation}.js`, `${name}-${generation}`),
+            buildStats: stats,
+            dependencyPaths: dependencyPaths([files[name]]),
+          });
+        },
+        published: () =>
+          rs
+            .mocked(zephyrEngine.upload_assets)
+            .mock.calls.map(([{ assetsMap }]) => Object.keys(assetsMap).sort()),
+      };
+    }
+
+    it('publishes the correction with a sibling that finished during the errors', async () => {
+      const { zephyrEngine, coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.beginParticipant('server', 0);
+      coordinator.skipParticipant('client', compileErrors);
+
+      expect(await finish('server', 0)).toBe(false);
+      expect(zephyrEngine.start_new_build).not.toHaveBeenCalled();
+      // The remote log must show the code of this error, not of the session wrapper.
+      expect(rs.mocked(zephyrEngine.build_failed).mock.calls).toEqual([[compileErrors]]);
+
+      edit('client', 1);
+      expect(await finish('client', 1)).toBe(true);
+      expect(published()).toEqual([['client-1', 'server-0']]);
+    });
+
+    it('waits for a sibling that still compiles when the correction finishes', async () => {
+      const { coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.beginParticipant('server', 0);
+      coordinator.skipParticipant('client', compileErrors);
+
+      edit('client', 1);
+      expect(await finish('client', 1)).toBe(false);
+      edit('client', 2);
+      expect(await finish('client', 2)).toBe(false);
+      expect(published()).toEqual([]);
+
+      expect(await finish('server', 0)).toBe(true);
+      expect(published()).toEqual([['client-2', 'server-0']]);
+    });
+
+    it('publishes the identity of the correction with a sibling that had none', async () => {
+      const { zephyrEngine, coordinator, edit, finish } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.beginParticipant('server', 0);
+      coordinator.skipParticipant('client', compileErrors);
+      // The server computes its stats now, while no build is active.
+      await coordinator.prepareParticipant('server', 0);
+      edit('client', 1);
+      Object.assign(zephyrEngine, {
+        snapshotId: Promise.resolve('snapshot-2'),
+        build_id: Promise.resolve('build-2'),
+      });
+
+      await coordinator.contribute({
+        participant: 'server',
+        generation: 0,
+        assetsMap: asset('server/0.js', 'server-0'),
+        buildStats: { ...stats, version: null, app: { buildId: null } } as never,
+        dependencyPaths: dependencyPaths([files.server]),
+      });
+      expect(await finish('client', 1)).toBe(true);
+
+      expect(zephyrEngine.upload_assets).toHaveBeenCalledWith(
+        expect.objectContaining({
+          buildStats: expect.objectContaining({
+            version: 'snapshot-2',
+            app: expect.objectContaining({ buildId: 'build-2' }),
+          }),
+        })
+      );
+    });
+
+    it.each([
+      { changed: 'directory', publishes: true },
+      { changed: 'file', publishes: false },
+    ])(
+      'uses the output of a sibling after a newer $changed: $publishes',
+      async ({ changed, publishes }) => {
+        const directory = await mkdtemp(path.join(tmpdir(), 'ze-coordinator-'));
+        const file = path.join(directory, 'shared.ts');
+        await writeFile(file, '');
+        const { coordinator, edit, finish, published } = setup();
+        const server = (generation: number) =>
+          coordinator.contribute({
+            participant: 'server',
+            generation,
+            assetsMap: asset(`server/${generation}.js`, `server-${generation}`),
+            buildStats: stats,
+            // webpack lists directories as file dependencies too.
+            dependencyPaths: dependencyPaths([directory, file]),
+          });
+        const past = new Date(Date.now() - 60_000);
+        const future = new Date(Date.now() + 60_000);
+        await utimes(file, past, changed === 'file' ? future : past);
+        await utimes(directory, past, changed === 'directory' ? future : past);
+
+        coordinator.beginParticipant('client', 0);
+        coordinator.beginParticipant('server', 0);
+        coordinator.skipParticipant('client', compileErrors);
+        edit('client', 1);
+        expect(await finish('client', 1)).toBe(false);
+        expect(await server(0)).toBe(publishes);
+
+        if (!publishes) {
+          coordinator.invalidateParticipant('server', file);
+          coordinator.beginParticipant('server', 1);
+          expect(await server(1)).toBe(true);
+        } else {
+          // Only the client compiles again after a change in the directory.
+          coordinator.invalidateParticipant('client', directory);
+          coordinator.beginParticipant('client', 2);
+          expect(await finish('client', 2)).toBe(true);
+        }
+        expect(published()).toEqual(
+          publishes
+            ? [
+                ['client-1', 'server-0'],
+                ['client-2', 'server-0'],
+              ]
+            : [['client-1', 'server-1']]
+        );
+        await rm(directory, { recursive: true, force: true });
+      }
+    );
+
+    it('accepts a sibling that still compiles when a correction compiles twice', async () => {
+      const { coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.skipParticipant('client', compileErrors);
+      edit('server', 0);
+      edit('client', 1);
+      edit('client', 2);
+
+      expect(await finish('client', 2)).toBe(false);
+      expect(await finish('server', 0)).toBe(true);
+      expect(published()).toEqual([['client-2', 'server-0']]);
+    });
+
+    it('waits for both corrections when both participants have errors', async () => {
+      const { zephyrEngine, coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.skipParticipant('client', compileErrors);
+      coordinator.beginParticipant('server', 0);
+      coordinator.skipParticipant('server', compileErrors);
+      expect(zephyrEngine.build_failed).toHaveBeenCalledTimes(1);
+
+      edit('server', 1);
+      expect(await finish('server', 1)).toBe(false);
+      edit('client', 1);
+      expect(await finish('client', 1)).toBe(true);
+      expect(published()).toEqual([['client-1', 'server-1']]);
+    });
+
+    it('does not publish old output while the errors remain', async () => {
+      const { coordinator, edit, finish, published } = setup();
+      coordinator.beginParticipant('client', 0);
+      coordinator.beginParticipant('server', 0);
+      await finish('client', 0);
+      await finish('server', 0);
+
+      edit('client', 1);
+      coordinator.skipParticipant('client', compileErrors);
+      edit('server', 1);
+      expect(await finish('server', 1)).toBe(false);
+      expect(published()).toHaveLength(1);
+
+      edit('client', 2);
+      expect(await finish('client', 2)).toBe(true);
+      expect(published()[1]).toEqual(['client-2', 'server-1']);
+
+      edit('server', 2);
+      expect(await finish('server', 2)).toBe(true);
+      expect(published()[2]).toEqual(['client-2', 'server-2']);
+    });
   });
 
   it('invalidates transitive MultiCompiler dependents from the config graph', async () => {

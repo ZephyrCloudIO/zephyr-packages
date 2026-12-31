@@ -24,6 +24,8 @@ export interface ZephyrRspackPluginOptions {
   snapshotType?: 'csr' | 'ssr';
   /** Server entrypoint relative to the shared output root. */
   entrypoint?: string;
+  /** Framework integration only: true when the framework runs its own dev server. */
+  __devServer?: boolean;
   /** Framework integration only: shared logical-build state for compiler wrappers. */
   __engine?: ZephyrEngine;
   /** Framework integration only. */

@@ -148,6 +148,12 @@ const config = {
 module.exports = withZephyr()(config);
 ```
 
+## Local Remotes in Development
+
+On a dev server, a remote with a `localhost` URL loads from that URL. A build replaces the
+URL with the deployment that Zephyr resolves. To load a deployment in development too,
+declare the remote in `zephyr:dependencies`.
+
 ## Features
 
 - 🏗️ Full Module Federation support with Webpack 5

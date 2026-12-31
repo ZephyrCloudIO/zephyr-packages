@@ -5,6 +5,8 @@ export {
   extractFederatedConfig,
   extractFederatedDependencyPairs,
   extractLibraryType,
+  isDevServer,
+  keepLocalDevRemotes,
   makeCopyOfModuleFederationOptions,
   mutWebpackFederatedRemotesConfig,
   xpack_delegate_module_template,

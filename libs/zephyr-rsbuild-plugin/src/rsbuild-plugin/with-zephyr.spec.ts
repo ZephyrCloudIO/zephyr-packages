@@ -89,6 +89,7 @@ describe('Rsbuild withZephyr compiler coordination', () => {
       entrypoint: 'server/index.js',
     });
     await plugin.setup({
+      context: { action: 'dev' },
       onBeforeCreateCompiler(options: { handler: typeof hook }) {
         hook = options.handler;
       },
@@ -109,6 +110,7 @@ describe('Rsbuild withZephyr compiler coordination', () => {
     expect(mocks.rspackWithZephyr).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
+        __devServer: true,
         __engine: mocks.engine,
         __coordinator: { name: 'shared-coordinator' },
         __participant: 'web',
@@ -133,6 +135,7 @@ describe('Rsbuild withZephyr compiler coordination', () => {
       | undefined;
     const plugin = withZephyr();
     await plugin.setup({
+      context: { action: 'dev' },
       onBeforeCreateCompiler(options: { handler: typeof hook }) {
         hook = options.handler;
       },
@@ -160,6 +163,7 @@ describe('Rsbuild withZephyr compiler coordination', () => {
         | ((options: { bundlerConfigs: Array<Record<string, unknown>> }) => Promise<void>)
         | undefined;
       await withZephyr().setup({
+        context: { action: 'dev' },
         onBeforeCreateCompiler(options: { handler: typeof hook }) {
           hook = options.handler;
         },

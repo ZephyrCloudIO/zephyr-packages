@@ -85,6 +85,7 @@ export function withZephyr(options?: ZephyrRsbuildPluginOptions): RsbuildPlugin 
               const result = await rspackWithZephyr({
                 ...options,
                 target,
+                __devServer: api.context.action === 'dev',
                 __engine: engine,
                 __coordinator: coordinator,
                 __participant: compilers[index]?.participant,

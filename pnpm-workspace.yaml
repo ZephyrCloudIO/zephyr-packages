@@ -40,7 +40,7 @@ catalog:
   dotenv-cli: ^11.0.0
   elysia: ^1.4.30
   eventsource: ^5.0.0
-  glob: ^14.0.0
+  glob: ^15.0.0
   globby: ^16.2.4
   hermes-parser: ^0.36.1
   hono: ^4.13.5

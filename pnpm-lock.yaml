@@ -512,7 +512,7 @@ overrides:
   minimatch@>=7.0.0 <11.0.1: 11.0.28
   '@vercel/nft@0.29.2>glob': 14.0.6
   ws@>=8.0.0 <8.23.0: 8.23.4
-  ws@>=7.0.0 <7.5.14: 7.5.16
+  ws@>=7.0.0 <7.5.14: 8.23.4
 
 patchedDependencies:
   '@rspress/runtime@1.47.2': 508bc0489afc2265f6f151152cf5a80627830a537f43c78e9bf0287a8cec1b54
@@ -16801,18 +16801,6 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@7.5.16:
-    resolution: {integrity: sha512-8CbXTtQSYrAg8TnuSFQ6ZDRN/hNd5hgzFIaB5M+qintUkMQdDJZ0tfKFUP7J4ZMpv4QKhSohzr+DJvxOJx75PQ==}
-    engines: {node: '>=8.3.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: ^5.0.2
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
   ws@8.23.1:
     resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
@@ -22033,7 +22021,7 @@ snapshots:
       nullthrows: 1.1.1
       open: 7.4.2
       serve-static: 1.16.3(supports-color@10.2.2)
-      ws: 7.5.16
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -29957,7 +29945,7 @@ snapshots:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.16
+      ws: 8.23.4
       yargs: 17.7.2
     transitivePeerDependencies:
       - bufferutil
@@ -32288,7 +32276,7 @@ snapshots:
   react-devtools-core@6.1.5:
     dependencies:
       shell-quote: 1.11.0
-      ws: 7.5.16
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -32368,7 +32356,7 @@ snapshots:
       stacktrace-parser: 0.1.11
       tinyglobby: 0.2.17
       whatwg-fetch: 3.6.20
-      ws: 7.5.16
+      ws: 8.23.4
       yargs: 17.7.2
     optionalDependencies:
       '@types/react': 19.2.18
@@ -32411,7 +32399,7 @@ snapshots:
       stacktrace-parser: 0.1.11
       tinyglobby: 0.2.17
       whatwg-fetch: 3.6.20
-      ws: 7.5.16
+      ws: 8.23.4
       yargs: 17.7.2
     optionalDependencies:
       '@types/react': 19.2.18
@@ -35434,8 +35422,6 @@ snapshots:
       strip-ansi: 7.2.0
 
   wrappy@1.0.2: {}
-
-  ws@7.5.16: {}
 
   ws@8.23.1: {}
 

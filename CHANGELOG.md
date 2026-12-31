@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.12.0 (2026-12-31)
+
+## What's Changed
+* ci: move GitHub-hosted jobs to Depot runners by @Nsttt in https://github.com/ZephyrCloudIO/zephyr-packages/pull/852
+* fix(deps): remediate Dependabot alert 533 by @SvetlanaMuravlova in https://github.com/ZephyrCloudIO/zephyr-packages/pull/853
+* fix(deps): remediate Dependabot alert 591 by @SvetlanaMuravlova in https://github.com/ZephyrCloudIO/zephyr-packages/pull/854
+* fix(deps): remediate Dependabot alert 589 by @SvetlanaMuravlova in https://github.com/ZephyrCloudIO/zephyr-packages/pull/856
+* fix(deps): remediate Dependabot alert 588 by @SvetlanaMuravlova in https://github.com/ZephyrCloudIO/zephyr-packages/pull/855
+* chore(deps): update dependency hono to v4.13.26 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/859
+* chore(deps): update dependency postcss-selector-parser@>=7.0.0 <7.1.6 to v7.1.8 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/861
+* chore(deps): update dependency axios to v1.21.0 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/862
+* chore(deps): update dependency postcss-selector-parser@>=6.1.0 <6.1.3 to v7.1.8 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/860
+* chore(deps): update dependency axios@>=1.13.0 <1.20.0 to v1.21.0 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/863
+* feat(agent): report a deploy pending approval instead of failing the build by @SvetlanaMuravlova in https://github.com/ZephyrCloudIO/zephyr-packages/pull/858
+* fix(agent): retry failed edge file uploads and name the asset and HTTP cause in the error by @frodo233 in https://github.com/ZephyrCloudIO/zephyr-packages/pull/828
+* chore(deps): update dependency axios@>=1.13.0 <1.20.0 to v1.22.0 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/869
+* fix: support Rollup 5 and accept withZephyr() in Rspress defineConfig by @zackarychapple in https://github.com/ZephyrCloudIO/zephyr-packages/pull/864
+* fix(deps): update minimatch to 11.0.28 by @Nsttt in https://github.com/ZephyrCloudIO/zephyr-packages/pull/870
+* chore(deps): update dependency @vercel/nft@0.29.2>glob to v14 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/871
+* feat(agent): link pending deploy approvals on the GitHub run summary by @SvetlanaMuravlova in https://github.com/ZephyrCloudIO/zephyr-packages/pull/868
+* chore(deps): update dependency node-forge@<1.4.1 to v1.5.0 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/872
+* chore(deps): update dependency tar@<=7.5.20 to v8.1.5 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/873
+* chore(deps): update dependency tar@<=7.5.20 to v8.1.6 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/874
+* chore(deps): update dependency tar@<=7.5.20 to v8.1.9 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/875
+* chore(deps): update dependency tar@<=7.5.20 to v8.2.1 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/876
+* chore(deps): update dependency tar@<=7.5.20 to v8.2.2 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/877
+* chore(deps): update ws to v7.5.16 and v8.23.4 [security] by @Nsttt in https://github.com/ZephyrCloudIO/zephyr-packages/pull/879
+* chore(deps): update dependency glob to v14.0.9 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/886
+* chore(deps): update dependency glob to v15 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/887
+* chore(deps): update dependency ws@>=7.0.0 <7.5.14 to v8 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/888
+* chore(deps): update dependency @vercel/nft@0.29.2>glob to v15 [security] by @renovate[bot] in https://github.com/ZephyrCloudIO/zephyr-packages/pull/885
+
+## New Contributors
+* @frodo233 made their first contribution in https://github.com/ZephyrCloudIO/zephyr-packages/pull/828
+
+**Full Changelog**: https://github.com/ZephyrCloudIO/zephyr-packages/compare/v1.11.1...v1.12.0
+
 ## 1.11.1 (2026-12-21)
 
 ## What's Changed

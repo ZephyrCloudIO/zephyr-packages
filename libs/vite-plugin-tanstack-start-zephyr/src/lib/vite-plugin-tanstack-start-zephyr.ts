@@ -297,7 +297,6 @@ export function withZephyr(options: TanStackStartZephyrOptions = {}): Plugin {
 
           ze_log.upload(`Uploading ${Object.keys(assetsMap).length} TanStack assets...`);
           await session.publish();
-          ze_log.upload('TanStack Start deployment successful!');
         } catch (error) {
           if (engineCreated) {
             try {

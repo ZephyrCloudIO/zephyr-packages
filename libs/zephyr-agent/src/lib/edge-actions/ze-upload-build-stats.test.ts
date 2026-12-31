@@ -58,7 +58,10 @@ describe('zeUploadBuildStats request body', () => {
     await zeUploadBuildStats(buildStats('build-1'));
 
     const body = JSON.parse(mocks.makeRequest.mock.calls[0][2] as string);
-    expect(mocks.makeRequest.mock.calls[0][1]).toMatchObject({ includeStatus: true });
+    expect(mocks.makeRequest.mock.calls[0][1]).toMatchObject({
+      includeStatus: true,
+      retries: 0,
+    });
     expect(body).toEqual({
       ...buildStats('build-1'),
       reportOutcome: true,
@@ -137,17 +140,28 @@ describe('zeUploadBuildStats upload outcome', () => {
     });
   });
 
-  it('reports denial even if the kept version is queued', async () => {
-    mocks.makeRequest.mockResolvedValue([
-      true,
-      null,
-      { status: 'pending', publicationAttemptId, outcome: { result: 'denied' } },
-      202,
-    ]);
-    await expect(zeUploadBuildStats(buildStats('build-1'))).rejects.toMatchObject({
-      code: 'ZE10038',
-    });
-  });
+  it.each([202, 200])(
+    'withholds unconfirmed URLs on a denied upload (%i)',
+    async (status) => {
+      mocks.makeRequest.mockResolvedValue([
+        true,
+        null,
+        {
+          status: status === 202 ? 'pending' : 'ok',
+          publicationAttemptId,
+          targets: status === 202 ? ['https://version.edge.test'] : [],
+          outcome: { result: 'denied' },
+        },
+        status,
+      ]);
+      const upload = zeUploadBuildStats(buildStats('build-1'));
+      await expect(upload).rejects.toMatchObject({
+        code: 'ZE10038',
+        data: { versionUrl: undefined },
+      });
+      await expect(upload).rejects.not.toThrow('https://version.edge.test');
+    }
+  );
 
   it('fails with ZE10038 when the deploy was denied', async () => {
     mocks.makeRequest.mockResolvedValue([
@@ -155,6 +169,7 @@ describe('zeUploadBuildStats upload outcome', () => {
       null,
       {
         status: 'ok',
+        targets: ['https://version.edge.test'],
         outcome: {
           result: 'denied',
           version: { id: versionId, snapshotId: 'snapshot-1' },

@@ -18,6 +18,7 @@ const mocks = rs.hoisted(() => ({
   contribute: rs.fn(),
   completePostprocess: rs.fn(),
   publish: rs.fn(),
+  uploadLog: rs.fn(),
 }));
 
 rs.mock('zephyr-agent', () => {
@@ -48,7 +49,7 @@ rs.mock('zephyr-agent', () => {
     isZephyrDisabled: () => false,
     ZephyrEngine: { defer_create: mocks.deferCreate },
     ZephyrError: MockZephyrError,
-    ze_log: { init: rs.fn(), upload: rs.fn() },
+    ze_log: { init: rs.fn(), upload: mocks.uploadLog },
   };
 });
 
@@ -98,6 +99,11 @@ describe('TanStack Start output transport', () => {
 
     expect(mocks.loadTanStackOutput).toHaveBeenCalledWith(
       path.join('/workspace/web-app', 'dist')
+    );
+    // The same resolved promise represents a queued upload. The agent owns the outcome.
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+    expect(mocks.uploadLog).not.toHaveBeenCalledWith(
+      expect.stringContaining('deployment successful')
     );
   });
 });

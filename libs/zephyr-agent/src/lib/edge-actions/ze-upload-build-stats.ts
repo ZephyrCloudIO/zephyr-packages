@@ -29,10 +29,9 @@ export interface BuildStatsUpload {
 /**
  * @returns The deployed targets and the environments waiting for approval
  * @throws {@link ZephyrError} `ERR_DEPLOY_DENIED` when the upload outcome says a
- *   permission profile denied the deploy: the version is kept (its URL is in the message
- *   and `data.versionUrl`), and none of the app's tags or environments moved. A 403
- *   `ENVIRONMENT_DENIED` is passed through as the HTTP layer reports it, without the
- *   URL.
+ *   permission profile denied the deploy. Only confirmed version URLs are shown. None of
+ *   the app's tags or environments moved. A 403 `ENVIRONMENT_DENIED` is passed through as
+ *   the HTTP layer reports it, without the URL.
  */
 export async function zeUploadBuildStats(
   dashData: ZephyrBuildStats
@@ -51,6 +50,8 @@ export async function zeUploadBuildStats(
     {
       method: 'POST',
       includeStatus: true,
+      // A lost response may follow a committed build. Older APIs can ignore the key.
+      retries: 0,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
@@ -75,8 +76,19 @@ export async function zeUploadBuildStats(
   // The API kept the version but moved nothing of the app
   // (ZephyrCloudIO/zephyr-cloud-io#4004). Only `result` decides.
   if (ok && isDeniedOutcome(res.outcome)) {
+    const versionUrl = dashData.edge.versionUrl;
+    const confirmed =
+      !!versionUrl &&
+      status === 200 &&
+      res.status === 'ok' &&
+      Array.isArray(res.targets) &&
+      res.targets.includes(versionUrl);
     throw deployDeniedError(
-      { name: dashData.app.name, uid: dashData.id, versionUrl: dashData.edge.versionUrl },
+      {
+        name: dashData.app.name,
+        uid: dashData.id,
+        versionUrl: confirmed ? versionUrl : undefined,
+      },
       { outcome: res.outcome, ignoredEnvs: res.ignoredEnvs }
     );
   }

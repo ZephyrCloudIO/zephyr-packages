@@ -163,6 +163,11 @@ export interface ZephyrBuildStats {
    * Without it, the gateway answers at once, as for older plugins.
    */
   reportOutcome?: boolean;
+  /**
+   * Ask the gateway to confirm publication or report a queued retry (HTTP 202).
+   * `waitForCompletion` still requires synchronous confirmation.
+   */
+  reportPublication?: boolean;
 }
 
 enum DeploymentIntegrationPlatform {

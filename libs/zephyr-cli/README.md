@@ -130,6 +130,14 @@ With `--format json`, a successful deploy prints
 none; `targetUrls` lists the tag and environment URLs that now serve it. Tools that
 deploy on a user's behalf should read this line instead of parsing logs.
 
+If the gateway queued a publication retry, the upload exits 0 and includes
+`pendingPublicationId` in the JSON result. In that case `versionUrl` is `null`
+and `targetUrls` is empty. Check the version in Zephyr before using it. Set
+`ZE_WAIT_FOR_DEPLOYMENTS=1` when a job must wait for edge confirmation.
+Older gateways can still return the legacy upload result before publication finishes.
+The agent sends build stats once. If the response is lost or you see HTTP 409,
+check the current release in Zephyr before starting a new deployment.
+
 `skippedFiles` lists each size refusal with its `path`, `provider`, `target`
 (`primary` or `environment`), `outcome` and `sizeBytes`. Named targets also
 include `environment`. Check `limitBytes`, `storedSizeBytes` and `httpStatus`
@@ -158,7 +166,7 @@ the logs stay on stderr, and the exit code is 1:
 
 ```json
 {
-  "schemaVersion": "1.1.0",
+  "schemaVersion": "1.2.0",
   "ok": false,
   "error": { "code": "ZE20014", "reason": "ZE50001", "kind": "unreachable", "message": "…" }
 }
@@ -169,9 +177,17 @@ error hides it, and is absent otherwise. `kind` is the category of the root caus
 `unreachable` (Zephyr cannot be reached, or failed on its side), `auth`, `forbidden`,
 `config`, `build`, `deploy`, `browser` or `unknown`. `versionUrl` (added in schema
 `1.1.0`) is the URL of the version Zephyr kept when a permission profile denied the
-deploy (`ZE10038`), and is absent otherwise. The message has no colors and no
+deploy (`ZE10038`). It is omitted unless the gateway confirmed that version URL.
+The message has no colors and no
 secrets. A successful result has no `ok` field, so use the exit code to tell a failure
 from a success.
+
+Failure schema `1.2.0` adds optional `error.httpStatus` and
+`error.publicationAttemptId` for an unconfirmed publication or conflict
+(`ZE20040`). A 409 with an attempt ID identifies an existing pending build.
+A 409 without one can indicate a different conflict. A 504 or lost response
+can arrive while publication continues. Check the original build and the
+version served on each target before starting another deploy.
 
 ### Doctor Command
 

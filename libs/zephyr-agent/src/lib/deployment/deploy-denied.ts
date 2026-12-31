@@ -224,9 +224,10 @@ export interface DeniedUploadResponse {
 
 /**
  * The build error for an upload whose deploy was denied: the version is kept, and none of
- * the app's tags or environments moved. The kept version's URL is printed and put on the
- * error data, because the engine does not log it for a failed upload. Every environment
- * `ignoredEnvs` lists as denied is named, with details where `outcome.denied` has them.
+ * the app's tags or environments moved. Only a confirmed version URL is printed and put
+ * on the error data, because the engine does not log it for a failed upload. Every
+ * environment `ignoredEnvs` lists as denied is named, with details where `outcome.denied`
+ * has them.
  */
 export function deployDeniedError(
   app: { name: string; uid: string; versionUrl?: string },

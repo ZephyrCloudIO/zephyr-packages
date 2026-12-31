@@ -17,6 +17,8 @@ export interface UploadResult {
   versionUrl: string | null;
   /** Tag and environment URLs this version now serves. */
   targetUrls: string[];
+  /** Present only when the upload queued a publication retry. */
+  pendingPublicationId?: string;
   /** One entry per file and edge that refused its size. */
   skippedFiles: SkippedFile[];
   /**
@@ -71,6 +73,9 @@ export async function uploadAssets(options: UploadOptions): Promise<UploadResult
     const result: UploadResult = {
       versionUrl: zephyr_engine.version_url ?? null,
       targetUrls: [...(zephyr_engine.target_urls ?? [])],
+      ...(zephyr_engine.pending_publication_id
+        ? { pendingPublicationId: zephyr_engine.pending_publication_id }
+        : {}),
       skippedFiles: [...(zephyr_engine.skipped_files ?? [])],
       pendingApprovals: [...(zephyr_engine.pending_approvals?.entries ?? [])],
       pendingApprovalsUnreadable: zephyr_engine.pending_approvals?.unreadable ?? 0,

@@ -158,10 +158,10 @@ export interface ZeUser {
 
 export interface ZephyrBuildHooks {
   /**
-   * Called after a successful upload. Not called when the upload fails, including a
-   * deploy a permission profile denied (`ZE10038`), whose error carries the kept
-   * version's URL in `data.versionUrl`. Errors thrown here are logged and do not fail the
-   * build.
+   * Called after a successful upload. Skipped while publication is pending or when the
+   * upload fails. A denied deployment (`ZE10038`) includes the kept version's URL in
+   * `data.versionUrl` only after confirmation. Errors thrown here are logged and do not
+   * fail the build.
    */
   onDeployComplete?: (deploymentInfo: DeploymentInfo) => void | Promise<void>;
 }
@@ -221,8 +221,10 @@ export class ZephyrEngine {
   hash_list: Promise<{ hash_set: Set<string> }> | null = null;
   resolved_hash_list: { hash_set: Set<string> } | null = null;
   version_url: string | null = null;
-  // set when waitForDeployments is true and build stats are uploaded
+  /** Confirmed target URLs returned with the build stats. */
   target_urls: string[] | null = null;
+  /** A queued edge publication that has not yet been confirmed. */
+  pending_publication_id: string | null = null;
   /** Environments waiting for a deploy approval, set when build stats are uploaded. */
   pending_approvals: PendingList | null = null;
   /** Size refusals for this build only, one per affected file and edge. */
@@ -622,6 +624,7 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
       const buildStatsTime = zephyr_engine.build_stats_time;
       const versionUrl = zephyr_engine.version_url;
       const targetUrls = zephyr_engine.target_urls;
+      const pendingPublication = zephyr_engine.pending_publication_id;
       const pendingApprovals = zephyr_engine.pending_approvals;
       const dependencies = zephyr_engine.federated_dependencies;
 
@@ -641,7 +644,14 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
         });
       }
 
-      if (zeStart && versionUrl) {
+      if (pendingPublication) {
+        logger({
+          level: 'info',
+          action: 'deploy:pending',
+          message:
+            'Publication pending. Zephyr queued a retry. Check the version in Zephyr before using it.',
+        });
+      } else if (zeStart && versionUrl) {
         if (dependencies && dependencies.length > 0) {
           logger({
             level: 'info',
@@ -668,7 +678,7 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
         });
       }
 
-      if (targetUrls?.length && buildStatsTime) {
+      if (!pendingPublication && targetUrls?.length && buildStatsTime) {
         logger({
           level: 'trace',
           action: 'deploy:url',
@@ -871,9 +881,16 @@ https://docs.zephyr-cloud.io/features/remote-dependencies`,
       const platform = (await zephyr_engine.application_configuration).PLATFORM;
       const strategy = getUploadStrategy(platform);
       // Every Zephyr request of the upload carries this build's identity.
-      zephyr_engine.version_url = await withEngineRequestIdentity(zephyr_engine, () =>
+      const versionUrl = await withEngineRequestIdentity(zephyr_engine, () =>
         strategy(zephyr_engine, upload_options)
       );
+
+      // A snapshot URL exists before the edge has necessarily published it.
+      if (zephyr_engine.pending_publication_id) {
+        zephyr_engine.version_url = null;
+        return;
+      }
+      zephyr_engine.version_url = versionUrl;
 
       const application_uid = zephyr_engine.application_uid;
       await setAppDeployResult(application_uid, {
@@ -941,6 +958,7 @@ function resetBuildState(zephyr_engine: ZephyrEngine): void {
   zephyr_engine.resolved_hash_list = null;
   zephyr_engine.version_url = null;
   zephyr_engine.target_urls = null;
+  zephyr_engine.pending_publication_id = null;
   zephyr_engine.pending_approvals = null;
   zephyr_engine.skipped_files = undefined;
   zephyr_engine.build_start_time = null;

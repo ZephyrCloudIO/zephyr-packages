@@ -2,11 +2,12 @@ import { stripVTControlCharacters } from 'node:util';
 import {
   getZephyrErrorCategory,
   redactString,
+  ZeErrors,
   ZephyrError,
   type ZephyrErrorCategory,
 } from 'zephyr-agent';
 
-export const FAILURE_DOCUMENT_SCHEMA_VERSION = '1.1.0';
+export const FAILURE_DOCUMENT_SCHEMA_VERSION = '1.2.0';
 
 /**
  * What `ze-cli deploy --format json` prints on stdout when it fails. The only document on
@@ -35,6 +36,9 @@ export interface FailureDocument {
      * profile denied (`ZE10038`). Absent otherwise. Added in schema 1.1.0.
      */
     versionUrl?: string;
+    /** Status and validated attempt for a publication conflict or lost confirmation. */
+    httpStatus?: number;
+    publicationAttemptId?: string;
   };
 }
 
@@ -47,12 +51,40 @@ function keptVersionUrl(error: unknown): string | undefined {
   return undefined;
 }
 
+function publicationDetails(error: unknown) {
+  const code = ZephyrError.toZeCode(ZeErrors.ERR_PUBLICATION_UNCONFIRMED);
+  const details: Partial<
+    Pick<FailureDocument['error'], 'httpStatus' | 'publicationAttemptId' | 'message'>
+  > = {};
+  for (let current = error; ZephyrError.is(current); current = current.cause) {
+    if (current.reason !== code && current.code !== code) continue;
+    if (current.code === code)
+      details.message = stripVTControlCharacters(redactString(current.message));
+    const httpStatus = current.data?.['httpStatus'];
+    const id = current.data?.['publicationAttemptId'];
+    if (
+      typeof httpStatus === 'number' &&
+      Number.isInteger(httpStatus) &&
+      httpStatus >= 100 &&
+      httpStatus <= 599
+    )
+      details.httpStatus = httpStatus;
+    if (
+      typeof id === 'string' &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+    )
+      details.publicationAttemptId = id;
+  }
+  return details;
+}
+
 export function createFailureDocument(error: unknown): FailureDocument {
   const zephyrError = ZephyrError.is(error) ? error : undefined;
   const message =
     zephyrError?.message ??
     (error instanceof Error ? error.message : String(error ?? 'Unknown error'));
-  const versionUrl = keptVersionUrl(error);
+  const details = publicationDetails(error);
+  const versionUrl = details.message ? undefined : keptVersionUrl(error);
   return {
     schemaVersion: FAILURE_DOCUMENT_SCHEMA_VERSION,
     ok: false,
@@ -63,6 +95,7 @@ export function createFailureDocument(error: unknown): FailureDocument {
         : {}),
       kind: getZephyrErrorCategory(error),
       message: stripVTControlCharacters(redactString(message)),
+      ...details,
       ...(versionUrl ? { versionUrl } : {}),
     },
   };

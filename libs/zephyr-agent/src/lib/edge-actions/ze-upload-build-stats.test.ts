@@ -25,7 +25,7 @@ describe('zeUploadBuildStats retry identity', () => {
   beforeEach(() => {
     rs.clearAllMocks();
     mocks.getToken.mockResolvedValue('private-access-token');
-    mocks.makeRequest.mockResolvedValue([true, null, { status: 'ok', targets: [] }]);
+    mocks.makeRequest.mockResolvedValue([true, null, { status: 'ok', targets: [] }, 200]);
   });
 
   it('sends a stable, build-scoped idempotency key without exposing the token', async () => {
@@ -51,20 +51,29 @@ describe('zeUploadBuildStats request body', () => {
   beforeEach(() => {
     rs.clearAllMocks();
     mocks.getToken.mockResolvedValue('private-access-token');
-    mocks.makeRequest.mockResolvedValue([true, null, { status: 'ok', targets: [] }]);
+    mocks.makeRequest.mockResolvedValue([true, null, { status: 'ok', targets: [] }, 200]);
   });
 
   it('asks the gateway for the upload outcome and keeps the build stats', async () => {
     await zeUploadBuildStats(buildStats('build-1'));
 
     const body = JSON.parse(mocks.makeRequest.mock.calls[0][2] as string);
-    expect(body).toEqual({ ...buildStats('build-1'), reportOutcome: true });
+    expect(mocks.makeRequest.mock.calls[0][1]).toMatchObject({
+      includeStatus: true,
+      retries: 0,
+    });
+    expect(body).toEqual({
+      ...buildStats('build-1'),
+      reportOutcome: true,
+      reportPublication: true,
+    });
   });
 });
 
 describe('zeUploadBuildStats upload outcome', () => {
   const envId = '0190a1b2-0000-7000-8000-000000000010';
   const versionId = '0190a1b2-0000-7000-8000-000000000002';
+  const publicationAttemptId = '0190a1b2-0000-7000-8000-000000000003';
   // The upload outcome carries contact ids only (ZephyrCloudIO/zephyr-cloud-io#4501).
   const deniedEntry = {
     environment: { id: envId, name: 'production', type: 'production' },
@@ -80,12 +89,87 @@ describe('zeUploadBuildStats upload outcome', () => {
     mocks.getToken.mockResolvedValue('private-access-token');
   });
 
+  it('reports a queued publication without claiming its targets', async () => {
+    mocks.makeRequest.mockResolvedValue([
+      true,
+      null,
+      {
+        status: 'pending',
+        publicationAttemptId,
+        targets: ['https://tag.edge.test'],
+        outcome: { result: 'deployed', pending: [null] },
+      },
+      202,
+    ]);
+
+    await expect(zeUploadBuildStats(buildStats('build-1'))).resolves.toEqual({
+      pendingPublicationId: publicationAttemptId,
+      targets: [],
+      pending: { entries: [], unreadable: 1 },
+    });
+  });
+
+  it.each([
+    [202, { status: 'pending' }],
+    [202, { status: 'pending', publicationAttemptId: 'invalid' }],
+    [202, { status: 'ok' }],
+    [200, { status: 'pending', publicationAttemptId }],
+  ])('rejects an inconsistent handoff (%s %j)', async (status, body) => {
+    mocks.makeRequest.mockResolvedValue([true, null, body, status]);
+    await expect(zeUploadBuildStats(buildStats('build-1'))).rejects.toMatchObject({
+      code: 'ZE20040',
+    });
+  });
+
+  it('requires confirmation when waitForCompletion is set', async () => {
+    mocks.makeRequest.mockResolvedValue([
+      true,
+      null,
+      { status: 'pending', publicationAttemptId },
+      202,
+    ]);
+    await expect(
+      zeUploadBuildStats({ ...buildStats('build-1'), waitForCompletion: true })
+    ).rejects.toMatchObject({
+      code: 'ZE20040',
+    });
+    expect(JSON.parse(mocks.makeRequest.mock.calls[0][2] as string)).toMatchObject({
+      waitForCompletion: true,
+      reportOutcome: true,
+      reportPublication: true,
+    });
+  });
+
+  it.each([202, 200])(
+    'withholds unconfirmed URLs on a denied upload (%i)',
+    async (status) => {
+      mocks.makeRequest.mockResolvedValue([
+        true,
+        null,
+        {
+          status: status === 202 ? 'pending' : 'ok',
+          publicationAttemptId,
+          targets: status === 202 ? ['https://version.edge.test'] : [],
+          outcome: { result: 'denied' },
+        },
+        status,
+      ]);
+      const upload = zeUploadBuildStats(buildStats('build-1'));
+      await expect(upload).rejects.toMatchObject({
+        code: 'ZE10038',
+        data: { versionUrl: undefined },
+      });
+      await expect(upload).rejects.not.toThrow('https://version.edge.test');
+    }
+  );
+
   it('fails with ZE10038 when the deploy was denied', async () => {
     mocks.makeRequest.mockResolvedValue([
       true,
       null,
       {
         status: 'ok',
+        targets: ['https://version.edge.test'],
         outcome: {
           result: 'denied',
           version: { id: versionId, snapshotId: 'snapshot-1' },
@@ -93,6 +177,7 @@ describe('zeUploadBuildStats upload outcome', () => {
         },
         ignoredEnvs: [{ id: envId, name: 'production', reason: 'denied' }],
       },
+      200,
     ]);
 
     const upload = zeUploadBuildStats(buildStats('build-1'));
@@ -122,6 +207,7 @@ describe('zeUploadBuildStats upload outcome', () => {
         outcome: { result: 'denied', version: { id: versionId }, denied: [null] },
         ignoredEnvs: null,
       },
+      200,
     ]);
 
     await expect(zeUploadBuildStats(buildStats('build-1'))).rejects.toMatchObject({
@@ -142,6 +228,7 @@ describe('zeUploadBuildStats upload outcome', () => {
           denied: [],
         },
       },
+      200,
     ]);
 
     await expect(zeUploadBuildStats(buildStats('build-1'))).resolves.toEqual({
@@ -178,6 +265,7 @@ describe('zeUploadBuildStats upload outcome', () => {
         },
         ignoredEnvs: [{ id: envId, name: 'production' }],
       },
+      200,
     ]);
 
     await expect(zeUploadBuildStats(buildStats('build-1'))).resolves.toEqual({
@@ -198,7 +286,7 @@ describe('zeUploadBuildStats upload outcome', () => {
   });
 
   it('behaves as before without an outcome (flag off or older gateway)', async () => {
-    mocks.makeRequest.mockResolvedValue([true, null, { status: 'ok' }]);
+    mocks.makeRequest.mockResolvedValue([true, null, { status: 'ok' }, 200]);
 
     await expect(zeUploadBuildStats(buildStats('build-1'))).resolves.toEqual({
       targets: [],

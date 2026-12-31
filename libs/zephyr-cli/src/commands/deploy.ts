@@ -106,7 +106,7 @@ export async function deployCommand(
     publicationMetadata,
   });
 
-  if (verbose) {
+  if (verbose && !uploaded.pendingPublicationId) {
     logFn('info', 'Upload completed successfully');
   }
 

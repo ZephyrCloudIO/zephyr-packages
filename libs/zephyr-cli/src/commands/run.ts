@@ -216,11 +216,13 @@ export async function runCommand(options: RunOptions): Promise<void> {
 
   // Upload assets
   log('info', 'Uploading assets to Zephyr...');
-  await uploadAssets({
+  const uploaded = await uploadAssets({
     zephyr_engine,
     assetsMap,
     publicationMetadata,
   });
 
-  log('info', 'Upload completed successfully');
+  if (!uploaded.pendingPublicationId) {
+    log('info', 'Upload completed successfully');
+  }
 }

@@ -61,6 +61,17 @@ describe('createFailureDocument', () => {
       });
       expect(createFailureDocument(error).error).not.toHaveProperty('versionUrl');
     }
+    const moved = new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
+      type: 'build stats',
+      cause: failure,
+    });
+    expect(failure.data).toBeUndefined();
+    expect(createFailureDocument(moved).error).toMatchObject({
+      kind: 'deploy',
+      message: expect.stringContaining('Check the original build'),
+      httpStatus: 409,
+      publicationAttemptId,
+    });
     failure.data = { httpStatus: 999, publicationAttemptId: 'bad\nID' };
     expect(createFailureDocument(failure).error).not.toHaveProperty('httpStatus');
     expect(createFailureDocument(failure).error).not.toHaveProperty(

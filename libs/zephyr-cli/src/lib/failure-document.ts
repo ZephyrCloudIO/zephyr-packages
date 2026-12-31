@@ -52,23 +52,30 @@ function keptVersionUrl(error: unknown): string | undefined {
 }
 
 function publicationDetails(error: unknown) {
+  const code = ZephyrError.toZeCode(ZeErrors.ERR_PUBLICATION_UNCONFIRMED);
+  const details: Partial<
+    Pick<FailureDocument['error'], 'httpStatus' | 'publicationAttemptId' | 'message'>
+  > = {};
   for (let current = error; ZephyrError.is(current); current = current.cause) {
-    if (current.code !== ZephyrError.toZeCode(ZeErrors.ERR_PUBLICATION_UNCONFIRMED))
-      continue;
+    if (current.reason !== code && current.code !== code) continue;
+    if (current.code === code)
+      details.message = stripVTControlCharacters(redactString(current.message));
     const httpStatus = current.data?.['httpStatus'];
     const id = current.data?.['publicationAttemptId'];
-    return {
-      ...(typeof httpStatus === 'number' &&
-        Number.isInteger(httpStatus) &&
-        httpStatus >= 100 &&
-        httpStatus <= 599 && { httpStatus }),
-      ...(typeof id === 'string' &&
-        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) && {
-          publicationAttemptId: id,
-        }),
-    };
+    if (
+      typeof httpStatus === 'number' &&
+      Number.isInteger(httpStatus) &&
+      httpStatus >= 100 &&
+      httpStatus <= 599
+    )
+      details.httpStatus = httpStatus;
+    if (
+      typeof id === 'string' &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+    )
+      details.publicationAttemptId = id;
   }
-  return {};
+  return details;
 }
 
 export function createFailureDocument(error: unknown): FailureDocument {
@@ -76,7 +83,8 @@ export function createFailureDocument(error: unknown): FailureDocument {
   const message =
     zephyrError?.message ??
     (error instanceof Error ? error.message : String(error ?? 'Unknown error'));
-  const versionUrl = keptVersionUrl(error);
+  const details = publicationDetails(error);
+  const versionUrl = details.message ? undefined : keptVersionUrl(error);
   return {
     schemaVersion: FAILURE_DOCUMENT_SCHEMA_VERSION,
     ok: false,
@@ -87,7 +95,7 @@ export function createFailureDocument(error: unknown): FailureDocument {
         : {}),
       kind: getZephyrErrorCategory(error),
       message: stripVTControlCharacters(redactString(message)),
-      ...publicationDetails(error),
+      ...details,
       ...(versionUrl ? { versionUrl } : {}),
     },
   };

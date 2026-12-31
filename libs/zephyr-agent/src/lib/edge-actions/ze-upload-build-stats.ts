@@ -127,7 +127,11 @@ export async function zeUploadBuildStats(
 
   if (!ok) {
     const httpStatus = getHttpErrorStatus(cause);
-    if (httpStatus === 409 || ZephyrError.is(cause, ZeErrors.ERR_ZEPHYR_UNREACHABLE)) {
+    if (
+      httpStatus === 409 ||
+      (httpStatus !== undefined && httpStatus >= 200 && httpStatus < 300) ||
+      ZephyrError.is(cause, ZeErrors.ERR_ZEPHYR_UNREACHABLE)
+    ) {
       const content =
         getHttpErrorContent(cause) ??
         (ZephyrError.is(cause) ? cause.data?.['response'] : undefined);
@@ -136,11 +140,7 @@ export async function zeUploadBuildStats(
         typeof content === 'string' ? safe_json_parse<unknown>(content) : undefined
       );
     }
-  } else if (status === 202 || res?.status === 'pending') {
-    throw unconfirmedPublication(status, res);
-  }
 
-  if (!ok || status !== 200 || res?.status !== 'ok') {
     throw new ZephyrError(ZeErrors.ERR_FAILED_UPLOAD, {
       type: 'build stats',
       cause,
@@ -148,6 +148,16 @@ export async function zeUploadBuildStats(
         url: url.toString(),
       },
     });
+  }
+
+  if (
+    status !== 200 ||
+    res?.status !== 'ok' ||
+    (res.targets != null &&
+      (!Array.isArray(res.targets) ||
+        !res.targets.every((url) => typeof url === 'string')))
+  ) {
+    throw unconfirmedPublication(status, res);
   }
 
   ze_log.upload('Build stats uploaded to Zephyr...');

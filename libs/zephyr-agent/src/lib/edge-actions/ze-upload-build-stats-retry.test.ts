@@ -49,6 +49,39 @@ describe('build registration across the HTTP retry boundary', () => {
     }
   );
 
+  it.each([200, 202])(
+    'treats interrupted HTTP %i responses as unconfirmed',
+    async (status) => {
+      const input = {
+        id: 'app.project.org',
+        app: { buildId: 'A' },
+        edge: {},
+      } as unknown as ZephyrBuildStats;
+      send.mockRejectedValueOnce({ code: 'ERR_BAD_RESPONSE', response: { status } });
+      const failure = await zeUploadBuildStats(input).catch((error) => error);
+      expect(failure).toMatchObject({ code: 'ZE20040', data: { httpStatus: status } });
+      expect(failure.message).not.toContain('try again later');
+      expect(send).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(['{"status":', { status: 'ok', targets: [false] }])(
+    'withholds malformed acknowledgements %#',
+    async (data) => {
+      const input = {
+        id: 'app.project.org',
+        app: { buildId: 'A' },
+        edge: {},
+      } as unknown as ZephyrBuildStats;
+      send.mockResolvedValueOnce({ status: 200, headers: {}, data });
+      await expect(zeUploadBuildStats(input)).rejects.toMatchObject({
+        code: 'ZE20040',
+        data: { httpStatus: 200 },
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it.each([409, 504])(
     'keeps a validated original attempt for HTTP %i',
     async (status) => {

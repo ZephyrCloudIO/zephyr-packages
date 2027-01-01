@@ -127,6 +127,19 @@ export async function removeToken(expectedToken?: string): Promise<void> {
 
 export async function cleanTokens(rejectedToken?: string): Promise<void> {
   await removeToken(rejectedToken);
+  await clearCiAccessTokens(rejectedToken);
+}
+
+export async function evictRejectedCiAccessToken(rejectedToken: string): Promise<void> {
+  if (!rejectedToken) return;
+  try {
+    await clearCiAccessTokens(rejectedToken);
+  } catch (error) {
+    ze_log.error('Could not remove the rejected CI access token:', error);
+  }
+}
+
+async function clearCiAccessTokens(rejectedToken?: string): Promise<void> {
   const cacheKeys = Array.from(activeCiTokenCacheKeys);
   await Promise.all(
     cacheKeys.map((cacheKey) =>

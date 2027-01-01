@@ -173,6 +173,61 @@ deploy (`ZE10038`), and is absent otherwise. The message has no colors and no
 secrets. A successful result has no `ok` field, so use the exit code to tell a failure
 from a success.
 
+### Tag Command
+
+Manage the pull request preview tag that follows the CI builds of one branch, for a
+stable preview URL per pull request:
+
+```bash
+ze-cli tag ensure eph-pr-<number> --app <uid> --branch <branch> --ci true [--format json|text]
+ze-cli tag delete eph-pr-<number> --app <uid> --branch <branch> --ci true --id <id> [--format json|text]
+```
+
+ze-cli 1.11.1 and earlier do not have the tag command. It also needs a Zephyr API
+that supports CI preview tags (`/v2/application/<org>/<repo>/<app>/ci-preview-tags/<tag>`);
+an API without them answers HTTP 404, and the command fails.
+
+- The tag name is `eph-pr-<number>`, where `<number>` is the pull request number.
+- `--app` is the application UID, `<app>.<repo>.<org>` in lowercase, for example
+  `host.example-repo.example-org`.
+- `--branch` is the exact source branch, sent as is.
+- `--ci true` is required: the tag only follows CI builds.
+
+Zephyr owns the rules: the tag is unlocked and follows exactly `branch is <branch>`
+AND `isCI is true`. Zephyr checks them in the same request that creates or deletes
+the tag.
+
+`tag ensure` asks Zephyr for the tag. Zephyr creates it when it is missing, without a
+version, so the next matching CI build moves it, and returns an existing tag with the
+same rules unchanged. It refuses (HTTP 409) a tag with other rules, a lock or another
+branch. With `--format json` it prints one line:
+
+```json
+{ "id": "3f7c1e2a-…", "name": "eph-pr-42", "url": "https://…", "created": true }
+```
+
+`url` is the tag's `https` origin, available before any build matches it. `created`
+describes this request, not ownership. Save the returned ID with the PR lifecycle
+before building. If the response was lost, repeat `ensure` with the same CI token,
+application, PR tag and branch. An existing managed tag returns the same ID with
+`created: false`. A conflict or a different ID than the saved one requires operator
+review. Never delete a replacement tag by name.
+
+`tag delete` sends the branch and the `--id` that `tag ensure` printed. Zephyr deletes
+the tag only if it still has that id and those rules, in one step. It refuses (HTTP 409) a tag with another id, other rules, a lock, or environments that follow it, and
+nothing is deleted. A tag that is already gone succeeds with
+`{"id":"…","name":"eph-pr-42","deleted":false}`; a deleted tag prints `"deleted":true`.
+
+Both authenticate only with `ZE_CI_TOKEN`, exchanged for an access token as in a CI
+build, and fail if `ZE_SECRET_TOKEN` is also set. `ZE_API` overrides the Zephyr API
+URL. Failures exit with code 1 and, with `--format json`, print the failure document
+described for deploy.
+
+```bash
+ze-cli tag ensure eph-pr-42 --app host.example-repo.example-org \
+  --branch feat/example --ci true --format json
+```
+
 ### Doctor Command
 
 Inspect a project or monorepo without installing dependencies, evaluating config
@@ -335,7 +390,8 @@ the wrapped build already runs a Zephyr plugin, both print the line.
 - `--ssr` - Mark this snapshot as server-side rendered
 - `--target, -t <target>` - Build target: `web`, `ios`, `android`, or `worker` (default: `web`)
 - `--metadata <path>` - Optional JSON Module Federation metadata sidecar
-- `--format <json|text>` - Doctor report format, or deploy result format (default: `text`)
+- `--format <json|text>` - Doctor report format, or deploy and tag result format (default: `text`)
+- `--app <uid>`, `--branch <branch>`, `--ci true`, `--id <id>` - Tag only: see [Tag Command](#tag-command)
 - `--online` - Doctor only: also check the API, gateway, token, application configuration and edge URL
 - `--timeout <milliseconds>` - Doctor `--online` only: limit for each check (default: `5000`)
 - `--verbose, -v` - Enable verbose output

@@ -2,10 +2,11 @@
 
 import { cwd } from 'node:process';
 import { setAuthOrigin, ZeErrors, ZephyrError } from 'zephyr-agent';
-import { isJsonDeploy, parseArgs } from './cli';
+import { isJsonOutput, parseArgs } from './cli';
 import { deployCommand } from './commands/deploy';
 import { doctorCommand } from './commands/doctor';
 import { runCommand } from './commands/run';
+import { deleteTagCommand, ensureTagCommand } from './commands/tag';
 import { createFailureDocument } from './lib/failure-document';
 import { reserveStdout } from './lib/stdout';
 
@@ -13,7 +14,7 @@ async function main(): Promise<void> {
   setAuthOrigin('cli');
   const args = process.argv.slice(2);
   // Keep stdout to the one JSON document; logs and login prompts go to stderr.
-  const writeJson = isJsonDeploy(args) ? reserveStdout() : undefined;
+  const writeJson = isJsonOutput(args) ? reserveStdout() : undefined;
   try {
     // Parse command line arguments
     const options = parseArgs(args);
@@ -31,6 +32,22 @@ async function main(): Promise<void> {
         cwd: workingDir,
       });
       process.exitCode = exitCode;
+    } else if (options.command === 'tag' && options.tag) {
+      const result =
+        options.tag.action === 'delete'
+          ? await deleteTagCommand(options.tag)
+          : await ensureTagCommand(options.tag);
+      if (writeJson) {
+        await writeJson(`${JSON.stringify(result)}\n`);
+      } else if ('url' in result) {
+        console.log(result.url);
+      } else {
+        console.log(
+          result.deleted
+            ? `Deleted tag ${result.name} (${result.id}).`
+            : `Tag ${result.name} (${result.id}) was already gone.`
+        );
+      }
     } else if (options.command === 'deploy') {
       if (!options.directory) {
         throw new ZephyrError(ZeErrors.ERR_UNKNOWN, {

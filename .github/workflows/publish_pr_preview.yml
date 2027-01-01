@@ -1,0 +1,90 @@
+name: Publish PR Preview
+
+# Publishes the packages in libs/ to pkg.pr.new when a maintainer approves a PR.
+# Nothing is published to npm. Requires https://github.com/apps/pkg-pr-new.
+on:
+  pull_request_review:
+    types: [submitted]
+
+# Published commits are immutable, so a second approval of the same commit waits
+# here and is then skipped by the authorize job. The review state keeps comment
+# reviews from replacing a queued approval.
+concurrency:
+  group: pr-preview-${{ github.event.review.commit_id }}-${{ github.event.review.state }}
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  authorize:
+    # Bots such as renovate-approve must not trigger a publish. The commit check
+    # ignores an approval submitted for a commit that is no longer the PR head.
+    if: >-
+      github.event.review.state == 'approved' &&
+      github.event.review.user.type == 'User' &&
+      github.event.pull_request.state == 'open' &&
+      github.event.review.commit_id == github.event.pull_request.head.sha
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+      contents: read
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Check reviewer access and existing previews
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER: ${{ github.event.review.user.login }}
+          SHA: ${{ github.event.review.commit_id }}
+        run: |
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$REVIEWER/permission" --jq .permission)
+          if [[ "$permission" != "admin" && "$permission" != "write" ]]; then
+            echo "::notice::$REVIEWER does not have write access; skipping the preview."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # pkg.pr.new adds this check run to every commit it publishes.
+          published=$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
+            -f check_name='Continuous Releases' \
+            --jq '[.check_runs[] | select(.app.slug == "pkg-pr-new")] | length')
+          if [[ "$published" != "0" ]]; then
+            echo "::notice::$SHA already has a preview; skipping."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: authorize
+    if: needs.authorize.outputs.publish == 'true'
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 30
+    # This job runs PR code, including code from forks. Do not add secrets or
+    # write permissions; pkg.pr.new authenticates through its GitHub App.
+    permissions:
+      contents: read
+    steps:
+      # The default ref is the merge commit. Check out the approved commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.review.commit_id }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-enabled: 'false'
+
+      - name: Build packages
+        run: pnpm build
+
+      - name: Validate packages
+        run: pnpm publint
+
+      - name: Publish to pkg.pr.new
+        run: pnpm ze-publish-preview

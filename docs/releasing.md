@@ -1,5 +1,5 @@
 ---
-summary: Defines stable releases managed by Release Please.
+summary: Defines stable releases managed by Release Please and pull request previews.
 read_when:
   - Changing package versions, release workflows, or npm publishing.
 ---
@@ -53,3 +53,40 @@ events also run normal CI so maintainers cannot push arbitrary changes to a bot
 PR and retain the exemption. Release Please force-rebuilds its branch from
 current `main` on every App-triggered update, discarding any prior branch
 changes. Bot-triggered reopen events still run normal CI.
+
+## Pull request previews
+
+Approving a pull request publishes every package under `libs` to
+[pkg.pr.new](https://pkg.pr.new) through `publish_pr_preview.yml`. Use a preview
+instead of a manual canary to test a change before it merges. Nothing is
+published to npm.
+
+A preview is published only when:
+
+- The reviewer is a person with write access. Bot approvals are ignored.
+- The approval is for the current head commit of an open pull request.
+- That commit has no preview yet. Published commits are immutable.
+
+A new push needs a new approval to get a new preview. The app comments on the
+pull request with the install commands. Each URL is pinned to the approved
+commit:
+
+```sh
+npm i https://pkg.pr.new/zephyr-rspack-plugin@<commit>
+```
+
+Packages have the version `0.0.0-preview-<commit>` and depend on each other
+through pkg.pr.new URLs. pnpm 11 blocks URL dependencies of dependencies by
+default, so a pnpm project that tests a preview needs this in
+`pnpm-workspace.yaml`:
+
+```yaml
+blockExoticSubdeps: false
+```
+
+Remove the setting when you return to a published version.
+`zephyr-modernjs-plugin` has a peer dependency on `zephyr-rspack-plugin`, so
+install both from the same commit.
+
+The [pkg.pr.new GitHub App](https://github.com/apps/pkg-pr-new) must be installed
+on this repository. The workflow uses no secrets or npm credentials.

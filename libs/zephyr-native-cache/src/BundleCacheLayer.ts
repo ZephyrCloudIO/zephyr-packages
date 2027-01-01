@@ -1,3 +1,4 @@
+import type { ZephyrNativeCacheRefs } from 'zephyr-edge-contract';
 import { CacheManager } from './CacheManager';
 import { CacheEvents } from './events';
 import NativeMFECache from './NativeMFECache';
@@ -26,7 +27,58 @@ interface ManifestSource {
   noValidator?: true;
 }
 
+type Selection = Parameters<
+  NonNullable<ZephyrNativeCacheRefs['nativeSelection']>['install']
+>[0];
+
 export class BundleCacheLayer {
+  private readonly selections = new Map<string, Selection>();
+  private readonly bundles = new Map<string, Selection>();
+  private readonly polling = new Map<Selection, Promise<boolean>>();
+
+  installSelection(selection: Selection): void {
+    if (this.selections.has(selection.name) || this.bundles.has(selection.namespace))
+      throw new Error('Duplicate native remote: ' + selection.name);
+    this.selections.set(selection.name, selection);
+    this.bundles.set(selection.namespace, selection);
+    if (this.status.pollingEnabled) void this.pollSelection(selection);
+  }
+
+  private pollSelection(selection: Selection): Promise<boolean> {
+    const running = this.polling.get(selection);
+    if (running) return running;
+    const task = selection
+      .poll()
+      .then((updated) => {
+        if (updated && !this.status.pendingUpdates.includes(selection.name)) {
+          this.status.pendingUpdates = [...this.status.pendingUpdates, selection.name];
+          this.notifyStatusChange();
+        }
+        return updated;
+      })
+      .catch((error) => {
+        console.warn(LOG_PREFIX, 'Native update failed for ' + selection.name, error);
+        return false;
+      })
+      .finally(() => this.polling.delete(selection));
+    this.polling.set(selection, task);
+    return task;
+  }
+
+  async confirmNativeRelease(name: string): Promise<void> {
+    const selection = this.selections.get(name);
+    if (!selection) throw new Error('Native remote is not running: ' + name);
+    await selection.confirm();
+  }
+
+  loadSelectedBundle(url: string): Promise<void> | undefined {
+    if (!this.selections.size) return undefined;
+    const selected = this.bundles.get(url.split('/', 4)[3]);
+    // load() also checks the complete pinned origin, namespace, revision and file.
+    if (!selected) return Promise.reject(new Error('Unselected native bundle URL'));
+    return selected.load(url);
+  }
+
   private cacheManager: CacheManager | null = null;
   private initPromise: Promise<void> | null = null;
   private config: MFECacheConfig;
@@ -224,18 +276,28 @@ export class BundleCacheLayer {
     try {
       await this.ensureInitialized();
 
-      if (!this.manifestSources.size) {
-        return { updated: 0, checked: 0, applied: false };
-      }
-
-      for (const [manifestUrl, source] of this.manifestSources) {
-        try {
-          const result = await this.checkManifestSource(manifestUrl, source);
-          checked += result.checked;
-          updated += result.updated;
-        } catch (manifestError) {
-          console.warn(`${LOG_PREFIX} manifest error for ${manifestUrl}`, manifestError);
-          // Non-critical: network error for this manifest, continue with others
+      if (this.selections.size) {
+        // Background checks cover only remotes requested in this session.
+        const results = await Promise.all(
+          Array.from(this.selections.values(), (selection) =>
+            this.pollSelection(selection)
+          )
+        );
+        checked = results.length;
+        updated = results.filter(Boolean).length;
+      } else {
+        for (const [manifestUrl, source] of this.manifestSources) {
+          try {
+            const result = await this.checkManifestSource(manifestUrl, source);
+            checked += result.checked;
+            updated += result.updated;
+          } catch (manifestError) {
+            console.warn(
+              `${LOG_PREFIX} manifest error for ${manifestUrl}`,
+              manifestError
+            );
+            // Non-critical: network error for this manifest, continue with others
+          }
         }
       }
 
@@ -448,6 +510,10 @@ export class BundleCacheLayer {
 
   async clearCache(): Promise<void> {
     await this.ensureInitialized();
+    await Promise.all(
+      Array.from(this.selections.values(), (selection) => selection.clear())
+    );
+    this.status.pendingUpdates = [];
     await this.cacheManager!.invalidateAllCaches();
   }
 

@@ -14,6 +14,7 @@ export {
   type NativeBuildTarget,
 } from './lib/native-target';
 export {
+  downloadNativeRemote,
   downloadEmbeddedRemotes,
   isEmbeddedRemoteFile,
   writeEmbeddedRemoteFiles,
@@ -21,3 +22,13 @@ export {
   type DownloadedRemote,
 } from './lib/embed-remotes';
 export type { EmbedRemotesConfig, ZephyrNativeConfig } from './lib/native-config';
+export {
+  createNativeShellRecord,
+  readNativeShellRecord,
+  assertNativeRequirements,
+  nativeRequirements,
+  collectNativeInventory,
+  type NativeShellRecord,
+} from './lib/native-runtime';
+export { writeNativeSelectionPlugin } from './lib/native-selection-module';
+export { executableFiles } from './runtime/native-selection-plugin';

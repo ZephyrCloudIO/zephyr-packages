@@ -83,6 +83,21 @@ export function withZephyr(zephyrOptions: ZephyrMetroOptions = {}) {
 
     // The publication command wrapper resolves it when it bundles with this config.
     global.__ZEPHYR_METRO_RUNTIME_MANIFEST__ = zephyrOptions.runtimeManifest;
+    const role = global.__ZEPHYR_METRO_BUNDLE_COMMAND__?.nativeRole;
+    // Native releases carry no environment overrides. The command authenticates
+    // only the remote publisher. Re-evaluating Metro must not open another build.
+    if (role === 'shell') return withBuildTimeEnv(metroConfig);
+    if (role === 'remote')
+      return {
+        ...withBuildTimeEnv(metroConfig),
+        serializer: {
+          ...metroConfig.serializer,
+          experimentalSerializerHook: (graph, delta) => {
+            metroConfig.serializer?.experimentalSerializerHook?.(graph, delta);
+            global.__ZEPHYR_METRO_BUNDLE_COMMAND__?.nativePublication?.observe(graph);
+          },
+        },
+      };
 
     try {
       return await applyZephyrToMetroConfig(metroConfig, zephyrOptions, target);

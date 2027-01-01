@@ -21,6 +21,8 @@ rs.mock('../zephyr-metro-command-wrapper', () => ({
 }));
 
 rs.mock('zephyr-agent', () => ({
+  getZephyrConfig: (root: string) =>
+    root === '/shell' ? { nativeRuntime: { role: 'shell' } } : {},
   isZephyrDisabled: () => process.env['ZE_DISABLED'] === 'true',
   ZephyrError: Error,
   ZeErrors: { ERR_UNKNOWN: 'ERR_UNKNOWN' },
@@ -138,6 +140,19 @@ describe('zephyrMetroReactNativeCli', () => {
     expect(info).not.toHaveBeenCalledWith('Success.');
     completePublication();
     await publication;
+    expect(info).toHaveBeenCalledWith('Bundle artifacts uploaded to Zephyr.');
+    expect(info).toHaveBeenLastCalledWith('Success.');
+  });
+
+  it('reports a local shell build without claiming an upload', async () => {
+    const info = rs.spyOn(console, 'info').mockImplementation(() => undefined);
+    const host = zephyrMetroReactNativeCli().commands[0]!;
+    await host.func(
+      [],
+      { root: '/shell', platforms: {}, reactNativePath: '/react-native' },
+      { platform: 'ios' }
+    );
+    expect(info).not.toHaveBeenCalledWith('Bundle artifacts uploaded to Zephyr.');
     expect(info).toHaveBeenLastCalledWith('Success.');
   });
 

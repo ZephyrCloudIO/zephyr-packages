@@ -211,10 +211,17 @@ function declaredRemotes(
 
 async function downloadRemote(
   remote: RemoteToEmbed,
-  bundler: Bundler
+  bundler: Bundler,
+  expectedDigest?: string
 ): Promise<{ downloaded: DownloadedRemote; manifest: Record<string, unknown> }> {
   const { name, manifestUrl, via } = remote;
   const manifestBytes = await download(name, manifestUrl);
+  if (
+    expectedDigest &&
+    createHash('sha256').update(manifestBytes).digest('hex') !== expectedDigest
+  ) {
+    fail('Native embedded remote manifest does not match the staged digest');
+  }
   let manifest: unknown;
   try {
     manifest = JSON.parse(manifestBytes.toString('utf8'));
@@ -233,6 +240,8 @@ async function downloadRemote(
   }
 
   const publicPath = metaData['publicPath'];
+  if (expectedDigest && publicPath !== 'auto')
+    fail('Native embedded manifest must use an automatic publicPath');
   const base =
     typeof publicPath === 'string' && /^https?:\/\//.test(publicPath)
       ? publicPath.replace(/\/*$/, '/')
@@ -292,6 +301,19 @@ async function downloadRemote(
       files: files.map(({ fileName, content }) => ({ fileName, content })),
     },
   };
+}
+
+export async function downloadNativeRemote(
+  name: string,
+  manifestUrl: string,
+  manifestDigest: string
+): Promise<DownloadedRemote> {
+  const { downloaded } = await downloadRemote(
+    { name, manifestUrl },
+    'metro',
+    manifestDigest
+  );
+  return downloaded;
 }
 
 /**

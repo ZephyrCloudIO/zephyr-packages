@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { isZephyrDisabled, ZephyrError, ZeErrors } from 'zephyr-agent';
+import { getZephyrConfig, isZephyrDisabled, ZephyrError, ZeErrors } from 'zephyr-agent';
 import { zephyrCommandWrapper } from './zephyr-metro-command-wrapper';
 
 interface ReactNativeCliCommandOptions {
@@ -85,7 +85,10 @@ export function zephyrMetroReactNativeCli(
         );
 
         await bundleWithZephyr([args as any], config as any, args as any);
-        if (!isZephyrDisabled()) {
+        if (
+          !isZephyrDisabled() &&
+          getZephyrConfig(config.root).nativeRuntime?.role !== 'shell'
+        ) {
           console.info('Bundle artifacts uploaded to Zephyr.');
         }
         console.info('Success.');

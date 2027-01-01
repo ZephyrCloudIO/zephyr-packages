@@ -26,6 +26,26 @@ pnpm add zephyr-native-cache
 bun add zephyr-native-cache
 ```
 
+## Native runtime selection (Metro pilot)
+
+Call `register()` before loading any configured remote. A host with
+`nativeRuntime.selection` activates each remote on first use. Call
+`await ZephyrNativeCache.confirmNativeRelease('checkout')` after Checkout
+first renders successfully. Pass the configured name for each remote.
+Confirming Checkout leaves other remotes unconfirmed.
+
+The host checks only loaded remotes. Each request includes the environment
+UUID, OS, shell runtime ID and remote application UID. With polling disabled,
+call `checkForUpdates()` after loading the remote. A missing selection leaves
+the current copy in place. A stale response cannot replace a newer revision.
+
+Downloads go to a separate slot for each remote. Reload to activate a
+verified update. A restart without confirmation restores the previous
+healthy release or the embedded copy for that remote. Recovery and rollback
+use higher revisions, even when selecting an earlier snapshot. Clear the
+cache and restart to return to the embedded copies. Hosts without native
+selection keep their existing registration and polling behavior.
+
 ## Usage
 
 Configure the Module Federation runtime plugin in your Metro MF setup:

@@ -1,5 +1,7 @@
 import type { ZeBuildAssetsMap, ZeResolvedDependency } from 'zephyr-agent';
 import {
+  applyTargetPlaceholder,
+  type ResolvedZephyrConfig,
   buildAssetsMap,
   logFn,
   resolveMfManifestPath,
@@ -8,6 +10,12 @@ import {
 } from 'zephyr-agent';
 import {
   assertNativeBuildTarget,
+  createNativeShellRecord,
+  readNativeShellRecord,
+  collectNativeInventory,
+  assertNativeRequirements,
+  writeNativeSelectionPlugin,
+  downloadNativeRemote,
   downloadEmbeddedRemotes,
   isEmbeddedRemoteFile,
   type NativeBuildTarget,
@@ -20,6 +28,7 @@ import {
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import type {
+  NativeRuntimeEvidence,
   ApplicationConsumes,
   ZeBuildAsset,
   ZephyrBuildStats,
@@ -33,8 +42,10 @@ import {
   createMinimalBuildStats,
   resolveCatalogDependencies,
 } from './internal/metro-build-stats';
+import { NativePublication } from './internal/native-publication';
 import { mutateMfConfig } from './internal/mutate-mf-config';
 import { parseSharedDependencies } from './internal/parse-shared-dependencies';
+import { createApplicationUid } from 'zephyr-edge-contract';
 import type { OutputAsset } from './internal/types';
 
 export interface ZephyrCommandWrapperConfig {
@@ -42,7 +53,9 @@ export interface ZephyrCommandWrapperConfig {
   mode: string;
   context: string;
   outDir: string;
-  mfConfig: Pick<ZephyrPluginOptions, 'mfConfig'>['mfConfig'];
+  mfConfig:
+    | (NonNullable<ZephyrPluginOptions['mfConfig']> & { shareStrategy?: string })
+    | undefined;
   /** `--bundle-output` of the bundle command; embedded remotes are written next to it. */
   bundleOutput?: string;
   /** `--assets-dest` of the bundle command; iOS embedded remotes go here when set. */
@@ -54,9 +67,26 @@ interface FederationConfigTarget {
   name?: string;
   remotes?: Record<string, string>;
   plugins?: string[];
+  shared?: unknown;
+  exposes?: unknown;
+  shareStrategy?: string;
+}
+
+// A function-exported config may be re-evaluated between validation and bundling.
+// Compare the original inputs, excluding the URLs and plugins Zephyr rewrites.
+function nativeFederationInputs(config: FederationConfigTarget) {
+  const { name, shared, exposes, remotes, shareStrategy = 'loaded-first' } = config;
+  return JSON.stringify([
+    name,
+    shared,
+    exposes,
+    shareStrategy,
+    Object.keys(remotes ?? {}),
+  ]);
 }
 
 export class ZephyrMetroPlugin {
+  #validatedInputs?: string;
   #config: ZephyrCommandWrapperConfig;
   /** Rewritten remotes and generated runtime plugin paths, set by `beforeBuild`. */
   #federationOverrides: { remotes: Record<string, string>; runtimePlugins: string[] } = {
@@ -64,6 +94,8 @@ export class ZephyrMetroPlugin {
     runtimePlugins: [],
   };
   zephyr_engine!: ZephyrEngine;
+  #publication?: NativePublication;
+  #evidence?: NativeRuntimeEvidence;
 
   constructor(props: ZephyrCommandWrapperConfig) {
     assertNativeBuildTarget(props.platform, 'ZephyrMetroPlugin platform');
@@ -77,6 +109,12 @@ export class ZephyrMetroPlugin {
    * wrapper reapplies the overrides to that object as well.
    */
   applyToFederationConfig(config: FederationConfigTarget | undefined): void {
+    if (
+      this.#validatedInputs &&
+      (!config || nativeFederationInputs(config) !== this.#validatedInputs)
+    ) {
+      throw new Error('Native federation configuration changed after validation');
+    }
     if (!config) return;
     for (const [name, value] of Object.entries(this.#federationOverrides.remotes)) {
       if (config.remotes && name in config.remotes) config.remotes[name] = value;
@@ -87,6 +125,105 @@ export class ZephyrMetroPlugin {
     for (const runtimePlugin of runtimePlugins) {
       if (!config.plugins.includes(runtimePlugin)) config.plugins.push(runtimePlugin);
     }
+  }
+
+  /**
+   * Build the shell from the exact approved input without creating an authenticated
+   * upload engine.
+   */
+  async prepareNativeShell(config: ResolvedZephyrConfig) {
+    const { platform, context, mfConfig, mode, bundleOutput, assetsDest } = this.#config;
+    const { nativeRuntime, appName, project, org } = config;
+    if (
+      nativeRuntime?.role !== 'shell' ||
+      !appName ||
+      !project ||
+      !org ||
+      mode !== 'production' ||
+      !bundleOutput ||
+      !mfConfig?.shared ||
+      global.__ZEPHYR_METRO_RUNTIME_MANIFEST__
+    ) {
+      throw new Error(
+        'nativeRuntime shell requires an explicit application identity and a production host build without overrides'
+      );
+    }
+    if (
+      mfConfig.shareStrategy !== undefined &&
+      mfConfig.shareStrategy !== 'loaded-first'
+    ) {
+      throw new Error(
+        'Native selection requires shareStrategy "loaded-first". Eager remote initialization runs before zephyr-native-cache registration.'
+      );
+    }
+    this.#validatedInputs = nativeFederationInputs(mfConfig);
+    const names = Object.keys(mfConfig.remotes ?? {});
+    const { shellRecord, capabilities, selection } = nativeRuntime;
+    const { origin, environmentId, remotes: pins } = selection;
+    if (!isInstalledFrom(context, 'zephyr-native-cache'))
+      throw new Error('Native selection requires zephyr-native-cache');
+    if (
+      !names.length ||
+      names.length !== Object.keys(pins).length ||
+      !names.every((name) => Object.hasOwn(pins, name))
+    ) {
+      throw new Error(
+        'Pin each Module Federation remote exactly once in nativeRuntime.selection.remotes'
+      );
+    }
+    const prepared = readNativeShellRecord(
+      path.resolve(context, applyTargetPlaceholder(shellRecord, platform)),
+      platform
+    );
+    const shellApplicationUid = createApplicationUid({ name: appName, project, org });
+    const { runtimeId } = await createNativeShellRecord({
+      platform,
+      projectRoot: context,
+      shared: mfConfig.shared,
+      shellApplicationUid,
+      capabilities,
+    });
+    if (runtimeId !== prepared.runtimeId)
+      throw new Error(
+        'Native shell differs from its prepared record. Prepare and register the updated shell.'
+      );
+    const downloads = await Promise.all(
+      names.map(async (name) => {
+        const { manifestUrl, manifestDigest, requirementsDigest } = pins[name];
+        const download = await downloadNativeRemote(name, manifestUrl, manifestDigest);
+        assertNativeRequirements(
+          prepared,
+          name,
+          download.runtime.manifest['nativeRequirements'],
+          requirementsDigest
+        );
+        return download;
+      })
+    );
+    const remotes = Object.fromEntries(
+      names.map((name) => {
+        const { applicationUid, requirementsDigest } = pins[name];
+        return [name, { applicationUid, requirementsDigest }];
+      })
+    );
+    const plugin = writeNativeSelectionPlugin(
+      path.join(context, 'node_modules', '.zephyr-metro'),
+      { origin, environmentId, remotes, platform, runtimeId, shellApplicationUid },
+      downloads,
+      mfConfig.name
+    );
+    writeEmbeddedRemoteFiles(
+      downloads,
+      platform === 'ios'
+        ? path.resolve(assetsDest ?? path.dirname(bundleOutput))
+        : path.dirname(path.resolve(bundleOutput))
+    );
+    for (const { runtime } of downloads) {
+      this.#federationOverrides.remotes[runtime.name] =
+        runtime.globalName + '@' + runtime.manifestUrl;
+    }
+    this.#federationOverrides.runtimePlugins.push(plugin.split(path.sep).join('/'));
+    this.applyToFederationConfig(mfConfig);
   }
 
   async beforeBuild() {
@@ -102,6 +239,41 @@ export class ZephyrMetroPlugin {
       this.zephyr_engine.env.target = this.#config.platform;
 
       const dependency_pairs = extract_remotes_dependencies(this.#config);
+      const runtime = this.zephyr_engine.zephyrConfig.nativeRuntime;
+      if (runtime) {
+        const { platform, context, mfConfig, bundleOutput, mode } = this.#config;
+        if (
+          !mfConfig?.shared ||
+          !mfConfig.name ||
+          mode !== 'production' ||
+          global.__ZEPHYR_METRO_RUNTIME_MANIFEST__
+        )
+          throw new Error(
+            'nativeRuntime requires a production MF build without manifest overrides'
+          );
+        if (runtime.role !== 'remote' || bundleOutput)
+          throw new Error('nativeRuntime role does not match the Metro command');
+        if (dependency_pairs.length || Object.keys(mfConfig.remotes ?? {}).length)
+          throw new Error('nativeRuntime does not support nested remotes');
+        if (resolveMfManifestPath(mfConfig.manifest) !== 'mf-manifest.json')
+          throw new Error('nativeRuntime requires mf-manifest.json');
+        this.#validatedInputs = nativeFederationInputs(mfConfig);
+        const options = {
+          projectRoot: context,
+          platform,
+          shared: mfConfig.shared,
+          capabilities: runtime.capabilities,
+        };
+        this.#publication = new NativePublication(
+          platform,
+          await collectNativeInventory(options)
+        );
+        const command = global.__ZEPHYR_METRO_BUNDLE_COMMAND__;
+        if (!command)
+          throw new Error('nativeRuntime requires the Zephyr Metro command wrapper');
+        command.nativePublication = this.#publication;
+        return mfConfig;
+      }
 
       ze_log.config(
         'Resolving and building towards target by zephyr_engine.env.target: ',
@@ -240,8 +412,25 @@ export class ZephyrMetroPlugin {
         buildStats: buildStats as any,
         mfConfig: this.#config.mfConfig,
       });
+      const versionUrl = this.zephyr_engine.version_url;
+      const snapshotId = this.#evidence ? await this.zephyr_engine.snapshotId : undefined;
       buildInProgress = false;
       await this.zephyr_engine.build_finished();
+      if (this.#evidence) {
+        const { platform, requirementsDigest, manifestDigest } = this.#evidence;
+        const versionOrigin =
+          versionUrl && URL.canParse(versionUrl) ? new URL(versionUrl).origin : undefined;
+        console.info(
+          'Zephyr native release',
+          JSON.stringify({
+            platform,
+            requirementsDigest,
+            manifestDigest,
+            snapshotId,
+            versionOrigin,
+          })
+        );
+      }
     } catch (error) {
       if (buildInProgress && this.zephyr_engine.hasActiveBuild !== false) {
         buildInProgress = false;
@@ -364,6 +553,7 @@ export class ZephyrMetroPlugin {
     // Build the stats object
     const buildStats = {
       ...minimal_build_stats,
+      ...(this.#evidence && { nativeRuntime: this.#evidence }),
       overrides,
       modules: extractModulesFromExposes(
         this.#config.mfConfig,
@@ -410,6 +600,8 @@ export class ZephyrMetroPlugin {
   private async makeAssetsMap(): Promise<ZeBuildAssetsMap> {
     const assets = await this.loadStaticAssets();
 
+    if (this.#publication)
+      this.#evidence = this.#publication.seal(assets, this.#config.mfConfig!.name);
     return buildAssetsMap(assets, this.extractBuffer, this.getAssetType);
   }
 

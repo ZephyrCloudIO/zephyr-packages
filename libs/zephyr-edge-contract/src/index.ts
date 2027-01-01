@@ -1,5 +1,13 @@
 /* istanbul ignore file */
 
+export type {
+  NativeRuntimeTarget,
+  NativeRuntimeRequirements,
+  NativeRuntimeBinding,
+  NativeRuntimeEvidence,
+  NativeReleaseDescriptor,
+} from './lib/native-runtime';
+
 // edge api
 export {
   ZE_UPLOAD_OUTCOMES_HEADER,

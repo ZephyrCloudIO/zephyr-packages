@@ -4,6 +4,7 @@ export { default as runtimePlugin } from './runtime-plugin';
 export {
   checkForUpdates,
   clearCache,
+  confirmNativeRelease,
   getCacheStatus,
   getRegisteredCacheLayer,
   register,
